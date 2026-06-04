@@ -26,6 +26,14 @@ import { appAlert } from '../../../../services/dialogService';
 const resolveImageUri = (value: any): string | null => {
     if (!value) return null;
     if (typeof value === 'string') return value;
+    if (typeof value?.img?.data === 'string' && value.img.data.length > 0) {
+        const mime = value?.contentType || 'image/jpeg';
+        return `data:${mime};base64,${value.img.data}`;
+    }
+    if (typeof value?.data === 'string' && value.data.length > 0) {
+        const mime = value?.contentType || 'image/jpeg';
+        return `data:${mime};base64,${value.data}`;
+    }
     if (typeof value?.uri === 'string') return value.uri;
     if (typeof value?.url === 'string') return value.url;
     if (typeof value?.path === 'string') return value.path;
@@ -55,6 +63,7 @@ const ProfileScreenView = () => {
     const navigation = useNavigation<any>();
     const { merchant, setupProgress, nextSetupRoute, clearSession, authToken } = useAppContext();
     const [profileData, setProfileData] = React.useState<Record<string, any> | null>(null);
+    const [isAdminVerified, setIsAdminVerified] = React.useState<boolean | null>(null);
     const [profileLoading, setProfileLoading] = React.useState(false);
     const [showPasswordModal, setShowPasswordModal] = React.useState(false);
     const [oldPassword, setOldPassword] = React.useState('');
@@ -75,6 +84,15 @@ const ProfileScreenView = () => {
                 const response = await fetchUnifiedProfileRequest(authToken);
                 const normalizedProfile = response?.profile || response?.merchant || response?.user || null;
                 setProfileData(normalizedProfile);
+
+                const verifiedFlag = response?.profile?.adminVerification?.isVerified
+                    ?? response?.merchant?.adminVerification?.isVerified
+                    ?? normalizedProfile?.adminVerification?.isVerified;
+                if (typeof verifiedFlag === 'boolean') {
+                    setIsAdminVerified(verifiedFlag);
+                } else {
+                    setIsAdminVerified(null);
+                }
             } catch (error) {
                 // fallback to local context data
             } finally {
@@ -220,7 +238,11 @@ const ProfileScreenView = () => {
     const visibleProgress = profileData ? profilePercent : setupProgress;
     const profileName = String(resolveProfileValue(profileData, 'name') || merchant?.name || 'Merchant');
     const profilePhone = String(resolveProfileValue(profileData, 'phone') || merchant?.phone || '');
-    const profileImageUri = resolveImageUri(resolveProfileValue(profileData, 'profileImage')) || resolveImageUri(merchant?.profileImage);
+    const profileImageUri =
+        resolveImageUri(profileData?.profileImage) ||
+        resolveImageUri(profileData?.merchant?.profileImage) ||
+        resolveImageUri(resolveProfileValue(profileData, 'profileImage')) ||
+        resolveImageUri(merchant?.profileImage);
     const normalizedProgress = Math.max(0, Math.min(100, visibleProgress));
     const progressRingColor = normalizedProgress >= 100 ? '#16A34A' : normalizedProgress >= 40 ? '#F59E0B' : '#DC2626';
     const progressSize = 54;
@@ -251,11 +273,11 @@ const ProfileScreenView = () => {
                 <View style={styles.header}>
                     <View>
                         <Text style={styles.headerTitle}>My Account</Text>
-                        <Text style={styles.headerSub}>You have Collected 112 Points</Text>
+                        <Text style={styles.headerSub}>Manage your profile and store settings</Text>
                     </View>
                     <View style={styles.proBadge}>
                         <MaterialCommunityIcons name="crown" size={14} color="#F59E0B" />
-                        <Text style={styles.proText}>Pro Active</Text>
+                        <Text style={styles.proText}>Merchant</Text>
                     </View>
                 </View>
 
@@ -270,8 +292,15 @@ const ProfileScreenView = () => {
                             <MaterialCommunityIcons name="pencil" size={16} color="white" />
                         </TouchableOpacity>
                     </View>
-                    <Text style={styles.email}>{profileName}</Text>
-                    <Text style={styles.phone}>{profilePhone ? `+91 ${profilePhone}` : '+91 98765 43210'}</Text>
+                        <Text style={styles.email}>{profileName}</Text>
+                    <Text style={styles.phone}>{profilePhone ? ` ${profilePhone}` : '+91 98765 43210'}</Text>
+                    <View style={[styles.verificationBadge, isAdminVerified ? styles.verifiedBadge : styles.pendingBadge]}>
+                        <Text style={[styles.verificationText, isAdminVerified ? styles.verifiedText : styles.pendingText]}>
+                            {isAdminVerified
+                                ? 'Account active'
+                                : 'Awaiting admin approval'}
+                        </Text>
+                    </View>
                 </View>
 
                 {/* Progress Card */}
@@ -473,7 +502,7 @@ export default ProfileScreenView;
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#FBFBFB',
+        backgroundColor: '#F4F6FA',
     },
     scrollContent: {
         paddingHorizontal: 20,
@@ -484,7 +513,7 @@ const styles = StyleSheet.create({
         justifyContent: 'space-between',
         alignItems: 'center',
         marginTop: 20,
-        marginBottom: 30,
+        marginBottom: 18,
     },
     headerTitle: {
         fontSize: 22,
@@ -492,8 +521,8 @@ const styles = StyleSheet.create({
         color: '#1B202D',
     },
     headerSub: {
-        fontSize: 13,
-        color: colors.lightGray,
+        fontSize: 12,
+        color: '#64748B',
         marginTop: 4,
     },
     proBadge: {
@@ -513,21 +542,33 @@ const styles = StyleSheet.create({
         color: '#B45309',
     },
     identitySection: {
+        backgroundColor: colors.white,
+        borderRadius: 20,
+        borderWidth: 1,
+        borderColor: '#E8EDF4',
+        paddingVertical: 18,
         alignItems: 'center',
-        marginBottom: 30,
+        marginBottom: 16,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.06,
+        shadowRadius: 12,
+        elevation: 2,
     },
     avatarContainer: {
-        width: 140,
-        height: 140,
-        borderRadius: 25,
+        width: 112,
+        height: 112,
+        borderRadius: 56,
         backgroundColor: '#E2E8F0',
         marginBottom: 15,
         position: 'relative',
+        borderWidth: 2,
+        borderColor: '#E2E8F0',
     },
     avatar: {
         width: '100%',
         height: '100%',
-        borderRadius: 25,
+        borderRadius: 56,
     },
     editBtn: {
         position: 'absolute',
@@ -543,8 +584,8 @@ const styles = StyleSheet.create({
         borderColor: '#FBFBFB',
     },
     email: {
-        fontSize: 15,
-        fontWeight: '600',
+        fontSize: 18,
+        fontWeight: '700',
         color: '#1B202D',
         marginBottom: 4,
     },
@@ -552,13 +593,45 @@ const styles = StyleSheet.create({
         fontSize: 13,
         color: colors.lightGray,
     },
+    verificationBadge: {
+        marginTop: 10,
+        borderRadius: 999,
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderWidth: 1,
+    },
+    pendingBadge: {
+        backgroundColor: '#FFF7ED',
+        borderColor: '#FDBA74',
+    },
+    verifiedBadge: {
+        backgroundColor: '#ECFDF3',
+        borderColor: '#86EFAC',
+    },
+    verificationText: {
+        fontSize: 12,
+        fontWeight: '700',
+    },
+    pendingText: {
+        color: '#C2410C',
+    },
+    verifiedText: {
+        color: '#166534',
+    },
     progressCard: {
-        backgroundColor: '#FFF1EB',
-        borderRadius: 20,
+        backgroundColor: '#FFFFFF',
+        borderRadius: 18,
+        borderWidth: 1,
+        borderColor: '#E8EDF4',
         padding: 16,
         flexDirection: 'row',
         alignItems: 'center',
-        marginBottom: 30,
+        marginBottom: 16,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 6 },
+        shadowOpacity: 0.05,
+        shadowRadius: 12,
+        elevation: 2,
     },
     circularProgress: {
         width: 54,
@@ -633,10 +706,10 @@ const styles = StyleSheet.create({
         padding: 16,
         borderRadius: 16,
         borderWidth: 1,
-        borderColor: '#F1F5F9',
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05,
+        borderColor: '#E8EDF4',
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 5 },
+        shadowOpacity: 0.04,
         shadowRadius: 10,
         elevation: 2,
     },

@@ -40,7 +40,12 @@ type ShopDraft = {
   shopName: string;
   categoryId: string;
   category: string;
+  categoryType: string;
+  subCategoryId: string;
   subCategory: string;
+  subCategoryIds: string[];
+  subCategories: string[];
+  subCategoryType: string;
   address: string;
   address1?: string;
   city: string;
@@ -164,7 +169,12 @@ const defaultShopDraft: ShopDraft = {
   shopName: '',
   categoryId: '',
   category: 'Restaurant',
+  categoryType: '',
+  subCategoryId: '',
   subCategory: 'Fast Food',
+  subCategoryIds: [],
+  subCategories: [],
+  subCategoryType: '',
   address: '',
   address1: '',
   city: '',
@@ -312,7 +322,20 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
       shopName: shop?.shopName || '',
       categoryId: shop?.categoryId || '',
       category: shop?.category || defaultShopDraft.category,
+      categoryType: shop?.categoryType || defaultShopDraft.categoryType,
+      subCategoryId: shop?.subCategoryId || shop?.subcategoryId || '',
       subCategory: shop?.subCategory || defaultShopDraft.subCategory,
+      subCategoryIds: Array.isArray(shop?.subCategoryIds)
+        ? shop.subCategoryIds.filter(Boolean)
+        : (shop?.subCategoryId || shop?.subcategoryId)
+          ? [shop?.subCategoryId || shop?.subcategoryId].filter(Boolean)
+          : [],
+      subCategories: Array.isArray(shop?.subCategories)
+        ? shop.subCategories.filter(Boolean)
+        : shop?.subCategory
+          ? [shop.subCategory].filter(Boolean)
+          : [],
+      subCategoryType: shop?.subCategoryType || defaultShopDraft.subCategoryType,
       address: shop?.address || '',
       address1: shop?.address1 || '',
       city: shop?.city || '',

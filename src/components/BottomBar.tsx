@@ -1,86 +1,194 @@
-import React from 'react';
-import { StyleSheet, Text, View, TouchableOpacity, Platform } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Dimensions, Easing, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import Svg, { Defs, LinearGradient, Polygon, Stop } from 'react-native-svg';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
-import { colors } from '../helpers/styles';
 import { useNavigation } from '@react-navigation/native';
+import { colors } from '../helpers/styles';
 
 interface BottomBarProps {
-    activeTab?: 'Home' | 'Banner' | 'Calendar' | 'Insights' | 'Profile';
-    onTabPress?: (tab: string) => void;
+  activeTab?: 'Home' | 'Offers' | 'Calendar' | 'Insights' | 'Profile';
+  onTabPress?: (tab: string) => void;
 }
 
+const TAB_WIDTH = Dimensions.get('window').width / 5;
+const SPOTLIGHT_HEIGHT = 58;
+const INDICATOR_WIDTH = TAB_WIDTH * 0.8;
+const TOP_INSET = (TAB_WIDTH - INDICATOR_WIDTH) / 2;
+
+const points = [
+  `${TOP_INSET},0`,
+  `${TAB_WIDTH - TOP_INSET},0`,
+  `${TAB_WIDTH},${SPOTLIGHT_HEIGHT}`,
+  `0,${SPOTLIGHT_HEIGHT}`,
+].join(' ');
+
+const TrapezoidSpotlight = () => (
+  <Svg
+    width={TAB_WIDTH}
+    height={SPOTLIGHT_HEIGHT}
+    style={StyleSheet.absoluteFillObject}
+    viewBox={`0 0 ${TAB_WIDTH} ${SPOTLIGHT_HEIGHT}`}
+  >
+    <Defs>
+      <LinearGradient id="sg" x1="0" y1="0" x2="0" y2="1">
+        <Stop offset="0" stopColor="#E8521A" stopOpacity="0.25" />
+        <Stop offset="0.7" stopColor="#E8521A" stopOpacity="0.08" />
+        <Stop offset="1" stopColor="#E8521A" stopOpacity="0" />
+      </LinearGradient>
+    </Defs>
+    <Polygon points={points} fill="url(#sg)" />
+  </Svg>
+);
+
 const BottomBar: React.FC<BottomBarProps> = ({ activeTab = 'Home', onTabPress }) => {
-    const navigation = useNavigation<any>();
+  const navigation = useNavigation<any>();
+  const slideX = useRef(new Animated.Value(0)).current;
 
-    const tabs = [
-        { name: 'Home', icon: 'home-outline', activeIcon: 'home', route: 'HomeScreen' },
-        { name: 'Banner', icon: 'image-outline', activeIcon: 'image' },
-        { name: 'Calendar', icon: 'calendar-blank-outline', activeIcon: 'calendar-blank' },
-        { name: 'Insights', icon: 'chart-bar', activeIcon: 'chart-bar' },
-        { name: 'Profile', icon: 'account-outline', activeIcon: 'account', route: 'ProfileScreen' },
-    ];
+  const tabs = [
+    { name: 'Home', icon: 'home-outline', activeIcon: 'home', route: 'HomeScreen', stack: 'bottom' },
+    { name: 'Offers', icon: 'tag-outline', activeIcon: 'tag', route: 'BannerScreen', stack: 'bottom' },
+    { name: 'Calendar', icon: 'calendar-blank-outline', activeIcon: 'calendar-blank' },
+    { name: 'Insights', icon: 'chart-bar', activeIcon: 'chart-bar' },
+    { name: 'Profile', icon: 'account-outline', activeIcon: 'account', route: 'ProfileScreen', stack: 'bottom' },
+  ];
 
-    const handlePress = (tab: any) => {
-        if (onTabPress) {
-            onTabPress(tab.name);
-        } else if (tab.route) {
-            navigation.navigate(tab.route);
-        }
-    };
+  const activeIndex = useMemo(
+    () => Math.max(0, tabs.findIndex((tab) => tab.name === activeTab)),
+    [activeTab],
+  );
+  const [displayIndex, setDisplayIndex] = useState(activeIndex);
 
-    return (
-        <View style={styles.container}>
-            {tabs.map((tab) => {
-                const isActive = activeTab === tab.name;
-                return (
-                    <TouchableOpacity
-                        key={tab.name}
-                        style={styles.tab}
-                        onPress={() => handlePress(tab)}
-                    >
-                        <MaterialCommunityIcons
-                            name={(isActive ? tab.activeIcon : tab.icon) as any}
-                            size={26}
-                            color={isActive ? colors.orange : '#94A3B8'}
-                        />
-                        <Text style={[styles.tabLabel, isActive && styles.activeTabLabel]}>
-                            {tab.name}
-                        </Text>
-                    </TouchableOpacity>
-                );
-            })}
-        </View>
-    );
+  useEffect(() => {
+    setDisplayIndex(activeIndex);
+    Animated.timing(slideX, {
+      toValue: activeIndex * TAB_WIDTH,
+      duration: 220,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [activeIndex, slideX]);
+
+  const performNavigate = (tab: any) => {
+    if (onTabPress) {
+      onTabPress(tab.name);
+      return;
+    }
+    if (tab.route && tab.stack === 'bottom') {
+      navigation.navigate(tab.route);
+      return;
+    }
+    if (tab.route) {
+      navigation.navigate(tab.route);
+    }
+  };
+
+  const handlePress = (tab: any) => {
+    const targetIndex = tabs.findIndex((t) => t.name === tab.name);
+    if (targetIndex < 0) {
+      performNavigate(tab);
+      return;
+    }
+
+    // Start slider animation immediately and navigate at the same time.
+    setDisplayIndex(targetIndex);
+    Animated.timing(slideX, {
+      toValue: targetIndex * TAB_WIDTH,
+      duration: 220,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+    performNavigate(tab);
+  };
+
+  return (
+    <View style={styles.container}>
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.indicatorWrap,
+          {
+            transform: [{ translateX: slideX }],
+          },
+        ]}
+      >
+        <TrapezoidSpotlight />
+        <View style={styles.topIndicator} />
+      </Animated.View>
+
+      {tabs.map((tab) => {
+        const isActive = tabs[displayIndex]?.name === tab.name;
+        return (
+          <TouchableOpacity
+            key={tab.name}
+            style={styles.tab}
+            onPress={() => handlePress(tab)}
+            activeOpacity={0.7}
+          >
+            <MaterialCommunityIcons
+              name={(isActive ? tab.activeIcon : tab.icon) as any}
+              size={26}
+              color={isActive ? colors.orange : '#94A3B8'}
+            />
+            <Text style={[styles.tabLabel, isActive && styles.activeTabLabel]}>{tab.name}</Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
 };
 
 export default BottomBar;
 
 const styles = StyleSheet.create({
-    container: {
-        flexDirection: 'row',
-        backgroundColor: '#FFFFFF',
-        paddingTop: 12,
-        paddingBottom: Platform.OS === 'ios' ? 25 : 12,
-        borderTopWidth: 1,
-        borderTopColor: '#F1F5F9',
-        justifyContent: 'space-around',
-        alignItems: 'center',
-        position: 'absolute',
-        bottom: 0,
-        left: 0,
-        right: 0,
-    },
-    tab: {
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 4,
-    },
-    tabLabel: {
-        fontSize: 10,
-        fontWeight: '600',
-        color: '#94A3B8',
-    },
-    activeTabLabel: {
-        color: colors.orange,
-    },
+  container: {
+    flexDirection: 'row',
+    width: '100%',
+    left: 0,
+    right: 0,
+    backgroundColor: '#FFFFFF',
+    paddingTop: 0,
+    paddingBottom: Platform.OS === 'ios' ? 25 : 12,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+    alignItems: 'flex-start',
+    position: 'absolute',
+    bottom: 0,
+    overflow: 'hidden',
+  },
+  indicatorWrap: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: TAB_WIDTH,
+    height: SPOTLIGHT_HEIGHT,
+    alignItems: 'center',
+  },
+  tab: {
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    gap: 4,
+    paddingTop: 12,
+    flex: 1,
+    minHeight: SPOTLIGHT_HEIGHT,
+    position: 'relative',
+    zIndex: 2,
+  },
+  topIndicator: {
+    position: 'absolute',
+    top: 0,
+    alignSelf: 'center',
+    width: INDICATOR_WIDTH,
+    height: 3,
+    borderBottomLeftRadius: 2,
+    borderBottomRightRadius: 2,
+    backgroundColor: colors.orange,
+  },
+  tabLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#94A3B8',
+  },
+  activeTabLabel: {
+    color: colors.orange,
+  },
 });

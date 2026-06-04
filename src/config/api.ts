@@ -1,1 +1,1 @@
-export const API_BASE_URL = 'http://bachatbazaar.tech/api/merchant/auth';
+export const API_BASE_URL = 'https://bachatbazaar.tech/api/merchant/auth';

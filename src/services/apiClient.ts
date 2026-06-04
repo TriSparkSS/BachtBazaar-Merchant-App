@@ -5,6 +5,7 @@ type RequestOptions = {
   body?: any;
   token?: string | null;
   isFormData?: boolean;
+  extraHeaders?: Record<string, string>;
 };
 
 const API_DEBUG = true;
@@ -43,7 +44,7 @@ const getDebugBody = (body: any, isFormData: boolean) => {
 };
 
 export const apiRequest = async <T>(path: string, options: RequestOptions = {}): Promise<T> => {
-  const { method = 'GET', body, token, isFormData = false } = options;
+  const { method = 'GET', body, token, isFormData = false, extraHeaders } = options;
   const url = buildUrl(path);
 
   const headers: Record<string, string> = {
@@ -56,6 +57,10 @@ export const apiRequest = async <T>(path: string, options: RequestOptions = {}):
 
   if (token) {
     headers.Authorization = `Bearer ${token}`;
+  }
+
+  if (extraHeaders) {
+    Object.assign(headers, extraHeaders);
   }
 
   if (API_DEBUG) {

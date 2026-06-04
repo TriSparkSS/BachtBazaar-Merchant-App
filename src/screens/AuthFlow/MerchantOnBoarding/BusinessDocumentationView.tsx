@@ -285,7 +285,7 @@ const BusinessDocumentationView = () => {
             {/* Footer */}
             <View style={styles.footer}>
                 <TouchableOpacity style={styles.draftButton}>
-                    <Text style={styles.draftButtonText}>Save Draft</Text>
+                    <Text style={styles.draftButtonText}>Back</Text>
                 </TouchableOpacity>
                 <TouchableOpacity 
                     style={styles.continueButton}

@@ -9,6 +9,7 @@ import {
     TextInput,
     ScrollView,
     Dimensions,
+    Image,
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import Feather from 'react-native-vector-icons/Feather';
@@ -33,7 +34,16 @@ const ShopDetailsView = () => {
     // State for categories
     const [selectedCategory, setSelectedCategory] = useState(shopDraft.category);
     const [selectedCategoryId, setSelectedCategoryId] = useState(shopDraft.categoryId);
-    const [selectedSubCategory, setSelectedSubCategory] = useState(shopDraft.subCategory);
+    const [selectedSubCategories, setSelectedSubCategories] = useState<string[]>(
+        Array.isArray(shopDraft.subCategories) && shopDraft.subCategories.length
+            ? shopDraft.subCategories
+            : (shopDraft.subCategory ? [shopDraft.subCategory] : []),
+    );
+    const [selectedSubCategoryIds, setSelectedSubCategoryIds] = useState<string[]>(
+        Array.isArray(shopDraft.subCategoryIds) && shopDraft.subCategoryIds.length
+            ? shopDraft.subCategoryIds
+            : (shopDraft.subCategoryId ? [shopDraft.subCategoryId] : []),
+    );
     const [shopName, setShopName] = useState(shopDraft.shopName);
     const [shopAddress, setShopAddress] = useState(shopDraft.address);
     const [shopAddress1, setShopAddress1] = useState(shopDraft.address1 || '');
@@ -70,6 +80,7 @@ const ShopDetailsView = () => {
                     await saveShopDraft({
                         category: first.label,
                         categoryId: first._id,
+                        categoryType: first.type || '',
                     });
                 }
             } catch (error: any) {
@@ -96,23 +107,37 @@ const ShopDetailsView = () => {
                 setSubcategories(list);
 
                 if (!list.length) {
-                    if (selectedSubCategory) {
-                        setSelectedSubCategory('');
-                        await saveShopDraft({ subCategory: '' });
-                    }
+                    setSelectedSubCategories([]);
+                    setSelectedSubCategoryIds([]);
+                    await saveShopDraft({
+                        subCategory: '',
+                        subCategoryId: '',
+                        subCategories: [],
+                        subCategoryIds: [],
+                        subCategoryType: '',
+                    });
                     return;
                 }
 
-                const isCurrentStillValid = list.some((item) => {
-                    const itemLabel = item.label || item.name || item.value || '';
-                    return itemLabel === selectedSubCategory;
-                });
+                const availableIds = new Set(list.map((item) => item._id).filter(Boolean));
+                const normalizedIds = selectedSubCategoryIds.filter((id) => availableIds.has(id));
+                const normalizedLabels = list
+                    .filter((item) => normalizedIds.includes(item._id || ''))
+                    .map((item) => item.label || item.name || item.value || '')
+                    .filter(Boolean);
 
-                if (!isCurrentStillValid) {
-                    const first = list[0];
-                    const defaultSubcategory = first?.label || first?.name || first?.value || '';
-                    setSelectedSubCategory(defaultSubcategory);
-                    await saveShopDraft({ subCategory: defaultSubcategory });
+                if (normalizedIds.length !== selectedSubCategoryIds.length) {
+                    setSelectedSubCategoryIds(normalizedIds);
+                    setSelectedSubCategories(normalizedLabels);
+                    await saveShopDraft({
+                        subCategoryId: normalizedIds[0] || '',
+                        subCategory: normalizedLabels[0] || '',
+                        subCategoryIds: normalizedIds,
+                        subCategories: normalizedLabels,
+                        subCategoryType: (
+                            list.find((item) => (item._id || '') === (normalizedIds[0] || ''))?.type || ''
+                        ),
+                    });
                 }
             } catch (error: any) {
                 setSubcategories([]);
@@ -123,7 +148,7 @@ const ShopDetailsView = () => {
         };
 
         loadSubcategories();
-    }, [authToken, selectedCategoryId]);
+    }, [authToken, selectedCategoryId, selectedSubCategoryIds]);
 
     useEffect(() => {
         const params = route?.params || {};
@@ -157,7 +182,24 @@ const ShopDetailsView = () => {
         });
     }, [route?.params?.selectedAddress, route?.params?.selectedCity, route?.params?.selectedLatitude, route?.params?.selectedLongitude]);
 
-    const Tag = ({ name, icon, color, textColor, borderColor, isSelected, onPress }: any) => (
+    const getCategoryFallbackIcon = (value: string) => {
+        const key = (value || '').toLowerCase();
+        if (key.includes('restaurant') || key.includes('food')) return 'silverware-fork-knife';
+        if (key.includes('grocery') || key.includes('daily')) return 'cart-outline';
+        if (key.includes('fashion') || key.includes('clothing')) return 'tshirt-crew-outline';
+        if (key.includes('beauty') || key.includes('salon')) return 'face-woman-outline';
+        if (key.includes('home') || key.includes('living')) return 'home-outline';
+        if (key.includes('electronic') || key.includes('mobile')) return 'cellphone';
+        if (key.includes('health') || key.includes('medical')) return 'heart-pulse';
+        if (key.includes('fitness') || key.includes('wellness')) return 'dumbbell';
+        if (key.includes('education') || key.includes('learning')) return 'school-outline';
+        if (key.includes('automobile')) return 'car-outline';
+        if (key.includes('pet')) return 'paw-outline';
+        if (key.includes('gift')) return 'gift-outline';
+        return 'shape-outline';
+    };
+
+    const Tag = ({ name, value, image, color, textColor, borderColor, isSelected, onPress }: any) => (
         <TouchableOpacity 
             onPress={onPress}
             style={[
@@ -166,8 +208,14 @@ const ShopDetailsView = () => {
                 isSelected && { borderWidth: 1 }
             ]}
         >
-            <MaterialCommunityIcons name={icon} size={16} color={textColor} />
-            <Text style={[styles.tagText, { color: textColor }]}>{name}</Text>
+            {image ? (
+                <Image source={{ uri: image }} style={styles.categoryImage} resizeMode="cover" />
+            ) : (
+                <View style={styles.categoryIconFallback}>
+                    <MaterialCommunityIcons name={getCategoryFallbackIcon(value)} size={18} color={textColor} />
+                </View>
+            )}
+            <Text numberOfLines={2} style={[styles.tagText, { color: textColor }]}>{name}</Text>
         </TouchableOpacity>
     );
 
@@ -244,7 +292,8 @@ const ShopDetailsView = () => {
                                     <Tag 
                                         key={cat._id}
                                         name={cat.label}
-                                        icon="shape-outline"
+                                        value={cat.value}
+                                        image={cat.image}
                                         color={selectedCategoryId === cat._id ? '#FFF7ED' : '#F8FAFC'}
                                         textColor={selectedCategoryId === cat._id ? '#EA580C' : '#475569'}
                                         borderColor={selectedCategoryId === cat._id ? '#FB923C' : '#E2E8F0'}
@@ -252,7 +301,18 @@ const ShopDetailsView = () => {
                                         onPress={() => {
                                             setSelectedCategory(cat.label);
                                             setSelectedCategoryId(cat._id);
-                                            saveShopDraft({ category: cat.label, categoryId: cat._id });
+                                            saveShopDraft({
+                                                category: cat.label,
+                                                categoryId: cat._id,
+                                                categoryType: cat.type || '',
+                                                subCategoryId: '',
+                                                subCategory: '',
+                                                subCategoryIds: [],
+                                                subCategories: [],
+                                                subCategoryType: '',
+                                            });
+                                            setSelectedSubCategoryIds([]);
+                                            setSelectedSubCategories([]);
                                         }}
                                     />
                                 ))}
@@ -277,10 +337,26 @@ const ShopDetailsView = () => {
                                             <SubTag 
                                                 key={sub._id}
                                                 name={subLabel}
-                                                isSelected={selectedSubCategory === subLabel}
+                                                isSelected={selectedSubCategoryIds.includes(sub._id || '')}
                                                 onPress={() => {
-                                                    setSelectedSubCategory(subLabel);
-                                                    saveShopDraft({ subCategory: subLabel });
+                                                    const subId = sub._id || '';
+                                                    const exists = selectedSubCategoryIds.includes(subId);
+                                                    const nextIds = exists
+                                                        ? selectedSubCategoryIds.filter((id) => id !== subId)
+                                                        : [...selectedSubCategoryIds, subId];
+                                                    const nextLabels = exists
+                                                        ? selectedSubCategories.filter((name) => name !== subLabel)
+                                                        : [...selectedSubCategories, subLabel];
+
+                                                    setSelectedSubCategoryIds(nextIds);
+                                                    setSelectedSubCategories(nextLabels);
+                                                    saveShopDraft({
+                                                        subCategory: nextLabels[0] || '',
+                                                        subCategoryId: nextIds[0] || '',
+                                                        subCategories: nextLabels,
+                                                        subCategoryIds: nextIds,
+                                                        subCategoryType: sub.type || '',
+                                                    });
                                                 }}
                                             />
                                         );
@@ -390,7 +466,16 @@ const ShopDetailsView = () => {
                             shopName,
                             categoryId: selectedCategoryId,
                             category: selectedCategory,
-                            subCategory: selectedSubCategory,
+                            categoryType: (categories.find((cat) => cat._id === selectedCategoryId)?.type || shopDraft.categoryType || ''),
+                            subCategoryId: selectedSubCategoryIds[0] || '',
+                            subCategory: selectedSubCategories[0] || '',
+                            subCategoryIds: selectedSubCategoryIds,
+                            subCategories: selectedSubCategories,
+                            subCategoryType: (
+                                subcategories.find((sub) => (sub._id || '') === (selectedSubCategoryIds[0] || ''))?.type ||
+                                shopDraft.subCategoryType ||
+                                ''
+                            ),
                             address: shopAddress,
                             address1: shopAddress1.trim() || shopAddress,
                             city,
@@ -536,14 +621,34 @@ const styles = StyleSheet.create({
     tag: {
         flexDirection: 'row',
         alignItems: 'center',
-        paddingVertical: 8,
-        paddingHorizontal: 12,
-        borderRadius: 20,
-        gap: 6,
+        width: '48%',
+        minHeight: 64,
+        paddingVertical: 10,
+        paddingHorizontal: 10,
+        borderRadius: 12,
+        gap: 8,
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
     },
     tagText: {
         fontSize: 12,
         fontWeight: '600',
+        flex: 1,
+        lineHeight: 16,
+    },
+    categoryImage: {
+        width: 28,
+        height: 28,
+        borderRadius: 6,
+        backgroundColor: '#E2E8F0',
+    },
+    categoryIconFallback: {
+        width: 28,
+        height: 28,
+        borderRadius: 6,
+        backgroundColor: '#EEF2F7',
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     subTagsGrid: {
         flexDirection: 'row',

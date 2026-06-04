@@ -14,7 +14,8 @@ export const BottomStack = () => {
 			<BottomStackNav.Navigator
 				screenOptions={{
 					headerShown: false,
-					cardStyle: styles.container
+					cardStyle: styles.container,
+					animation: 'none',
 				}}
 				screenListeners={{
 					state: (e) => {
@@ -30,6 +31,7 @@ export const BottomStack = () => {
 				initialRouteName={'HomeScreen'}
 			>
 				<BottomStackNav.Screen component={Screens.HomeScreen} name='HomeScreen' />
+				<BottomStackNav.Screen component={Screens.BannerScreen} name='BannerScreen' />
 				<BottomStackNav.Screen component={Screens.ProfileScreen} name='ProfileScreen' />
 			</BottomStackNav.Navigator>
 		</>

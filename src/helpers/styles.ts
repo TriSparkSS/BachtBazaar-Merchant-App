@@ -3,7 +3,7 @@ import { Dimensions, Platform, StatusBar } from 'react-native';
 const { width: screenWidth, height: screenHeight } = Dimensions.get('window');
 
 const bottomBarHeight = Platform.OS === 'ios' ? 80 : 65;
-const safeTop = Platform.OS === 'android' ? (StatusBar.currentHeight || 0) : 0;
+const safeTop = 0;
 
 const colors = {
     bg: '#ffffff',

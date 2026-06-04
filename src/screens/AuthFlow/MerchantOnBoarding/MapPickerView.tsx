@@ -24,6 +24,62 @@ const DEFAULT_REGION: Region = {
   longitudeDelta: 0.01,
 };
 
+const MAP_STYLE = [
+  { elementType: 'geometry', stylers: [{ color: '#F2F4F8' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#667085' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#FFFFFF' }] },
+  {
+    featureType: 'road',
+    elementType: 'geometry',
+    stylers: [{ color: '#D4DCE8' }],
+  },
+  {
+    featureType: 'road',
+    elementType: 'labels.text.fill',
+    stylers: [{ color: '#5F6B7A' }],
+  },
+  {
+    featureType: 'road.arterial',
+    elementType: 'geometry',
+    stylers: [{ color: '#C9D3E1' }],
+  },
+  {
+    featureType: 'road.highway',
+    elementType: 'geometry',
+    stylers: [{ color: '#C1CBD8' }],
+  },
+  {
+    featureType: 'poi',
+    elementType: 'geometry',
+    stylers: [{ color: '#F7F3EA' }],
+  },
+  {
+    featureType: 'poi.business',
+    elementType: 'labels.text.fill',
+    stylers: [{ color: '#D9822B' }],
+  },
+  {
+    featureType: 'poi.business',
+    elementType: 'labels.icon',
+    stylers: [{ visibility: 'on' }],
+  },
+  {
+    featureType: 'transit',
+    elementType: 'geometry',
+    stylers: [{ color: '#E8EDF5' }],
+  },
+  {
+    featureType: 'water',
+    elementType: 'geometry',
+    stylers: [{ color: '#CFE3F5' }],
+  },
+  {
+    featureType: 'landscape',
+    elementType: 'geometry',
+    stylers: [{ color: '#F5F6FA' }],
+  },
+];
+
 const findCityFromComponents = (components: any[] = []) => {
   const locality = components.find((c) => c.types?.includes('locality'))?.long_name;
   const admin2 = components.find((c) => c.types?.includes('administrative_area_level_2'))?.long_name;
@@ -103,9 +159,7 @@ const MapPickerView = () => {
 
   const hasMeaningfulMove = (latitude: number, longitude: number) => {
     const prev = lastResolvedRef.current;
-    if (!prev) {
-      return true;
-    }
+    if (!prev) return true;
     const diffLat = Math.abs(prev.latitude - latitude);
     const diffLng = Math.abs(prev.longitude - longitude);
     return diffLat > 0.00005 || diffLng > 0.00005;
@@ -117,7 +171,6 @@ const MapPickerView = () => {
       appAlert('Permission required', 'Please allow location access to use current location.');
       return;
     }
-
     if (!userLocation) {
       appAlert('Location not ready', 'We are still fetching your location. Please try again in a moment.');
       return;
@@ -197,30 +250,22 @@ const MapPickerView = () => {
         ref={mapRef}
         style={styles.map}
         provider="google"
+        customMapStyle={MAP_STYLE}
         initialRegion={DEFAULT_REGION}
         showsUserLocation
         showsMyLocationButton={false}
         onUserLocationChange={(event) => {
           const coords = event.nativeEvent.coordinate;
           if (coords?.latitude && coords?.longitude) {
-            setUserLocation({
-              latitude: coords.latitude,
-              longitude: coords.longitude,
-            });
+            setUserLocation({ latitude: coords.latitude, longitude: coords.longitude });
           }
         }}
         onRegionChange={() => setIsMapMoving(true)}
         onRegionChangeComplete={(nextRegion) => {
           setIsMapMoving(false);
-          if (isProgrammaticMoveRef.current) {
-            return;
-          }
-          if (!hasMeaningfulMove(nextRegion.latitude, nextRegion.longitude)) {
-            return;
-          }
-          if (reverseTimerRef.current) {
-            clearTimeout(reverseTimerRef.current);
-          }
+          if (isProgrammaticMoveRef.current) return;
+          if (!hasMeaningfulMove(nextRegion.latitude, nextRegion.longitude)) return;
+          if (reverseTimerRef.current) clearTimeout(reverseTimerRef.current);
           reverseTimerRef.current = setTimeout(() => {
             onMapPick(nextRegion.latitude, nextRegion.longitude);
           }, 400);
@@ -242,9 +287,7 @@ const MapPickerView = () => {
 
       <TouchableOpacity style={styles.currentLocationBtn} onPress={centerToCurrentLocation}>
         <Feather name="crosshair" size={18} color={colors.white} />
-        <Text style={styles.currentLocationText}>
-          {hasLocationPermission ? 'Use current location' : 'Allow location access'}
-        </Text>
+        <Text style={styles.currentLocationText}>{hasLocationPermission ? 'Use current location' : 'Allow location access'}</Text>
       </TouchableOpacity>
 
       <View style={styles.bottomCard}>
