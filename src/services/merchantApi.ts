@@ -4,6 +4,7 @@ import { validateImageUnderOneMb } from '../helpers/fileValidation';
 import ImageResizer from 'react-native-image-resizer';
 import { Platform } from 'react-native';
 import RNFetchBlob from 'react-native-blob-util';
+import Config from 'react-native-config';
 
 const API_ROOT = 'https://bachatbazaar.tech/api';
 const MERCHANT_API_BASE = 'https://bachatbazaar.tech/api/merchant';
@@ -449,8 +450,8 @@ type UpdateProductPayload = {
   is_featured: boolean;
 };
 
-const PRODUCT_CLIENT_ID = 'TEST11037872f31c071c8519b1b158c427873011';
-const PRODUCT_CLIENT_SECRET = 'cfsk_ma_test_0eb528e0b526d5e7392b52ba8fd086b4_817363c9';
+const PRODUCT_CLIENT_ID = Config.PRODUCT_CLIENT_ID;
+const PRODUCT_CLIENT_SECRET = Config.PRODUCT_CLIENT_SECRET;
 const UPLOAD_BASE_URL = 'https://bachatbazaar.tech';
 
 
@@ -459,6 +460,7 @@ const toAbsoluteMediaUrl = (value?: string) => {
   if (/^(https?:|file:|content:)/i.test(value)) {
     return value;
   }
+
   if (value.startsWith('/')) {
     return `${UPLOAD_BASE_URL}${value}`;
   }
