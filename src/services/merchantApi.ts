@@ -453,6 +453,7 @@ const PRODUCT_CLIENT_ID = 'TEST11037872f31c071c8519b1b158c427873011';
 const PRODUCT_CLIENT_SECRET = 'cfsk_ma_test_0eb528e0b526d5e7392b52ba8fd086b4_817363c9';
 const UPLOAD_BASE_URL = 'https://bachatbazaar.tech';
 
+
 const toAbsoluteMediaUrl = (value?: string) => {
   if (!value) return value;
   if (/^(https?:|file:|content:)/i.test(value)) {
