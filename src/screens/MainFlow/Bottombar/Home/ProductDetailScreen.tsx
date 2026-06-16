@@ -3,16 +3,18 @@ import {
   ActivityIndicator,
   Image,
   RefreshControl,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import ScreenSafeArea from '../../../../components/ScreenSafeArea';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import { colors, safeTop } from '../../../../helpers/styles';
+import { colors } from '../../../../helpers/styles';
+import { formatRupee } from '../../../../helpers/currency';
+import ScreenHeader from '../../../../components/ScreenHeader';
 import { useAppContext } from '../../../../context/AppContext';
 import { appAlert } from '../../../../services/dialogService';
 import {
@@ -200,26 +202,25 @@ const ProductDetailScreen = () => {
 
   if (!productData) {
     return (
-      <SafeAreaView style={[styles.container, { paddingTop: safeTop }]}>
+      <ScreenSafeArea style={styles.container}>
         <View style={styles.centerWrap}>
           <Text style={styles.emptyText}>Product details not found.</Text>
         </View>
-      </SafeAreaView>
+      </ScreenSafeArea>
     );
   }
 
   return (
-    <SafeAreaView style={[styles.container, { paddingTop: safeTop }]}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
-          <MaterialCommunityIcons name="arrow-left" size={24} color={colors.darkGray} />
-        </TouchableOpacity>
-        <Text style={styles.title}>Product Detail</Text>
-        <TouchableOpacity style={styles.editBtn} onPress={() => navigation.navigate('AddProductScreen', { product: productData })}>
-          <MaterialCommunityIcons name="pencil-outline" size={16} color="#C2410C" />
-          <Text style={styles.editBtnText}>Edit</Text>
-        </TouchableOpacity>
-      </View>
+    <ScreenSafeArea style={styles.container}>
+      <ScreenHeader
+        title="Product Detail"
+        rightElement={
+          <TouchableOpacity style={styles.editBtn} onPress={() => navigation.navigate('AddProductScreen', { product: productData })}>
+            <MaterialCommunityIcons name="pencil-outline" size={16} color="#1D4ED8" />
+            <Text style={styles.editBtnText}>Edit</Text>
+          </TouchableOpacity>
+        }
+      />
 
       <ScrollView
         contentContainerStyle={styles.content}
@@ -233,8 +234,8 @@ const ProductDetailScreen = () => {
           <Row label="Description" value={String(productData.description || '-')} multiline />
           <Row label="Category" value={categoryName} />
           <Row label="Subcategory" value={subcategoryName} />
-          <Row label="Price" value={`Rs ${productData.price ?? 0}`} />
-          <Row label="Discounted Price" value={`Rs ${productData.discounted_price ?? 0}`} />
+          <Row label="Price" value={formatRupee(productData.price ?? 0)} />
+          <Row label="Discounted Price" value={formatRupee(productData.discounted_price ?? 0)} />
           <Row label="Stock" value={String(productData.stock ?? 0)} />
           <Row label="SKU" value={String(productData.sku || '-')} />
           <Row label="Active" value={productData.is_active ? 'Yes' : 'No'} />
@@ -269,7 +270,7 @@ const ProductDetailScreen = () => {
           )}
         </TouchableOpacity>
       </ScrollView>
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 
@@ -282,34 +283,18 @@ const Row = ({ label, value, multiline = false }: { label: string; value: string
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F8FAFC' },
-  header: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  backBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#EEF2F7',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  title: { flex: 1, fontSize: 20, fontWeight: '800', color: '#0F172A' },
   editBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#FFF7ED',
+    backgroundColor: '#EFF6FF',
     borderWidth: 1,
-    borderColor: '#FDBA74',
+    borderColor: '#93C5FD',
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
-  editBtnText: { fontSize: 12, fontWeight: '700', color: '#C2410C' },
+  editBtnText: { fontSize: 12, fontWeight: '700', color: '#1D4ED8' },
   content: {
     paddingHorizontal: 16,
     paddingBottom: 28,

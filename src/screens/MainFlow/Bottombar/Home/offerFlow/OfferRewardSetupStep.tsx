@@ -1,8 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import {
   ActivityIndicator,
   Image,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -10,6 +9,8 @@ import {
   View,
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import { useNavigation } from '@react-navigation/native';
+import type { CatalogPickerResult } from './OfferCatalogPickerScreen';
 import { colors } from '../../../../../helpers/styles';
 import {
   MerchantOfferType,
@@ -29,6 +30,7 @@ import {
 } from './rewardTypeUtils';
 import { getItemThumbnailUri, MerchantItemMode } from './merchantItemMode';
 import SelectDropdown from './SelectDropdown';
+import type { OfferFieldErrors } from './offerFlowValidation';
 
 export type RewardSetupState = {
   selectedSubOfferTypeId: string;
@@ -64,6 +66,7 @@ type Props = {
   resolveAssetUrl: (url?: string) => string;
   onOfferLabelChange?: (label: string) => void;
   merchantItemMode: MerchantItemMode;
+  fieldErrors?: OfferFieldErrors;
 };
 
 const OfferRewardSetupStep = ({
@@ -78,8 +81,9 @@ const OfferRewardSetupStep = ({
   resolveAssetUrl,
   onOfferLabelChange,
   merchantItemMode,
+  fieldErrors = {},
 }: Props) => {
-  const [expandedPickerKey, setExpandedPickerKey] = useState<string | null>(null);
+  const navigation = useNavigation<any>();
   const category = getRewardCategory(selectedRewardType);
   const theme = getCategoryTheme(category);
 
@@ -203,6 +207,9 @@ const OfferRewardSetupStep = ({
   const renderSubtypeCards = (title: string, subtitle: string) => (
     <View style={styles.sectionGap}>
       <SectionHeader title={title} subtitle={subtitle} />
+      {fieldErrors.subOfferType ? (
+        <Text style={styles.fieldErrorText}>{fieldErrors.subOfferType}</Text>
+      ) : null}
       {isLoadingSubOfferTypes ? (
         <LoadingBlock />
       ) : (
@@ -300,28 +307,26 @@ const OfferRewardSetupStep = ({
     </>
   );
 
-  const catalogList = useMemo(() => {
-    if (merchantItemMode === 'product') {
-      return selectableProducts.map((item) => ({ kind: 'product' as const, item }));
-    }
-    if (merchantItemMode === 'service') {
-      return selectableServices.map((item) => ({ kind: 'service' as const, item }));
-    }
-    return [
-      ...selectableProducts.map((item) => ({ kind: 'product' as const, item })),
-      ...selectableServices.map((item) => ({ kind: 'service' as const, item })),
-    ];
-  }, [merchantItemMode, selectableProducts, selectableServices]);
+  const catalogTypeForMode = merchantItemMode === 'service' ? 'service' : 'product';
 
-  const catalogEmptyHint =
-    merchantItemMode === 'service'
-      ? 'No services found. Add a service from your catalog first.'
-      : merchantItemMode === 'product'
-        ? 'No products found. Add a product from your catalog first.'
-        : 'No products or services found.';
+  const openCatalogPicker = (
+    selectedProductId: string,
+    selectedServiceId: string,
+    title: string,
+    onPicked: (result: CatalogPickerResult) => void,
+  ) => {
+    if (merchantItemMode === 'unknown') return;
+    navigation.navigate('OfferCatalogPickerScreen', {
+      catalogType: catalogTypeForMode,
+      selectedId: selectedProductId || selectedServiceId,
+      title,
+      preloadedProducts: selectableProducts,
+      preloadedServices: selectableServices,
+      onSelect: onPicked,
+    });
+  };
 
   const renderProductPicker = (
-    pickerKey: string,
     label: string,
     subtitle: string,
     productId: string,
@@ -330,51 +335,17 @@ const OfferRewardSetupStep = ({
     onSelectService: (id: string) => void,
     disabled?: boolean,
     showFreeTag?: boolean,
+    errorMessage?: string,
   ) => {
     const selectedProduct = selectableProducts.find((p) => p._id === productId) || null;
     const selectedService = selectableServices.find((s) => s._id === serviceId) || null;
     const selectedItem = selectedProduct || selectedService;
-    const isExpanded = expandedPickerKey === pickerKey;
-    const selectedId = productId || serviceId;
 
-    const renderCatalogRow = (
-      entry: { kind: 'product' | 'service'; item: MerchantProduct | MerchantService },
-    ) => {
-      const id = entry.item._id || '';
-      const isSelected = entry.kind === 'product' ? productId === id : serviceId === id;
-      const thumb = getItemThumbnailUri(entry.item as any, resolveAssetUrl);
-      return (
-        <TouchableOpacity
-          key={`${pickerKey}-${entry.kind}-${id}`}
-          style={[styles.catalogRow, isSelected && styles.catalogRowActive]}
-          onPress={() => {
-            if (entry.kind === 'product') onSelectProduct(id);
-            else onSelectService(id);
-            setExpandedPickerKey(null);
-          }}
-        >
-          {thumb ? (
-            <Image source={{ uri: thumb }} style={styles.catalogThumb} />
-          ) : (
-            <View style={styles.catalogThumbFallback}>
-              <MaterialCommunityIcons
-                name={entry.kind === 'service' ? 'briefcase-outline' : 'package-variant'}
-                size={20}
-                color="#94A3B8"
-              />
-            </View>
-          )}
-          <View style={{ flex: 1 }}>
-            <Text style={styles.catalogName} numberOfLines={1}>
-              {entry.item.name || 'Untitled'}
-            </Text>
-            <Text style={styles.catalogPrice}>
-              {formatRupee(entry.item.discounted_price ?? entry.item.price ?? 0)}
-            </Text>
-          </View>
-          {isSelected ? <MaterialCommunityIcons name="check-circle" size={20} color="#22C55E" /> : null}
-        </TouchableOpacity>
-      );
+    const handleOpenPicker = () => {
+      openCatalogPicker(productId, serviceId, label, (result) => {
+        if (result.kind === 'product') onSelectProduct(result.id);
+        else onSelectService(result.id);
+      });
     };
 
     return (
@@ -382,7 +353,7 @@ const OfferRewardSetupStep = ({
         <SectionHeader title={label} subtitle={subtitle} />
         {merchantItemMode === 'unknown' ? (
           <View style={styles.infoBanner}>
-            <MaterialCommunityIcons name="alert-circle-outline" size={14} color="#B45309" />
+            <MaterialCommunityIcons name="alert-circle-outline" size={14} color="#1D4ED8" />
             <Text style={styles.infoBannerText}>
               Shop category type is missing. Set your category in shop profile to load the correct list.
             </Text>
@@ -412,35 +383,24 @@ const OfferRewardSetupStep = ({
               </Text>
             </View>
             {!disabled ? (
-              <TouchableOpacity style={styles.changeBtn} onPress={() => setExpandedPickerKey(isExpanded ? null : pickerKey)}>
-                <Text style={styles.changeBtnText}>{isExpanded ? 'Done' : 'Change'}</Text>
+              <TouchableOpacity style={styles.changeBtn} onPress={handleOpenPicker}>
+                <Text style={styles.changeBtnText}>Change</Text>
               </TouchableOpacity>
             ) : null}
           </View>
         ) : (
           <TouchableOpacity
-            style={styles.addItemBtn}
-            onPress={() => setExpandedPickerKey(isExpanded ? null : pickerKey)}
-            disabled={disabled || !catalogList.length}
+            style={[styles.addItemBtn, errorMessage && styles.addItemBtnError]}
+            onPress={handleOpenPicker}
+            disabled={disabled || merchantItemMode === 'unknown'}
           >
-            <MaterialCommunityIcons name="plus-circle-outline" size={18} color={theme.accent} />
-            <Text style={[styles.addItemBtnText, { color: theme.accent }]}>
-              Select {merchantItemMode === 'service' ? 'service' : 'product'}
+            <MaterialCommunityIcons name="plus-circle-outline" size={18} color={errorMessage ? '#DC2626' : theme.accent} />
+            <Text style={[styles.addItemBtnText, { color: errorMessage ? '#DC2626' : theme.accent }]}>
+              Select {merchantItemMode === 'service' ? 'Service' : 'Product'}
             </Text>
           </TouchableOpacity>
         )}
-
-        {!disabled && (isExpanded || !selectedId) ? (
-          <View style={styles.catalogListWrap}>
-            {catalogList.length ? (
-              <ScrollView style={styles.catalogScroll} nestedScrollEnabled keyboardShouldPersistTaps="handled">
-                {catalogList.map(renderCatalogRow)}
-              </ScrollView>
-            ) : (
-              <Text style={styles.emptyHint}>{catalogEmptyHint}</Text>
-            )}
-          </View>
-        ) : null}
+        {errorMessage ? <Text style={styles.fieldErrorText}>{errorMessage}</Text> : null}
       </View>
     );
   };
@@ -673,8 +633,16 @@ const OfferRewardSetupStep = ({
             onChangeText={(customRewardName) => onChange({ customRewardName })}
             placeholder="e.g. Extra Gift with every order"
             maxLength={40}
+            error={fieldErrors.customRewardName}
           />
         </>
+      ) : null}
+
+      {fieldErrors.shopCategory ? (
+        <View style={styles.errorBanner}>
+          <MaterialCommunityIcons name="alert-circle-outline" size={16} color="#DC2626" />
+          <Text style={styles.errorBannerText}>{fieldErrors.shopCategory}</Text>
+        </View>
       ) : null}
 
       {(category === 'bogo' || category === 'free_item') && subOfferTypes.length === 0 && category === 'bogo' ? (
@@ -703,7 +671,6 @@ const OfferRewardSetupStep = ({
 
       {category === 'free_item' || category === 'custom'
         ? renderProductPicker(
-            'free-reward-item',
             category === 'free_item' ? 'Select Free Item' : 'Reward Item',
             category === 'free_item'
               ? 'Choose the item that customers will get for free.'
@@ -714,13 +681,13 @@ const OfferRewardSetupStep = ({
             (id) => onChange({ selectedServiceId: id, selectedProductId: '' }),
             false,
             category === 'free_item',
+            fieldErrors.rewardItem,
           )
         : null}
 
       {category === 'bogo' ? (
         <>
           {renderProductPicker(
-            'bogo-paid',
             merchantItemMode === 'service' ? 'Customer Buys (Paid Service)' : 'Customer Buys (Paid Product)',
             merchantItemMode === 'service'
               ? 'Customer has to purchase this service.'
@@ -729,9 +696,11 @@ const OfferRewardSetupStep = ({
             state.selectedServiceId,
             (id) => onChange({ selectedProductId: id, selectedServiceId: '' }),
             (id) => onChange({ selectedServiceId: id, selectedProductId: '' }),
+            false,
+            undefined,
+            fieldErrors.paidItem,
           )}
           {renderProductPicker(
-            'bogo-free',
             merchantItemMode === 'service' ? 'Customer Gets (Free Service)' : 'Customer Gets (Free Product)',
             merchantItemMode === 'service'
               ? 'Customer will get this service for free.'
@@ -742,6 +711,7 @@ const OfferRewardSetupStep = ({
             (id) => onChange({ freeServiceId: id, freeProductId: '' }),
             bogoMode === 'same',
             true,
+            fieldErrors.freeItem,
           )}
         </>
       ) : null}
@@ -779,12 +749,14 @@ const OfferRewardSetupStep = ({
             subtitle={discountValueSubtitle}
           />
           <IconField
-            icon={category === 'percentage' ? 'percent' : 'currency-inr'}
+            prefix={category === 'percentage' ? undefined : '₹'}
+            icon={category === 'percentage' ? 'percent' : undefined}
             value={state.discountPercent}
             onChangeText={(discountPercent) => onChange({ discountPercent })}
             placeholder={category === 'percentage' ? 'Enter percentage' : 'Enter amount'}
             keyboardType="numeric"
             hint={category === 'percentage' ? 'e.g. 20' : 'e.g. 100'}
+            error={fieldErrors.discountPercent}
           />
           {category === 'flat_amount' ? (
             <View style={styles.tipBanner}>
@@ -816,12 +788,13 @@ const OfferRewardSetupStep = ({
             }
           />
           <IconField
-            icon="currency-inr"
+            prefix="₹"
             value={state.minimumPurchase}
             onChangeText={(minimumPurchase) => onChange({ minimumPurchase })}
             placeholder="Enter minimum order value"
             keyboardType="numeric"
             hint="e.g. 500"
+            error={fieldErrors.minimumPurchase}
           />
         </View>
       ) : null}
@@ -833,7 +806,7 @@ const OfferRewardSetupStep = ({
             subtitle="Set a maximum discount limit if you don't want discount to exceed a value."
           />
           <IconField
-            icon="currency-inr"
+            prefix="₹"
             value={state.maximumDiscountCap}
             onChangeText={(maximumDiscountCap) => onChange({ maximumDiscountCap })}
             placeholder="Enter maximum discount limit"
@@ -876,23 +849,31 @@ const LoadingBlock = ({ label = 'Loading...' }: { label?: string }) => (
 
 const IconField = ({
   icon,
+  prefix,
   value,
   onChangeText,
   placeholder,
   keyboardType = 'default',
   hint,
   maxLength,
+  error,
 }: {
-  icon: string;
+  icon?: string;
+  prefix?: string;
   value: string;
   onChangeText: (v: string) => void;
   placeholder: string;
   keyboardType?: 'default' | 'numeric';
   hint?: string;
   maxLength?: number;
+  error?: string;
 }) => (
-  <View style={styles.iconFieldWrap}>
-    <MaterialCommunityIcons name={icon as any} size={18} color="#64748B" style={styles.iconFieldIcon} />
+  <View>
+    <View style={[styles.iconFieldWrap, error && styles.iconFieldWrapError]}>
+    {prefix ? <Text style={styles.iconFieldPrefix}>{prefix}</Text> : null}
+    {icon ? (
+      <MaterialCommunityIcons name={icon as any} size={18} color="#64748B" style={styles.iconFieldIcon} />
+    ) : null}
     <TextInput
       style={styles.iconFieldInput}
       value={value}
@@ -903,6 +884,8 @@ const IconField = ({
       maxLength={maxLength}
     />
     {hint ? <Text style={styles.iconFieldHint}>{hint}</Text> : null}
+    </View>
+    {error ? <Text style={styles.fieldErrorText}>{error}</Text> : null}
   </View>
 );
 
@@ -1041,7 +1024,43 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingRight: 12,
   },
+  iconFieldWrapError: {
+    borderColor: '#FCA5A5',
+    backgroundColor: '#FEF2F2',
+  },
+  fieldErrorText: {
+    fontSize: 12,
+    color: '#DC2626',
+    fontWeight: '600',
+    marginTop: 6,
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 10,
+    padding: 10,
+  },
+  errorBannerText: {
+    flex: 1,
+    fontSize: 12,
+    color: '#B91C1C',
+    fontWeight: '600',
+  },
+  addItemBtnError: {
+    borderColor: '#FCA5A5',
+    backgroundColor: '#FEF2F2',
+  },
   iconFieldIcon: { marginLeft: 12 },
+  iconFieldPrefix: {
+    marginLeft: 12,
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#64748B',
+  },
   iconFieldInput: { flex: 1, marginLeft: 8, color: '#111827', fontSize: 14 },
   iconFieldHint: { fontSize: 12, color: '#94A3B8', fontWeight: '600', marginRight: 4 },
   infoBanner: {
@@ -1115,7 +1134,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   itemTitle: { fontSize: 14, fontWeight: '800', color: '#111827' },
-  itemPrice: { fontSize: 12, color: '#C2410C', fontWeight: '800', marginTop: 2 },
+  itemPrice: { fontSize: 12, color: '#1D4ED8', fontWeight: '800', marginTop: 2 },
   changeBtn: {
     borderWidth: 1,
     borderColor: '#E2E8F0',
@@ -1135,9 +1154,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: '#F8FAFC',
   },
-  choiceChipActive: { borderColor: '#FDBA74', backgroundColor: '#FFF7ED' },
+  choiceChipActive: { borderColor: '#93C5FD', backgroundColor: '#EFF6FF' },
   choiceChipText: { fontSize: 12, color: '#475569', fontWeight: '700' },
-  choiceChipTextActive: { color: '#C2410C' },
+  choiceChipTextActive: { color: '#1D4ED8' },
   catalogListWrap: { marginTop: 8 },
   catalogScroll: { maxHeight: 260 },
   catalogRow: {
@@ -1162,7 +1181,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   catalogName: { fontSize: 14, fontWeight: '800', color: '#111827' },
-  catalogPrice: { fontSize: 12, color: '#C2410C', fontWeight: '800', marginTop: 2 },
+  catalogPrice: { fontSize: 12, color: '#1D4ED8', fontWeight: '800', marginTop: 2 },
   addItemBtn: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -1,11 +1,10 @@
-import React from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import {
     StyleSheet,
     Text,
     View,
     TouchableOpacity,
     Image,
-    SafeAreaView,
     ScrollView,
     Modal,
     TextInput,
@@ -14,14 +13,14 @@ import {
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import Feather from 'react-native-vector-icons/Feather';
 import Svg, { Circle } from 'react-native-svg';
-import { colors, safeTop } from '../../../../helpers/styles';
-import { BottomBar } from '../../../../components';
+import { colors } from '../../../../helpers/styles';
+import { useBottomTabScrollPadding } from '../../../../helpers/safeArea';
 import { CommonActions, useNavigation } from '@react-navigation/native';
 import { useAppContext } from '../../../../context/AppContext';
 import { navigationRef } from '../../../../navigation';
 import { updatePasswordRequest } from '../../../../services/authApi';
-import { fetchUnifiedProfileRequest } from '../../../../services/merchantApi';
 import { appAlert } from '../../../../services/dialogService';
+import { useBottomTabActive } from '../../../../navigation/MainStack/BottomStack/BottomTabContext';
 
 const resolveImageUri = (value: any): string | null => {
     if (!value) return null;
@@ -61,10 +60,25 @@ const resolveProfileValue = (profile: Record<string, any> | null, key: string) =
 
 const ProfileScreenView = () => {
     const navigation = useNavigation<any>();
-    const { merchant, setupProgress, nextSetupRoute, clearSession, authToken } = useAppContext();
-    const [profileData, setProfileData] = React.useState<Record<string, any> | null>(null);
-    const [isAdminVerified, setIsAdminVerified] = React.useState<boolean | null>(null);
-    const [profileLoading, setProfileLoading] = React.useState(false);
+    const {
+        merchant,
+        setupProgress,
+        nextSetupRoute,
+        clearSession,
+        authToken,
+        accountAccess,
+        merchantProfileSnapshot,
+        personalDocumentDraft,
+        businessDocumentDraft,
+        shopDraft,
+        refreshMerchantProfile,
+    } = useAppContext();
+    const bottomScrollPadding = useBottomTabScrollPadding();
+    const isTabActive = useBottomTabActive('ProfileScreen');
+    const refreshProfileRef = useRef(refreshMerchantProfile);
+    const refreshRequestId = useRef(0);
+    const wasTabActiveRef = useRef(false);
+    const [isRefreshing, setIsRefreshing] = React.useState(false);
     const [showPasswordModal, setShowPasswordModal] = React.useState(false);
     const [oldPassword, setOldPassword] = React.useState('');
     const [newPassword, setNewPassword] = React.useState('');
@@ -74,34 +88,44 @@ const ProfileScreenView = () => {
     const [showConfirmPassword, setShowConfirmPassword] = React.useState(false);
     const [isUpdatingPassword, setIsUpdatingPassword] = React.useState(false);
 
-    React.useEffect(() => {
-        const loadProfile = async () => {
-            if (!authToken) {
-                return;
-            }
-            try {
-                setProfileLoading(true);
-                const response = await fetchUnifiedProfileRequest(authToken);
-                const normalizedProfile = response?.profile || response?.merchant || response?.user || null;
-                setProfileData(normalizedProfile);
-
-                const verifiedFlag = response?.profile?.adminVerification?.isVerified
-                    ?? response?.merchant?.adminVerification?.isVerified
-                    ?? normalizedProfile?.adminVerification?.isVerified;
-                if (typeof verifiedFlag === 'boolean') {
-                    setIsAdminVerified(verifiedFlag);
-                } else {
-                    setIsAdminVerified(null);
-                }
-            } catch (error) {
-                // fallback to local context data
-            } finally {
-                setProfileLoading(false);
-            }
+    const profileData = useMemo(() => {
+        if (!merchantProfileSnapshot && !merchant) {
+            return null;
+        }
+        return {
+            ...(merchantProfileSnapshot || {}),
+            merchant,
+            shop: merchantProfileSnapshot?.shop || shopDraft,
+            personalDocuments: merchantProfileSnapshot?.personalDocuments,
+            businessDocuments: merchantProfileSnapshot?.businessDocuments,
+            documentStatus: merchantProfileSnapshot?.documentStatus,
         };
+    }, [merchantProfileSnapshot, merchant, shopDraft]);
 
-        loadProfile();
-    }, [authToken]);
+    refreshProfileRef.current = refreshMerchantProfile;
+
+    useEffect(() => {
+        const justBecameActive = isTabActive && !wasTabActiveRef.current;
+        wasTabActiveRef.current = isTabActive;
+
+        if (!justBecameActive || !authToken) {
+            return;
+        }
+
+        const requestId = ++refreshRequestId.current;
+        setIsRefreshing(true);
+
+        refreshProfileRef
+            .current()
+            .catch(() => {
+                // Keep showing cached profile data when refresh fails.
+            })
+            .finally(() => {
+                if (requestId === refreshRequestId.current) {
+                    setIsRefreshing(false);
+                }
+            });
+    }, [isTabActive, authToken]);
 
     const handleLogout = () => {
         appAlert('Logout', 'Are you sure you want to logout from your account?', [
@@ -203,12 +227,14 @@ const ProfileScreenView = () => {
         profileData?.personalDocuments?.aadhaarImage?.uploaded ||
         profileData?.personalDocuments?.aadharNumber ||
         profileData?.personalDocuments?.aadhaarNumber ||
-        profileData?.documentStatus?.aadhar === 'uploaded',
+        profileData?.documentStatus?.aadhar === 'uploaded' ||
+        (personalDocumentDraft.uploaded && personalDocumentDraft.documentType === 'Aadhaar'),
     );
     const hasPanDoc = Boolean(
         profileData?.personalDocuments?.panImage?.uploaded ||
         profileData?.personalDocuments?.panNumber ||
-        profileData?.documentStatus?.pan === 'uploaded',
+        profileData?.documentStatus?.pan === 'uploaded' ||
+        (personalDocumentDraft.uploaded && personalDocumentDraft.documentType === 'PAN'),
     );
     const hasAnyBusinessDoc = Boolean(
         profileData?.businessDocuments?.gstImage?.uploaded ||
@@ -219,7 +245,8 @@ const ProfileScreenView = () => {
         profileData?.documentStatus?.gst === 'uploaded' ||
         profileData?.documentStatus?.tradeLicense === 'uploaded' ||
         profileData?.documentStatus?.shopRegistration === 'uploaded' ||
-        profileData?.documentStatus?.fssai === 'uploaded',
+        profileData?.documentStatus?.fssai === 'uploaded' ||
+        businessDocumentDraft.uploaded,
     );
 
     const basicCompletionChecks = [
@@ -235,7 +262,8 @@ const ProfileScreenView = () => {
     const completedProfileItems = basicCompletionChecks.filter((item) => Boolean(item.value)).length;
     const profilePercent = Math.round((completedProfileItems / basicCompletionChecks.length) * 100);
     const missingProfileItems = basicCompletionChecks.filter((item) => !item.value).map((item) => item.label);
-    const visibleProgress = profileData ? profilePercent : setupProgress;
+    const visibleProgress = profileData || merchant ? profilePercent : setupProgress;
+    const showRejectionReason = !accountAccess.isActive && Boolean(accountAccess.message);
     const profileName = String(resolveProfileValue(profileData, 'name') || merchant?.name || 'Merchant');
     const profilePhone = String(resolveProfileValue(profileData, 'phone') || merchant?.phone || '');
     const profileImageUri =
@@ -267,14 +295,22 @@ const ProfileScreenView = () => {
     );
 
     return (
-        <SafeAreaView style={[styles.container, { paddingTop: safeTop }]}>
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+        <View style={styles.container}>
+            <ScrollView
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomScrollPadding }]}
+            >
                 {/* Header */}
                 <View style={styles.header}>
-                    <View>
+                    <View style={{ flex: 1 }}>
                         <Text style={styles.headerTitle}>My Account</Text>
                         <Text style={styles.headerSub}>Manage your profile and store settings</Text>
                     </View>
+                    {isRefreshing ? (
+                        <View style={styles.refreshBadge}>
+                            <ActivityIndicator size="small" color={colors.orange} />
+                        </View>
+                    ) : null}
                     <View style={styles.proBadge}>
                         <MaterialCommunityIcons name="crown" size={14} color="#F59E0B" />
                         <Text style={styles.proText}>Merchant</Text>
@@ -294,14 +330,55 @@ const ProfileScreenView = () => {
                     </View>
                         <Text style={styles.email}>{profileName}</Text>
                     <Text style={styles.phone}>{profilePhone ? ` ${profilePhone}` : '+91 98765 43210'}</Text>
-                    <View style={[styles.verificationBadge, isAdminVerified ? styles.verifiedBadge : styles.pendingBadge]}>
-                        <Text style={[styles.verificationText, isAdminVerified ? styles.verifiedText : styles.pendingText]}>
-                            {isAdminVerified
+                    <View
+                        style={[
+                            styles.verificationBadge,
+                            accountAccess.isActive
+                                ? styles.verifiedBadge
+                                : accountAccess.isBlocked
+                                    ? styles.rejectedBadge
+                                    : styles.pendingBadge,
+                        ]}
+                    >
+                        <Text
+                            style={[
+                                styles.verificationText,
+                                accountAccess.isActive
+                                    ? styles.verifiedText
+                                    : accountAccess.isBlocked
+                                        ? styles.rejectedText
+                                        : styles.pendingText,
+                            ]}
+                        >
+                            {accountAccess.isActive
                                 ? 'Account active'
-                                : 'Awaiting admin approval'}
+                                : accountAccess.statusLabel === 'Rejected'
+                                    ? 'Account rejected'
+                                    : accountAccess.isBlocked
+                                        ? 'Account blocked'
+                                        : 'Awaiting admin approval'}
                         </Text>
                     </View>
                 </View>
+
+                {showRejectionReason ? (
+                    <View style={styles.rejectionCard}>
+                        <View style={styles.rejectionHeader}>
+                            <MaterialCommunityIcons name="alert-circle-outline" size={18} color="#B91C1C" />
+                            <Text style={styles.rejectionTitle}>
+                                {accountAccess.statusLabel === 'Rejected'
+                                    ? 'Rejection reason'
+                                    : accountAccess.statusLabel === 'Blocked'
+                                      ? 'Account blocked'
+                                      : 'Account status'}
+                            </Text>
+                        </View>
+                        <Text style={styles.rejectionText}>{accountAccess.message}</Text>
+                        <Text style={styles.rejectionHint}>
+                            Update your documents or store profile below and resubmit for review.
+                        </Text>
+                    </View>
+                ) : null}
 
                 {/* Progress Card */}
                 <TouchableOpacity style={styles.progressCard} onPress={() => nextSetupRoute && navigation.navigate(nextSetupRoute)}>
@@ -335,11 +412,9 @@ const ProfileScreenView = () => {
                     <View style={styles.progressInfo}>
                         <Text style={styles.progressTitle}>Complete your Profile</Text>
                         <Text style={styles.progressSub} numberOfLines={2}>
-                            {profileLoading
-                                ? 'Refreshing profile data...'
-                                : missingProfileItems.length
-                                    ? `Missing: ${missingProfileItems.slice(0, 2).join(', ')}${missingProfileItems.length > 2 ? '...' : ''}`
-                                    : 'Your merchant profile setup is complete.'}
+                            {missingProfileItems.length
+                                ? `Missing: ${missingProfileItems.slice(0, 2).join(', ')}${missingProfileItems.length > 2 ? '...' : ''}`
+                                : 'Your merchant profile setup is complete.'}
                         </Text>
                     </View>
                     <Feather name="chevron-right" size={24} color={colors.lightGray} />
@@ -359,7 +434,6 @@ const ProfileScreenView = () => {
                     ))}
                 </View>
 
-                <View style={{ height: 100 }} />
             </ScrollView>
 
             <Modal
@@ -492,8 +566,7 @@ const ProfileScreenView = () => {
                 </View>
             </Modal>
 
-            <BottomBar activeTab="Profile" />
-        </SafeAreaView>
+        </View>
     );
 };
 
@@ -525,6 +598,46 @@ const styles = StyleSheet.create({
         color: '#64748B',
         marginTop: 4,
     },
+    refreshBadge: {
+        width: 34,
+        height: 34,
+        borderRadius: 17,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#EFF6FF',
+        marginRight: 8,
+    },
+    rejectionCard: {
+        backgroundColor: '#FEF2F2',
+        borderColor: '#FECACA',
+        borderWidth: 1,
+        borderRadius: 14,
+        padding: 14,
+        marginBottom: 16,
+    },
+    rejectionHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        marginBottom: 6,
+    },
+    rejectionTitle: {
+        fontSize: 14,
+        fontWeight: '800',
+        color: '#991B1B',
+    },
+    rejectionText: {
+        fontSize: 13,
+        color: '#7F1D1D',
+        lineHeight: 19,
+    },
+    rejectionHint: {
+        marginTop: 8,
+        fontSize: 12,
+        color: '#B45309',
+        lineHeight: 17,
+        fontWeight: '600',
+    },
     proBadge: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -539,7 +652,7 @@ const styles = StyleSheet.create({
     proText: {
         fontSize: 12,
         fontWeight: 'bold',
-        color: '#B45309',
+        color: '#1D4ED8',
     },
     identitySection: {
         backgroundColor: colors.white,
@@ -601,22 +714,29 @@ const styles = StyleSheet.create({
         borderWidth: 1,
     },
     pendingBadge: {
-        backgroundColor: '#FFF7ED',
-        borderColor: '#FDBA74',
+        backgroundColor: '#EFF6FF',
+        borderColor: '#93C5FD',
     },
     verifiedBadge: {
         backgroundColor: '#ECFDF3',
         borderColor: '#86EFAC',
+    },
+    rejectedBadge: {
+        backgroundColor: '#FEF2F2',
+        borderColor: '#FCA5A5',
     },
     verificationText: {
         fontSize: 12,
         fontWeight: '700',
     },
     pendingText: {
-        color: '#C2410C',
+        color: '#1D4ED8',
     },
     verifiedText: {
         color: '#166534',
+    },
+    rejectedText: {
+        color: '#B91C1C',
     },
     progressCard: {
         backgroundColor: '#FFFFFF',
@@ -692,7 +812,7 @@ const styles = StyleSheet.create({
     },
     missingText: {
         fontSize: 12,
-        color: '#B45309',
+        color: '#1D4ED8',
         lineHeight: 17,
     },
     menuList: {

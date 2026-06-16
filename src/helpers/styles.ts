@@ -1,9 +1,13 @@
-import { Dimensions, Platform, StatusBar } from 'react-native';
+import { Dimensions, Platform } from 'react-native';
+import { getInitialSafeBottom, getInitialSafeTop, getTabBarHeight } from './safeArea';
 
 const { width: screenWidth, height: screenHeight } = Dimensions.get('window');
 
-const bottomBarHeight = Platform.OS === 'ios' ? 80 : 65;
-const safeTop = 0;
+/** @deprecated Prefer useTabBarHeight() — kept for legacy layout math. */
+const bottomBarHeight = getTabBarHeight(getInitialSafeBottom());
+
+/** @deprecated Prefer ScreenSafeArea or useSafeAreaInsets — kept for legacy imports. */
+const safeTop = getInitialSafeTop();
 
 const colors = {
     bg: '#ffffff',
@@ -21,17 +25,21 @@ const colors = {
     lightGray: '#666666',
     lighterGray: '#999999',
     searchBg: '#F5F5F5',
-    orange: '#FF6B35',
+    orange: '#2563EB',
+    primary: '#2563EB',
+    primaryDark: '#1D4ED8',
+    primaryLight: '#3B82F6',
     darkpink: '#4B164C',
     lightpink: '#E31C5F',
     yellow: '#FFD93D',
     gradientRed: '#E53935',
-    gradientOrange: '#FF6D00',
+    gradientOrange: '#1D4ED8',
+    gradientBlue: '#1D4ED8',
     pastelYellow: '#FFF3E0',
     pastelPurple: '#F3E5F5',
     pastelBlue: '#E3F2FD',
     pastelGreen: '#E8F5E9',
-    pastelOrange: '#FFE0B2',
+    pastelOrange: '#DBEAFE',
     borderGray: '#E0E0E0'
 };
 

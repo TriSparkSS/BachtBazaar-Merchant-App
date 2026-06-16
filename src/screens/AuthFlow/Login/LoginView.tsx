@@ -1,5 +1,6 @@
-import { ActivityIndicator, StyleSheet, Text, View, Image, TextInput, TouchableOpacity, ScrollView, SafeAreaView } from 'react-native'
+import { ActivityIndicator, StyleSheet, Text, View, Image, TextInput, TouchableOpacity, ScrollView } from 'react-native'
 import React, { useState } from 'react'
+import ScreenSafeArea from '../../../components/ScreenSafeArea';
 // import Feather from 'react-native-vector-icons/Feather';
 // import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import { colors, screenWidth } from '../../../helpers/styles';
@@ -66,7 +67,7 @@ const LoginView = () => {
     };
 
     return (
-        <SafeAreaView style={styles.container}>
+        <ScreenSafeArea style={styles.container}>
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
                 {/* Logo & Brand Section */}
                 <View style={styles.brandContainer}>
@@ -168,7 +169,7 @@ const LoginView = () => {
                     </View>
                 </View>
             </ScrollView>
-        </SafeAreaView>
+        </ScreenSafeArea>
     )
 }
 
@@ -320,7 +321,7 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         alignItems: 'center',
         marginBottom: 16,
-        shadowColor: '#FF7D2F',
+        shadowColor: '#2563EB',
         shadowOffset: { width: 0, height: 4 },
         shadowOpacity: 0.3,
         shadowRadius: 8,

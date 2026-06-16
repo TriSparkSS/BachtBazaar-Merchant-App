@@ -10,6 +10,7 @@ import React, {
 } from 'react';
 import { Merchant } from '../services/authApi';
 import { fetchUnifiedProfileRequest } from '../services/merchantApi';
+import { AccountAccessState, resolveAccountAccess, isInactiveMerchantStatus } from '../helpers/accountAccess';
 
 const STORAGE_KEY = 'merchant_app_state_v1';
 
@@ -62,10 +63,22 @@ type StoreBrandingDraft = {
   bannerUploaded?: boolean;
 };
 
+export type MerchantProfileSnapshot = {
+  personalDocuments?: Record<string, any>;
+  businessDocuments?: Record<string, any>;
+  shop?: Record<string, any>;
+  documentStatus?: Record<string, any>;
+  profileImage?: any;
+  merchantShop?: any;
+  merchant?: Record<string, any>;
+  [key: string]: any;
+};
+
 type AppContextValue = {
   isHydrated: boolean;
   authToken: string | null;
   merchant: Merchant | null;
+  merchantProfileSnapshot: MerchantProfileSnapshot | null;
   personalDocumentDraft: PersonalDocumentDraft;
   businessDocumentDraft: BusinessDocumentDraft;
   shopDraft: ShopDraft;
@@ -79,9 +92,39 @@ type AppContextValue = {
   saveBusinessDocumentDraft: (draft: Partial<BusinessDocumentDraft>) => Promise<void>;
   saveShopDraft: (draft: Partial<ShopDraft>) => Promise<void>;
   saveStoreBrandingDraft: (draft: Partial<StoreBrandingDraft>) => Promise<void>;
+  refreshMerchantProfile: (fallbackMerchant?: Merchant) => Promise<{
+    response: any;
+    isComplete: boolean;
+    nextRoute: string | null;
+  } | null>;
+  accountAccess: AccountAccessState;
 };
 
 const normalizePhone = (phone?: string | null) => (phone || '').replace(/\D/g, '').slice(-10);
+
+const resolveIdValue = (value: any): string => {
+  if (!value) return '';
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number') return String(value);
+  if (typeof value === 'object') {
+    if (typeof value._id === 'string') return value._id;
+    if (typeof value.id === 'string') return value.id;
+  }
+  return '';
+};
+
+const normalizeProfileResponse = (response: any) => {
+  const root = response?.data || response || {};
+  const profile = root?.profile || {};
+  return {
+    profile,
+    merchant: profile?.merchant || root?.merchant || null,
+    personalDocuments: profile?.personalDocuments || root?.personalDocuments || {},
+    businessDocuments: profile?.businessDocuments || root?.businessDocuments || {},
+    shop: profile?.shop || root?.shop || {},
+    adminVerification: profile?.adminVerification || root?.adminVerification || null,
+  };
+};
 
 const getDocUploaded = (value: any) =>
   Boolean(
@@ -200,6 +243,9 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
   const [shopDraft, setShopDraft] = useState(defaultShopDraft);
   const [storeBrandingDraft, setStoreBrandingDraft] = useState(defaultStoreBrandingDraft);
   const [hasProfileSynced, setHasProfileSynced] = useState(false);
+  const [adminVerified, setAdminVerified] = useState<boolean | null>(null);
+  const [merchantProfileSnapshot, setMerchantProfileSnapshot] = useState<MerchantProfileSnapshot | null>(null);
+  const profileSyncInFlightRef = React.useRef<Promise<any> | null>(null);
 
   useEffect(() => {
     let didHydrate = false;
@@ -257,11 +303,16 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
   }, [isHydrated, authToken, merchant, personalDocumentDraft, businessDocumentDraft, shopDraft, storeBrandingDraft]);
 
   const applyProfileData = useCallback((response: any, fallbackMerchant?: Merchant) => {
-    const profile = response?.profile || {};
-    const merchantFromProfile = profile?.merchant || response?.merchant || fallbackMerchant || null;
-    const personal = profile?.personalDocuments || {};
-    const business = profile?.businessDocuments || {};
-    const shop = profile?.shop || {};
+    const normalized = normalizeProfileResponse(response);
+    const {
+      merchant: merchantFromProfileRaw,
+      personalDocuments: personal,
+      businessDocuments: business,
+      shop,
+      adminVerification,
+    } = normalized;
+
+    const merchantFromProfile = merchantFromProfileRaw || fallbackMerchant || null;
 
     const hasAadhaar = getDocUploaded(personal?.aadharImage || personal?.aadhaarImage);
     const hasPanPersonal = getDocUploaded(personal?.panImage);
@@ -279,8 +330,19 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
           ...(fallbackMerchant || {}),
           ...merchantFromProfile,
           phone: normalizePhone(merchantFromProfile?.phone) || normalizePhone(fallbackMerchant?.phone),
+          status: merchantFromProfile?.status ?? fallbackMerchant?.status,
+          isVerified: merchantFromProfile?.isVerified ?? fallbackMerchant?.isVerified ?? false,
+          isBlocked: merchantFromProfile?.isBlocked === true,
+          rejectedReason: merchantFromProfile?.rejectedReason ?? fallbackMerchant?.rejectedReason ?? null,
         }
       : fallbackMerchant || null;
+
+    const adminVerifiedFlag =
+      !isInactiveMerchantStatus(syncedMerchant?.status) &&
+      (adminVerification?.isVerified ??
+        syncedMerchant?.adminVerification?.isVerified ??
+        null);
+    setAdminVerified(typeof adminVerifiedFlag === 'boolean' ? adminVerifiedFlag : null);
 
     const nextPersonalDraft: PersonalDocumentDraft = {
       documentType: hasPanPersonal ? 'PAN' : 'Aadhaar',
@@ -317,32 +379,45 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
       uploaded: hasAnyBusinessDoc,
     };
 
-    const nextShopDraft: ShopDraft = {
-      ...defaultShopDraft,
-      shopName: shop?.shopName || '',
-      categoryId: shop?.categoryId || '',
-      category: shop?.category || defaultShopDraft.category,
-      categoryType: shop?.categoryType || defaultShopDraft.categoryType,
-      subCategoryId: shop?.subCategoryId || shop?.subcategoryId || '',
-      subCategory: shop?.subCategory || defaultShopDraft.subCategory,
-      subCategoryIds: Array.isArray(shop?.subCategoryIds)
-        ? shop.subCategoryIds.filter(Boolean)
-        : (shop?.subCategoryId || shop?.subcategoryId)
-          ? [shop?.subCategoryId || shop?.subcategoryId].filter(Boolean)
-          : [],
-      subCategories: Array.isArray(shop?.subCategories)
-        ? shop.subCategories.filter(Boolean)
-        : shop?.subCategory
-          ? [shop.subCategory].filter(Boolean)
-          : [],
-      subCategoryType: shop?.subCategoryType || defaultShopDraft.subCategoryType,
-      address: shop?.address || '',
-      address1: shop?.address1 || '',
-      city: shop?.city || '',
-      phone: normalizePhone(shop?.phone) || normalizePhone(syncedMerchant?.phone),
-      latitude: typeof shop?.latitude === 'number' ? shop.latitude : undefined,
-      longitude: typeof shop?.longitude === 'number' ? shop.longitude : undefined,
-    };
+    const resolvedCategoryId = resolveIdValue(shop?.categoryId || shop?.category_id);
+    const resolvedSubCategoryId = resolveIdValue(shop?.subCategoryId || shop?.subcategoryId || shop?.subcategory_id);
+
+    let nextShopDraftSnapshot = defaultShopDraft;
+
+    setShopDraft((prev) => {
+      const nextShopDraft: ShopDraft = {
+        ...prev,
+        shopName: shop?.shopName || prev.shopName || '',
+        categoryId: resolvedCategoryId || prev.categoryId || '',
+        category: shop?.category || prev.category || defaultShopDraft.category,
+        categoryType: shop?.categoryType || shop?.category_type || prev.categoryType || '',
+        subCategoryId: resolvedSubCategoryId || prev.subCategoryId || '',
+        subCategory: shop?.subCategory || shop?.subcategory || prev.subCategory || defaultShopDraft.subCategory,
+        subCategoryIds: Array.isArray(shop?.subCategoryIds)
+          ? shop.subCategoryIds.filter(Boolean)
+          : Array.isArray(shop?.subcategoryIds)
+            ? shop.subcategoryIds.filter(Boolean)
+            : resolvedSubCategoryId
+              ? [resolvedSubCategoryId]
+              : prev.subCategoryIds,
+        subCategories: Array.isArray(shop?.subCategories)
+          ? shop.subCategories.filter(Boolean)
+          : Array.isArray(shop?.subcategories)
+            ? shop.subcategories.filter(Boolean)
+            : shop?.subCategory || shop?.subcategory
+              ? [shop?.subCategory || shop?.subcategory].filter(Boolean)
+              : prev.subCategories,
+        subCategoryType: shop?.subCategoryType || shop?.subcategoryType || prev.subCategoryType || '',
+        address: shop?.address || prev.address || '',
+        address1: shop?.address1 || prev.address1 || '',
+        city: shop?.city || prev.city || '',
+        phone: normalizePhone(shop?.phone) || normalizePhone(syncedMerchant?.phone) || prev.phone || '',
+        latitude: typeof shop?.latitude === 'number' ? shop.latitude : prev.latitude,
+        longitude: typeof shop?.longitude === 'number' ? shop.longitude : prev.longitude,
+      };
+      nextShopDraftSnapshot = nextShopDraft;
+      return nextShopDraft;
+    });
 
     const nextStoreBrandingDraft: StoreBrandingDraft = {
       logo: null,
@@ -358,35 +433,61 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
       ...nextBusinessDraft,
       ...(hasAnyBusinessDoc ? {} : { certificateId: '' }),
     });
-    setShopDraft(nextShopDraft);
     setStoreBrandingDraft(nextStoreBrandingDraft);
+    setMerchantProfileSnapshot({
+      ...(normalized.profile || {}),
+      personalDocuments: personal,
+      businessDocuments: business,
+      shop,
+      documentStatus: normalized.profile?.documentStatus,
+      merchant: merchantFromProfile,
+    });
 
-    return getCompletionFromState({
+    const completion = getCompletionFromState({
       merchant: syncedMerchant,
       personalDocumentDraft: nextPersonalDraft,
       businessDocumentDraft: {
         ...nextBusinessDraft,
         ...(hasAnyBusinessDoc ? {} : { certificateId: '' }),
       },
-      shopDraft: nextShopDraft,
+      shopDraft: nextShopDraftSnapshot,
       storeBrandingDraft: nextStoreBrandingDraft,
     });
+
+    return completion;
   }, []);
 
   const syncProfileFromApi = useCallback(
     async (token: string, fallbackMerchant?: Merchant) => {
+      if (profileSyncInFlightRef.current) {
+        return profileSyncInFlightRef.current;
+      }
+
+      const syncPromise = (async () => {
+        try {
+          const response = await fetchUnifiedProfileRequest(token);
+          const result = applyProfileData(response, fallbackMerchant);
+          return { response, ...result };
+        } catch (error) {
+          const fallback: Merchant | null = fallbackMerchant || merchant;
+          const result = getCompletionFromState({
+            merchant: fallback,
+            personalDocumentDraft,
+            businessDocumentDraft,
+            shopDraft,
+            storeBrandingDraft,
+          });
+          return { response: null, ...result };
+        }
+      })();
+
+      profileSyncInFlightRef.current = syncPromise;
       try {
-        const response = await fetchUnifiedProfileRequest(token);
-        return applyProfileData(response, fallbackMerchant);
-      } catch (error) {
-        const fallback: Merchant | null = fallbackMerchant || merchant;
-        return getCompletionFromState({
-          merchant: fallback,
-          personalDocumentDraft,
-          businessDocumentDraft,
-          shopDraft,
-          storeBrandingDraft,
-        });
+        return await syncPromise;
+      } finally {
+        if (profileSyncInFlightRef.current === syncPromise) {
+          profileSyncInFlightRef.current = null;
+        }
       }
     },
     [
@@ -399,25 +500,35 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
     ],
   );
 
+  const refreshMerchantProfile = useCallback(
+    async (fallbackMerchant?: Merchant) => {
+      if (!authToken) return null;
+      return syncProfileFromApi(authToken, fallbackMerchant || merchant || undefined);
+    },
+    [authToken, merchant, syncProfileFromApi],
+  );
+
   const setSession = useCallback(async (token: string, nextMerchant: Merchant) => {
     setAuthToken(token);
     setMerchant(nextMerchant);
     const result = await syncProfileFromApi(token, nextMerchant);
     setHasProfileSynced(true);
     return {
-      isComplete: result.isComplete,
-      nextRoute: result.nextSetupRoute,
+      isComplete: result?.isComplete ?? false,
+      nextRoute: result?.nextSetupRoute ?? null,
     };
   }, [syncProfileFromApi]);
 
   const clearSession = useCallback(async () => {
     setAuthToken(null);
     setMerchant(null);
+    setAdminVerified(null);
     setPersonalDocumentDraft(defaultPersonalDocumentDraft);
     setBusinessDocumentDraft(defaultBusinessDocumentDraft);
     setShopDraft(defaultShopDraft);
     setStoreBrandingDraft(defaultStoreBrandingDraft);
     setHasProfileSynced(false);
+    setMerchantProfileSnapshot(null);
     await AsyncStorage.removeItem(STORAGE_KEY);
   }, []);
 
@@ -447,7 +558,7 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
     syncProfileFromApi(authToken).finally(() => setHasProfileSynced(true));
   }, [isHydrated, authToken, hasProfileSynced, syncProfileFromApi]);
 
-  const { setupProgress, nextSetupRoute } = getCompletionFromState({
+  const { setupProgress, nextSetupRoute, isComplete: isSetupComplete } = getCompletionFromState({
     merchant,
     personalDocumentDraft,
     businessDocumentDraft,
@@ -455,17 +566,29 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
     storeBrandingDraft,
   });
 
+  const accountAccess = useMemo(
+    () =>
+      resolveAccountAccess({
+        merchant,
+        adminVerified,
+        isSetupComplete,
+      }),
+    [merchant, adminVerified, isSetupComplete],
+  );
+
   const value = useMemo<AppContextValue>(
     () => ({
       isHydrated,
       authToken,
       merchant,
+      merchantProfileSnapshot,
       personalDocumentDraft,
       businessDocumentDraft,
       shopDraft,
       storeBrandingDraft,
       setupProgress,
       nextSetupRoute,
+      accountAccess,
       setSession,
       clearSession,
       updateMerchant,
@@ -473,17 +596,20 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
       saveBusinessDocumentDraft,
       saveShopDraft,
       saveStoreBrandingDraft,
+      refreshMerchantProfile,
     }),
     [
       isHydrated,
       authToken,
       merchant,
+      merchantProfileSnapshot,
       personalDocumentDraft,
       businessDocumentDraft,
       shopDraft,
       storeBrandingDraft,
       setupProgress,
       nextSetupRoute,
+      accountAccess,
       setSession,
       clearSession,
       updateMerchant,
@@ -491,6 +617,7 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
       saveBusinessDocumentDraft,
       saveShopDraft,
       saveStoreBrandingDraft,
+      refreshMerchantProfile,
     ],
   );
 

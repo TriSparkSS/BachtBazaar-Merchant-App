@@ -4,12 +4,17 @@ export type Merchant = {
   _id: string;
   phone: string;
   isVerified: boolean;
+  isBlocked?: boolean;
+  status?: string;
+  role?: string;
   name?: string;
   gender?: string;
   city?: string;
   email?: string;
-  profileImage?: string;
+  profileImage?: string | Record<string, any>;
   kycStatus?: string;
+  rejectedReason?: string | null;
+  adminVerification?: { isVerified?: boolean };
 };
 
 export type AuthResponse = {

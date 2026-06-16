@@ -1,4 +1,7 @@
 import { MerchantOfferType, MerchantSubOfferType } from '../../../../../services/merchantApi';
+import { formatRupee } from '../../../../../helpers/currency';
+
+export { formatRupee };
 
 export type RewardCategory =
   | 'percentage'
@@ -26,7 +29,7 @@ export const getCategoryTheme = (category: RewardCategory) => {
     case 'percentage':
       return { accent: '#7C3AED', soft: '#F5F3FF', border: '#DDD6FE', example: '30% OFF' };
     case 'flat_discount':
-      return { accent: '#EA580C', soft: '#FFF7ED', border: '#FED7AA', example: '₹100 OFF' };
+      return { accent: '#2563EB', soft: '#EFF6FF', border: '#BFDBFE', example: '₹100 OFF' };
     case 'flat_amount':
       return { accent: '#16A34A', soft: '#F0FDF4', border: '#BBF7D0', example: '₹100 OFF' };
     case 'bogo':
@@ -61,10 +64,4 @@ export const isSameProductSubtype = (subtype: MerchantSubOfferType | null | unde
 export const isDifferentProductSubtype = (subtype: MerchantSubOfferType | null | undefined) => {
   const token = subtypeToken(subtype);
   return token.includes('different product') || token.includes('different_item') || token === 'different';
-};
-
-export const formatRupee = (value: string | number) => {
-  const num = Number(value);
-  if (!Number.isFinite(num) || num <= 0) return '₹0';
-  return `₹${num.toLocaleString('en-IN')}`;
 };

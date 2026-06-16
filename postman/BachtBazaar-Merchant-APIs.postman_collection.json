@@ -53,7 +53,7 @@
           { "key": "Authorization", "value": "Bearer {{token}}" }
         ],
         "url": {
-          "raw": "{{baseUrl}}/api/profile",
+          "raw": "{{baseUrl}}/api/profile/merchant",
           "host": ["{{baseUrl}}"],
           "path": ["api", "profile"]
         },

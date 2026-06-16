@@ -106,7 +106,7 @@ const OfferReviewStep = ({
 
   if (maximumDiscountCap) {
     rewardRows.push({
-      icon: 'cash-multiple',
+      icon: 'tag-outline',
       label: 'Max Discount Cap',
       value: formatRupee(maximumDiscountCap),
     });
@@ -185,7 +185,7 @@ const OfferReviewStep = ({
       </View>
 
       <ReviewSection title="Offer Details" rows={basicRows} />
-      <ReviewSection title="Reward Setup" rows={rewardRows} accent="#EA580C" />
+      <ReviewSection title="Reward Setup" rows={rewardRows} accent="#2563EB" />
 
       {(paidItem || freeItem) && (category === 'bogo' || category === 'free_item' || category === 'custom') ? (
         <View style={styles.sectionCard}>
@@ -315,7 +315,7 @@ const styles = StyleSheet.create({
   },
   itemChipLabel: { fontSize: 10, color: '#64748B', fontWeight: '700', textTransform: 'uppercase' },
   itemChipName: { fontSize: 14, fontWeight: '800', color: '#111827', marginTop: 2 },
-  itemChipPrice: { fontSize: 12, fontWeight: '800', color: '#C2410C', marginTop: 2 },
+  itemChipPrice: { fontSize: 12, fontWeight: '800', color: '#1D4ED8', marginTop: 2 },
   termsCard: {
     borderWidth: 1,
     borderColor: '#E2E8F0',

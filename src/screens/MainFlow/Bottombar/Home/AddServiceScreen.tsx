@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Image,
   RefreshControl,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -11,10 +10,11 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import Feather from 'react-native-vector-icons/Feather';
+import ScreenSafeArea from '../../../../components/ScreenSafeArea';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import { colors, safeTop } from '../../../../helpers/styles';
+import { colors } from '../../../../helpers/styles';
+import ScreenHeader from '../../../../components/ScreenHeader';
 import { appAlert } from '../../../../services/dialogService';
 import { useAppContext } from '../../../../context/AppContext';
 import {
@@ -370,14 +370,8 @@ const AddServiceScreen = () => {
   };
 
   return (
-    <SafeAreaView style={[styles.container, { paddingTop: safeTop }]}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.headerIcon}>
-          <Feather name="arrow-left" size={22} color={colors.darkGray} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>{isEditMode ? 'Edit Service' : 'Add Service'}</Text>
-        <View style={{ width: 36 }} />
-      </View>
+    <ScreenSafeArea style={styles.container}>
+      <ScreenHeader title={isEditMode ? 'Edit Service' : 'Add Service'} />
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
@@ -408,8 +402,8 @@ const AddServiceScreen = () => {
             </ScrollView>
           )}
 
-          <Field label="Price" value={price} onChangeText={setPrice} placeholder="2500" keyboardType="numeric" />
-          <Field label="Discounted Price" value={discountedPrice} onChangeText={setDiscountedPrice} placeholder="1999" keyboardType="numeric" />
+          <Field label="Price" prefix="₹" value={price} onChangeText={setPrice} placeholder="2500" keyboardType="numeric" />
+          <Field label="Discounted Price" prefix="₹" value={discountedPrice} onChangeText={setDiscountedPrice} placeholder="1999" keyboardType="numeric" />
 
           <View style={styles.fieldWrap}>
             <View style={styles.sectionHeaderRow}>
@@ -492,7 +486,7 @@ const AddServiceScreen = () => {
           ) : null}
         </View>
       </ScrollView>
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 
@@ -503,6 +497,7 @@ const Field = ({
   placeholder,
   multiline = false,
   keyboardType = 'default',
+  prefix,
 }: {
   label: string;
   value: string;
@@ -510,19 +505,23 @@ const Field = ({
   placeholder: string;
   multiline?: boolean;
   keyboardType?: 'default' | 'numeric';
+  prefix?: string;
 }) => (
   <View style={styles.fieldWrap}>
     <Text style={styles.fieldLabel}>{label}</Text>
-    <TextInput
-      style={[styles.input, multiline && styles.inputMultiline]}
-      value={value}
-      onChangeText={onChangeText}
-      placeholder={placeholder}
-      placeholderTextColor={colors.lighterGray}
-      multiline={multiline}
-      keyboardType={keyboardType}
-      textAlignVertical={multiline ? 'top' : 'center'}
-    />
+    <View style={[styles.inputWrap, multiline && styles.inputWrapMultiline]}>
+      {prefix ? <Text style={styles.inputPrefix}>{prefix}</Text> : null}
+      <TextInput
+        style={[styles.input, multiline && styles.inputMultiline, prefix ? styles.inputWithPrefix : null]}
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor={colors.lighterGray}
+        multiline={multiline}
+        keyboardType={keyboardType}
+        textAlignVertical={multiline ? 'top' : 'center'}
+      />
+    </View>
   </View>
 );
 
@@ -546,23 +545,6 @@ const Toggle = ({ label, value, onToggle }: { label: string; value: boolean; onT
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#FBFBFB' },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: colors.white,
-  },
-  headerIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#F8FAFC',
-  },
-  headerTitle: { fontSize: 18, fontWeight: '800', color: '#111827' },
   scrollContent: { padding: 16, paddingBottom: 100 },
   card: {
     backgroundColor: colors.white,
@@ -586,8 +568,8 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
   },
   chipActive: {
-    backgroundColor: '#FFF7ED',
-    borderColor: '#FDBA74',
+    backgroundColor: '#EFF6FF',
+    borderColor: '#93C5FD',
   },
   chipText: {
     fontSize: 12,
@@ -595,19 +577,33 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   chipTextActive: {
-    color: '#C2410C',
+    color: '#1D4ED8',
   },
   fieldWrap: { marginBottom: 12 },
   fieldLabel: { fontSize: 12, color: '#334155', fontWeight: '700', marginBottom: 6 },
-  input: {
-    height: 46,
+  inputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
     borderWidth: 1,
     borderColor: '#E2E8F0',
     borderRadius: 10,
-    paddingHorizontal: 12,
-    color: '#0F172A',
     backgroundColor: '#FCFCFD',
   },
+  inputWrapMultiline: { alignItems: 'flex-start' },
+  inputPrefix: {
+    marginLeft: 12,
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#64748B',
+  },
+  input: {
+    flex: 1,
+    height: 46,
+    paddingHorizontal: 12,
+    color: '#0F172A',
+    backgroundColor: 'transparent',
+  },
+  inputWithPrefix: { paddingLeft: 8 },
   inputMultiline: { minHeight: 90, paddingTop: 10, height: undefined },
   readonlyWrap: {
     minHeight: 46,
@@ -642,9 +638,9 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 42,
     borderRadius: 10,
-    backgroundColor: '#FFF7ED',
+    backgroundColor: '#EFF6FF',
     borderWidth: 1,
-    borderColor: '#FDBA74',
+    borderColor: '#93C5FD',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -652,7 +648,7 @@ const styles = StyleSheet.create({
   },
   imagePickerText: {
     fontSize: 12,
-    color: '#C2410C',
+    color: '#1D4ED8',
     fontWeight: '700',
   },
   thumbnailPreview: {
@@ -713,7 +709,7 @@ const styles = StyleSheet.create({
     padding: 3,
     justifyContent: 'center',
   },
-  togglePillActive: { backgroundColor: '#FDBA74' },
+  togglePillActive: { backgroundColor: '#93C5FD' },
   toggleDot: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#FFFFFF' },
   toggleDotActive: { transform: [{ translateX: 20 }], backgroundColor: colors.orange },
   submitButton: {

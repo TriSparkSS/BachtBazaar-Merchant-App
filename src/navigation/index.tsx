@@ -1,8 +1,8 @@
 import React from 'react';
-import { ActivityIndicator, BackHandler, View } from 'react-native';
+import { ActivityIndicator, BackHandler, StatusBar, View } from 'react-native';
 import { NavigationContainer, createNavigationContainerRef, StackActions } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import { AuthStack } from './AuthStack';
 import { MainStack } from './MainStack';
 import { useAppContext } from '../context/AppContext';
@@ -77,7 +77,8 @@ export const AppNavigation = () => {
 
 	if (!isHydrated) {
 		return (
-			<SafeAreaProvider>
+			<SafeAreaProvider initialMetrics={initialWindowMetrics}>
+				<StatusBar barStyle="dark-content" translucent backgroundColor="transparent" />
 				<View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.white }}>
 					<ActivityIndicator size="large" color={colors.orange} />
 				</View>
@@ -86,7 +87,8 @@ export const AppNavigation = () => {
 	}
 
 	return (
-		<SafeAreaProvider>
+		<SafeAreaProvider initialMetrics={initialWindowMetrics}>
+			<StatusBar barStyle="dark-content" translucent backgroundColor="transparent" />
 			<NavigationContainer ref={navigationRef}>
 				<RootStackNav.Navigator
 					screenOptions={{

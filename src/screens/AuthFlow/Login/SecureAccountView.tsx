@@ -1,15 +1,16 @@
-import { ActivityIndicator, StyleSheet, Text, View, Image, TextInput, TouchableOpacity, ScrollView, SafeAreaView, InteractionManager, Platform } from 'react-native'
+import { ActivityIndicator, StyleSheet, Text, View, Image, TextInput, TouchableOpacity, ScrollView, InteractionManager, Platform } from 'react-native'
 import React, { useState } from 'react'
 import Feather from 'react-native-vector-icons/Feather';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
-import { colors, screenWidth, safeTop } from '../../../helpers/styles';
+import { colors, screenWidth } from '../../../helpers/styles';
 import { useNavigation, CommonActions } from '@react-navigation/native';
 import { PasswordSetModal } from '../../../components';
 import { navigationRef } from '../../../navigation';
-import backarrowicon from '../../../assets/icons/backarrow.png'
+import { ScreenBackButton } from '../../../components/ScreenHeader';
 import { setPasswordRequest } from '../../../services/authApi';
 import { useAppContext } from '../../../context/AppContext';
 import { appAlert } from '../../../services/dialogService';
+import ScreenSafeArea from '../../../components/ScreenSafeArea';
 
 /** Run after modal hides — StackActions.replace + Modal timing often fails; reset is reliable. */
 const afterModalNavigate = (go: () => void) => {
@@ -72,12 +73,10 @@ const SecureAccountView = () => {
     };
 
     return (
-        <SafeAreaView style={[styles.container, { paddingTop: safeTop }]}>
+        <ScreenSafeArea style={styles.container}>
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
                 {/* Back Button */}
-                <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
-                    <Image source={backarrowicon} style={styles.backarrowicon} />
-                </TouchableOpacity>
+                <ScreenBackButton style={styles.backButton} />
 
                 {/* Logo Section */}
                 <View style={styles.brandContainer}>
@@ -207,7 +206,7 @@ const SecureAccountView = () => {
                     });
                 }}
             />
-        </SafeAreaView>
+        </ScreenSafeArea>
     )
 }
 
@@ -226,11 +225,6 @@ const styles = StyleSheet.create({
         alignSelf: 'flex-start',
         marginLeft: 20,
         marginTop: 10,
-    },
-    backarrowicon: {
-        width: 24,
-        height: 24,
-        resizeMode: 'contain',
     },
     brandContainer: {
         alignItems: 'center',
@@ -338,7 +332,7 @@ const styles = StyleSheet.create({
         width: screenWidth * 0.85,
         justifyContent: 'center',
         alignItems: 'center',
-        shadowColor: '#FF7D2F',
+        shadowColor: '#2563EB',
         shadowOffset: { width: 0, height: 4 },
         shadowOpacity: 0.3,
         shadowRadius: 8,

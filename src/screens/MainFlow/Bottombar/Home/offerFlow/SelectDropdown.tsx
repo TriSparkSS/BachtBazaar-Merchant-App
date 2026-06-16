@@ -47,7 +47,7 @@ const SelectDropdown = ({ label, value, options, onSelect, placeholder = 'Select
                   }}
                 >
                   <Text style={[styles.optionText, selected && styles.optionTextActive]}>{opt}</Text>
-                  {selected ? <MaterialCommunityIcons name="check" size={18} color="#EA580C" /> : null}
+                  {selected ? <MaterialCommunityIcons name="check" size={18} color="#2563EB" /> : null}
                 </TouchableOpacity>
               );
             })}
@@ -106,9 +106,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     backgroundColor: '#F8FAFC',
   },
-  optionRowActive: { borderColor: '#FDBA74', backgroundColor: '#FFF7ED' },
+  optionRowActive: { borderColor: '#93C5FD', backgroundColor: '#EFF6FF' },
   optionText: { flex: 1, fontSize: 14, color: '#334155', fontWeight: '600' },
-  optionTextActive: { color: '#C2410C', fontWeight: '800' },
+  optionTextActive: { color: '#1D4ED8', fontWeight: '800' },
   cancelBtn: {
     marginTop: 4,
     height: 48,

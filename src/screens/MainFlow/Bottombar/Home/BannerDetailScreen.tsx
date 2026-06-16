@@ -1,16 +1,18 @@
 import React, { useMemo } from 'react';
 import {
   Image,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import ScreenSafeArea from '../../../../components/ScreenSafeArea';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import { colors, safeTop } from '../../../../helpers/styles';
+import { colors } from '../../../../helpers/styles';
+import { formatRupee } from '../../../../helpers/currency';
+import ScreenHeader from '../../../../components/ScreenHeader';
 import { MerchantOffer } from '../../../../services/merchantApi';
 
 const resolveOfferTypeLabel = (offerType: MerchantOffer['offer_type_id']) => {
@@ -50,23 +52,17 @@ const BannerDetailScreen = () => {
 
   if (!banner) {
     return (
-      <SafeAreaView style={[styles.container, { paddingTop: safeTop }]}> 
+      <ScreenSafeArea style={styles.container}> 
         <View style={styles.centerWrap}>
           <Text style={styles.emptyText}>Banner details not found.</Text>
         </View>
-      </SafeAreaView>
+      </ScreenSafeArea>
     );
   }
 
   return (
-    <SafeAreaView style={[styles.container, { paddingTop: safeTop }]}> 
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
-          <MaterialCommunityIcons name="arrow-left" size={22} color="#0F172A" />
-        </TouchableOpacity>
-        <Text style={styles.title}>Banner Detail</Text>
-        <View style={{ width: 36 }} />
-      </View>
+    <ScreenSafeArea style={styles.container}> 
+      <ScreenHeader title="Offer Detail" />
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         {thumbnailUri ? (
@@ -86,7 +82,7 @@ const BannerDetailScreen = () => {
             <InfoPill icon="calendar-range" label="Display" value={(banner.display_type || 'calendar').toUpperCase()} />
             <InfoPill icon="percent-outline" label="Discount" value={`${banner.discount_percentage || 0}%`} />
             <InfoPill icon="ticket-confirmation-outline" label="Winners" value={`${banner.number_of_winners || 0}`} />
-            <InfoPill icon="cash" label="Min Purchase" value={`₹ ${banner.minimum_purchase_amount || 0}`} />
+            <InfoPill icon="currency-inr" label="Min Purchase" value={formatRupee(banner.minimum_purchase_amount || 0)} />
             <InfoPill icon="clock-outline" label="Date Range" value={dateRange} full />
           </View>
         </View>
@@ -101,14 +97,14 @@ const BannerDetailScreen = () => {
           <Text style={styles.metaText}>Updated: {formatDateLabel(banner.updatedAt)}</Text>
         </View>
       </ScrollView>
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 
 const InfoPill = ({ icon, label, value, full = false }: { icon: string; label: string; value: string; full?: boolean }) => (
   <View style={[styles.infoPill, full && styles.infoPillFull]}>
     <View style={styles.infoLabelRow}>
-      <MaterialCommunityIcons name={icon as any} size={13} color="#FF6B35" />
+      <MaterialCommunityIcons name={icon as any} size={13} color="#2563EB" />
       <Text style={styles.infoLabel}>{label}</Text>
     </View>
     <Text style={styles.infoValue}>{value}</Text>
@@ -131,29 +127,6 @@ const styles = StyleSheet.create({
     color: '#64748B',
     fontSize: 14,
     fontWeight: '600',
-  },
-  header: {
-    height: 56,
-    paddingHorizontal: 14,
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    backgroundColor: '#fff',
-    borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
-  },
-  backBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#F1F5F9',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  title: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#0F172A',
   },
   content: {
     padding: 14,

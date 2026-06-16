@@ -5,7 +5,6 @@ import {
   Modal,
   PanResponder,
   Platform,
-  SafeAreaView,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -15,8 +14,10 @@ import {
   TouchableWithoutFeedback,
   View,
 } from 'react-native';
+import ScreenSafeArea from '../../../../components/ScreenSafeArea';
 import Slider from '@react-native-community/slider';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import { ScreenBackButton } from '../../../../components/ScreenHeader';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { validateImageUnderOneMb } from '../../../../helpers/fileValidation';
@@ -70,9 +71,9 @@ const T = {
 };
 
 const COLORS = [
-  '#FFFFFF', '#111827', '#FDE68A', '#FB923C',
+  '#FFFFFF', '#111827', '#FDE68A', '#2563EB',
   '#EF4444', '#22C55E', '#3B82F6', '#A855F7',
-  '#EC4899', '#14B8A6', '#F97316', '#FBBF24',
+  '#EC4899', '#14B8A6', '#3B82F6', '#FBBF24',
 ];
 
 const STICKERS = [
@@ -442,7 +443,7 @@ const OfferTemplateEditorScreen = () => {
       x: 35,
       y: 35,
       size: 80,
-      backgroundColor: '#FB923C',
+      backgroundColor: '#2563EB',
       opacity: 0.85,
       radius: shape === 'circle' ? 100 : 14,
       shadow: true,
@@ -634,7 +635,7 @@ const OfferTemplateEditorScreen = () => {
                 width: layer.size,
                 height: layer.size,
                 borderRadius: isCircle ? layer.size / 2 : layer.radius || 12,
-                backgroundColor: layer.backgroundColor || '#FB923C',
+                backgroundColor: layer.backgroundColor || '#2563EB',
                 opacity: layer.opacity ?? 1,
                 borderWidth: active ? 1.5 : 0,
                 borderColor: active ? T.borderActive : 'transparent',
@@ -682,14 +683,12 @@ const OfferTemplateEditorScreen = () => {
 
   // ─────────────────────────────────────────────────────────────────────────
   return (
-    <SafeAreaView style={styles.container}>
+    <ScreenSafeArea style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor={T.bg} />
 
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()}>
-          <MaterialCommunityIcons name="arrow-left" size={20} color={T.textPrimary} />
-        </TouchableOpacity>
+        <ScreenBackButton />
 
         <View style={styles.headerCenter}>
           <Text style={styles.headerTitle}>Banner Editor</Text>
@@ -819,7 +818,7 @@ const OfferTemplateEditorScreen = () => {
                 <View style={styles.addGrid}>
                   <AddCard icon="format-text" label="Text" color="#3B82F6" onPress={() => openTextModal()} />
                   <AddCard icon="image-plus" label="Photo" color="#8B5CF6" onPress={() => pickImage(false)} />
-                  <AddCard icon="rectangle-outline" label="Rectangle" color="#F97316" onPress={() => addShape('rect')} />
+                  <AddCard icon="rectangle-outline" label="Rectangle" color="#3B82F6" onPress={() => addShape('rect')} />
                   <AddCard icon="circle-outline" label="Circle" color="#10B981" onPress={() => addShape('circle')} />
                 </View>
               </PanelSection>
@@ -1177,7 +1176,7 @@ const OfferTemplateEditorScreen = () => {
           </View>
         </TouchableWithoutFeedback>
       </Modal>
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 

@@ -1,20 +1,20 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
   Image,
   RefreshControl,
-  SafeAreaView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
-import { BottomBar } from '../../../../components';
+import { useNavigation } from '@react-navigation/native';
+import { useBottomTabActive } from '../../../../navigation/MainStack/BottomStack/BottomTabContext';
 import { useAppContext } from '../../../../context/AppContext';
-import { colors, safeTop } from '../../../../helpers/styles';
+import { colors } from '../../../../helpers/styles';
+import { useBottomTabScrollPadding } from '../../../../helpers/safeArea';
 import { appAlert } from '../../../../services/dialogService';
 import { fetchMerchantOffersRequest, MerchantOffer } from '../../../../services/merchantApi';
 
@@ -40,9 +40,13 @@ type OfferTabKey = 'calendar' | 'banner' | 'offer' | 'expired';
 const BannerScreen = () => {
   const navigation = useNavigation<any>();
   const { authToken } = useAppContext();
-  const [isLoading, setIsLoading] = useState(true);
+  const isTabActive = useBottomTabActive('BannerScreen');
+  const bottomScrollPadding = useBottomTabScrollPadding();
+  const hasOffersRef = useRef(false);
+  const [isLoading, setIsLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [offers, setOffers] = useState<MerchantOffer[]>([]);
+  hasOffersRef.current = offers.length > 0;
   const [activeTab, setActiveTab] = useState<OfferTabKey>('calendar');
 
   const loadOffers = useCallback(async (isPullToRefresh = false) => {
@@ -53,7 +57,7 @@ const BannerScreen = () => {
     try {
       if (isPullToRefresh) {
         setRefreshing(true);
-      } else {
+      } else if (!hasOffersRef.current) {
         setIsLoading(true);
       }
       const response = await fetchMerchantOffersRequest(authToken);
@@ -67,14 +71,9 @@ const BannerScreen = () => {
   }, [authToken]);
 
   useEffect(() => {
+    if (!isTabActive) return;
     loadOffers();
-  }, [loadOffers]);
-
-  useFocusEffect(
-    useCallback(() => {
-      loadOffers();
-    }, [loadOffers]),
-  );
+  }, [isTabActive, loadOffers]);
 
   const filteredOffers = useMemo(() => {
     const now = new Date();
@@ -110,7 +109,7 @@ const BannerScreen = () => {
   ];
 
   return (
-    <SafeAreaView style={[styles.container, { paddingTop: safeTop }]}>
+    <View style={styles.container}>
       <View style={styles.header}>
         <View>
           <Text style={styles.title}>Offer Manager</Text>
@@ -146,7 +145,7 @@ const BannerScreen = () => {
         <FlatList
           data={filteredOffers}
           keyExtractor={(item) => item._id}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[styles.listContent, { paddingBottom: bottomScrollPadding }]}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadOffers(true)} />}
           ListEmptyComponent={<Text style={styles.emptyText}>No campaigns in this section.</Text>}
           renderItem={({ item }) => (
@@ -190,9 +189,7 @@ const BannerScreen = () => {
           )}
         />
       )}
-
-      <BottomBar activeTab="Offers" />
-    </SafeAreaView>
+    </View>
   );
 };
 
@@ -226,16 +223,16 @@ const styles = StyleSheet.create({
     minWidth: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: '#FFF7ED',
+    backgroundColor: '#EFF6FF',
     borderWidth: 1,
-    borderColor: '#FED7AA',
+    borderColor: '#BFDBFE',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 8,
   },
   countText: {
     fontSize: 14,
-    color: '#C2410C',
+    color: '#1D4ED8',
     fontWeight: '800',
   },
   tabRow: {
@@ -256,8 +253,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   tabBtnActive: {
-    backgroundColor: '#FF6B35',
-    borderColor: '#FF6B35',
+    backgroundColor: '#2563EB',
+    borderColor: '#2563EB',
   },
   tabBtnText: {
     fontSize: 12,

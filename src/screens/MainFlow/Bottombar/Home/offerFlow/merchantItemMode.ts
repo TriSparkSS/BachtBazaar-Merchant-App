@@ -39,3 +39,42 @@ export const getItemThumbnailUri = (
   const raw = item?.thumbnail || item?.image || item?.images?.[0] || '';
   return resolveAssetUrl(raw);
 };
+
+export const resolveCatalogId = (value: any): string => {
+  if (!value) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number') return String(value);
+  if (Array.isArray(value)) return resolveCatalogId(value[0]);
+  if (typeof value?._id === 'string') return value._id;
+  if (typeof value?.id === 'string') return value.id;
+  if (typeof value?.value === 'string') return value.value;
+  return '';
+};
+
+export const resolveCatalogIds = (value: any): string[] => {
+  if (!value) return [];
+  if (Array.isArray(value)) {
+    return value.flatMap((entry) => resolveCatalogIds(entry)).filter(Boolean);
+  }
+  const single = resolveCatalogId(value);
+  return single ? [single] : [];
+};
+
+export const matchesCatalogFilter = (value: any, filterId?: string) => {
+  if (!filterId) return true;
+  return resolveCatalogIds(value).includes(filterId);
+};
+
+export const filterCatalogByCategory = <T extends { category_id?: any; subcategory_id?: any }>(
+  items: T[],
+  categoryId?: string,
+  subcategoryId?: string,
+): T[] => {
+  if (!categoryId && !subcategoryId) return items;
+  const filtered = items.filter((item) => {
+    if (categoryId && !matchesCatalogFilter(item.category_id, categoryId)) return false;
+    if (subcategoryId && !matchesCatalogFilter(item.subcategory_id, subcategoryId)) return false;
+    return true;
+  });
+  return filtered.length ? filtered : items;
+};

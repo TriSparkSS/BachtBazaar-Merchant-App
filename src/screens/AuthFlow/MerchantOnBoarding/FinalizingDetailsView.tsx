@@ -8,14 +8,15 @@ import {
     ToastAndroid,
     TouchableOpacity,
     Image,
-    SafeAreaView,
     TextInput,
     ScrollView,
     Dimensions,
 } from 'react-native';
+import ScreenSafeArea from '../../../components/ScreenSafeArea';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import Feather from 'react-native-vector-icons/Feather';
-import { colors, fonts, safeTop } from '../../../helpers/styles';
+import { colors, fonts } from '../../../helpers/styles';
+import ScreenHeader from '../../../components/ScreenHeader';
 import { useNavigation } from '@react-navigation/native';
 import { pick, types, isErrorWithCode, errorCodes } from '@react-native-documents/picker';
 import { useAppContext } from '../../../context/AppContext';
@@ -273,7 +274,7 @@ const FinalizingDetailsView = () => {
                 disabled={!isEditingHours}
                 style={[
                     styles.statusBadge,
-                    { backgroundColor: openingHours[dayKey].isClosed ? '#F1F5F9' : '#FFF7ED' },
+                    { backgroundColor: openingHours[dayKey].isClosed ? '#F1F5F9' : '#EFF6FF' },
                 ]}
                 onPress={() => {
                     setOpeningHours((prev) => ({
@@ -331,15 +332,9 @@ const FinalizingDetailsView = () => {
     );
 
     return (
-        <SafeAreaView style={[styles.container, { paddingTop: safeTop }]}>
+        <ScreenSafeArea style={styles.container}>
             {/* Header */}
-            <View style={styles.header}>
-                <TouchableOpacity onPress={() => navigation.goBack()} style={styles.headerIcon}>
-                    <Feather name="arrow-left" size={24} color={colors.darkGray} />
-                </TouchableOpacity>
-                <Text style={styles.headerTitle}>Store Setup</Text>
-                <View style={{ width: 40 }} />
-            </View>
+            <ScreenHeader title="Store Setup" />
 
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
                 {/* Progress Bar Section */}
@@ -556,7 +551,7 @@ const FinalizingDetailsView = () => {
                 </TouchableOpacity>
                 <Text style={styles.termsText}>By finishing, you agree to our Merchant Terms of Service</Text>
             </View>
-        </SafeAreaView>
+        </ScreenSafeArea>
     );
 };
 
@@ -566,21 +561,6 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
         backgroundColor: '#fff',
-    },
-    header: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: 20,
-        paddingVertical: 15,
-    },
-    headerIcon: {
-        padding: 5,
-    },
-    headerTitle: {
-        fontSize: 18,
-        fontWeight: 'bold',
-        color: '#1B202D',
     },
     scrollContent: {
         paddingBottom: 40,
@@ -605,7 +585,7 @@ const styles = StyleSheet.create({
     },
     progressBarBg: {
         height: 6,
-        backgroundColor: '#FFE5D4',
+        backgroundColor: '#DBEAFE',
         borderRadius: 3,
     },
     progressBarFill: {

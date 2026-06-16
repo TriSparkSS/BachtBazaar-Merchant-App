@@ -3,17 +3,18 @@ import {
   ActivityIndicator,
   PermissionsAndroid,
   Platform,
-  SafeAreaView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import ScreenSafeArea from '../../../components/ScreenSafeArea';
 import MapView, { Region } from 'react-native-maps';
 import Feather from 'react-native-vector-icons/Feather';
 import { GooglePlacesAutocomplete } from 'react-native-google-places-autocomplete';
 import { useNavigation } from '@react-navigation/native';
-import { colors, safeTop } from '../../../helpers/styles';
+import { colors } from '../../../helpers/styles';
+import ScreenHeader from '../../../components/ScreenHeader';
 import { GOOGLE_MAPS_API_KEY } from '../../../config/maps';
 import { appAlert } from '../../../services/dialogService';
 
@@ -191,14 +192,8 @@ const MapPickerView = () => {
   };
 
   return (
-    <SafeAreaView style={[styles.container, { paddingTop: safeTop }]}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.headerBtn}>
-          <Feather name="arrow-left" size={22} color={colors.darkGray} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Select Shop Address</Text>
-        <View style={{ width: 40 }} />
-      </View>
+    <ScreenSafeArea style={styles.container}>
+      <ScreenHeader title="Select Shop Address" />
 
       <View style={styles.searchContainer}>
         <GooglePlacesAutocomplete
@@ -323,7 +318,7 @@ const MapPickerView = () => {
           <Text style={styles.confirmText}>Use This Address</Text>
         </TouchableOpacity>
       </View>
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 
@@ -333,22 +328,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.white,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-  },
-  headerBtn: {
-    width: 40,
-    alignItems: 'center',
-  },
-  headerTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: colors.darkGray,
   },
   searchContainer: {
     zIndex: 10,

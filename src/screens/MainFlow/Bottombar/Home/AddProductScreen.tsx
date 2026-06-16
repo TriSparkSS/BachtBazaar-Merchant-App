@@ -2,8 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  KeyboardAvoidingView,
+  Platform,
   RefreshControl,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -11,10 +12,17 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import Feather from 'react-native-vector-icons/Feather';
+import ScreenSafeArea from '../../../../components/ScreenSafeArea';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import { colors, safeTop } from '../../../../helpers/styles';
+import { colors } from '../../../../helpers/styles';
+import ScreenHeader from '../../../../components/ScreenHeader';
+import ProductBoxIcon from '../../../../assets/icons/product-box.svg';
+import ProductPriceIcon from '../../../../assets/icons/product-price.svg';
+import ProductCameraIcon from '../../../../assets/icons/product-camera.svg';
+import ProductTagIcon from '../../../../assets/icons/product-tag.svg';
+import ProductSettingsIcon from '../../../../assets/icons/product-settings.svg';
+import ProductCategoryIcon from '../../../../assets/icons/product-category.svg';
 import { useAppContext } from '../../../../context/AppContext';
 import { appAlert } from '../../../../services/dialogService';
 import {
@@ -159,6 +167,43 @@ const AddProductScreen = () => {
     });
     return matched?._id || '';
   }, [subcategoryId, subcategories, shopDraft.subCategoryId, shopDraft.subCategory]);
+
+  const formProgress = useMemo(() => {
+    const checks = [
+      Boolean(name.trim()),
+      Boolean(description.trim()),
+      Boolean(resolvedCategoryId),
+      Boolean(resolvedSubcategoryId),
+      Boolean(price.trim()),
+      Boolean(discountedPrice.trim()),
+      Boolean(stock.trim()),
+      Boolean(sku.trim()),
+      Boolean(thumbnail),
+      images.length > 0,
+    ];
+    const done = checks.filter(Boolean).length;
+    return Math.round((done / checks.length) * 100);
+  }, [
+    name,
+    description,
+    resolvedCategoryId,
+    resolvedSubcategoryId,
+    price,
+    discountedPrice,
+    stock,
+    sku,
+    thumbnail,
+    images.length,
+  ]);
+
+  const savingsPercent = useMemo(() => {
+    const original = Number(price);
+    const sale = Number(discountedPrice);
+    if (!Number.isFinite(original) || !Number.isFinite(sale) || original <= 0 || sale >= original) {
+      return 0;
+    }
+    return Math.round(((original - sale) / original) * 100);
+  }, [price, discountedPrice]);
 
   useEffect(() => {
     const loadCategories = async () => {
@@ -428,146 +473,287 @@ const AddProductScreen = () => {
     }
   };
 
-  const Toggle = ({ label, value, onToggle }: { label: string; value: boolean; onToggle: () => void }) => (
-    <TouchableOpacity style={styles.toggleRow} onPress={onToggle}>
-      <Text style={styles.toggleLabel}>{label}</Text>
-      <View style={[styles.togglePill, value && styles.togglePillActive]}>
-        <View style={[styles.toggleDot, value && styles.toggleDotActive]} />
-      </View>
-    </TouchableOpacity>
-  );
-
   return (
-    <SafeAreaView style={[styles.container, { paddingTop: safeTop }]}> 
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.headerIcon}>
-          <Feather name="arrow-left" size={22} color={colors.darkGray} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>{isEditMode ? 'Edit Product' : 'Add Product'}</Text>
-        <View style={{ width: 36 }} />
+    <ScreenSafeArea style={styles.container}>
+      <ScreenHeader
+        title={isEditMode ? 'Edit Product' : 'Add Product'}
+        subtitle={isEditMode ? 'Update your listing details' : 'Create a new product listing'}
+        rightElement={
+          <View style={styles.progressBadge}>
+            <Text style={styles.progressBadgeText}>{formProgress}%</Text>
+          </View>
+        }
+      />
+
+      <View style={styles.progressTrack}>
+        <View style={[styles.progressFill, { width: `${formProgress}%` }]} />
       </View>
 
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}
       >
-        <Text style={styles.subtitle}>
-          {isEditMode
-            ? 'Update product details and save changes.'
-            : 'Fill product details. Category and subcategory are auto-selected from your profile.'}
-        </Text>
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
+        >
+          <View style={styles.heroCard}>
+            <View style={styles.heroIconWrap}>
+              <ProductBoxIcon width={26} height={26} color={colors.primary} />
+            </View>
+            <View style={styles.heroBody}>
+              <Text style={styles.heroTitle}>List your product in minutes</Text>
+              <Text style={styles.heroText}>
+                Add clear photos, pricing, and stock. Category is auto-filled from your shop profile.
+              </Text>
+            </View>
+          </View>
 
-        <View style={styles.card}>
-          <Field label="Product Name" value={name} onChangeText={setName} placeholder="Organic Green Tea" />
-          <Field label="Description" value={description} onChangeText={setDescription} placeholder="Product description" multiline />
+          <SectionCard
+            icon={<ProductBoxIcon width={20} height={20} color={colors.primary} />}
+            title="Basic Information"
+            subtitle="Tell customers what you are selling"
+          >
+            <Field
+              label="Product Name"
+              required
+              icon="text-box-outline"
+              value={name}
+              onChangeText={setName}
+              placeholder="e.g. Organic Green Tea"
+            />
+            <Field
+              label="Description"
+              required
+              icon="text-long"
+              value={description}
+              onChangeText={setDescription}
+              placeholder="Describe quality, size, ingredients, and benefits"
+              multiline
+            />
+          </SectionCard>
 
-          <ReadonlyField label="Category" value={selectedCategoryName} />
-          <ReadonlyField label="Subcategory" value={selectedSubcategoryName} />
-          {!!subcategories.length && (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipWrap}>
-              {subcategories.map((sub) => {
-                const subId = sub._id || sub.value || sub.name || '';
-                const subLabel = sub.label || sub.name || sub.value || 'Subcategory';
-                return (
-                  <TouchableOpacity
-                    key={`${subId}-${subLabel}`}
-                    style={[styles.chip, resolvedSubcategoryId === subId && styles.chipActive]}
-                    onPress={() => setSubcategoryId(subId)}
-                  >
-                    <Text style={[styles.chipText, resolvedSubcategoryId === subId && styles.chipTextActive]}>{subLabel}</Text>
+          <SectionCard
+            icon={<ProductCategoryIcon width={20} height={20} color={colors.primary} />}
+            title="Category"
+            subtitle="Matched from your shop profile"
+          >
+            <InfoPill icon="shape-outline" label="Category" value={selectedCategoryName} />
+            <InfoPill icon="tag-multiple-outline" label="Subcategory" value={selectedSubcategoryName} />
+            {!!subcategories.length && (
+              <>
+                <Text style={styles.helperLabel}>Change subcategory</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipWrap}>
+                  {subcategories.map((sub) => {
+                    const subId = sub._id || sub.value || sub.name || '';
+                    const subLabel = sub.label || sub.name || sub.value || 'Subcategory';
+                    const active = resolvedSubcategoryId === subId;
+                    return (
+                      <TouchableOpacity
+                        key={`${subId}-${subLabel}`}
+                        style={[styles.chip, active && styles.chipActive]}
+                        onPress={() => setSubcategoryId(subId)}
+                      >
+                        {active ? (
+                          <MaterialCommunityIcons name="check-circle" size={14} color={colors.primaryDark} />
+                        ) : null}
+                        <Text style={[styles.chipText, active && styles.chipTextActive]}>{subLabel}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </>
+            )}
+          </SectionCard>
+
+          <SectionCard
+            icon={<ProductPriceIcon width={20} height={20} color={colors.primary} />}
+            title="Pricing & Inventory"
+            subtitle="Set price, discount, and stock"
+          >
+            <View style={styles.priceRow}>
+              <View style={styles.priceCol}>
+                <Field
+                  label="MRP"
+                  required
+                  prefix="₹"
+                  value={price}
+                  onChangeText={setPrice}
+                  placeholder="499"
+                  keyboardType="numeric"
+                />
+              </View>
+              <View style={styles.priceCol}>
+                <Field
+                  label="Selling Price"
+                  required
+                  prefix="₹"
+                  value={discountedPrice}
+                  onChangeText={setDiscountedPrice}
+                  placeholder="399"
+                  keyboardType="numeric"
+                />
+              </View>
+            </View>
+
+            {savingsPercent > 0 ? (
+              <View style={styles.savingsBanner}>
+                <MaterialCommunityIcons name="trending-down" size={18} color="#166534" />
+                <Text style={styles.savingsText}>
+                  Customers save <Text style={styles.savingsStrong}>{savingsPercent}%</Text> on this product
+                </Text>
+              </View>
+            ) : null}
+
+            <View style={styles.priceRow}>
+              <View style={styles.priceCol}>
+                <Field
+                  label="Stock Qty"
+                  required
+                  icon="package-variant-closed"
+                  value={stock}
+                  onChangeText={setStock}
+                  placeholder="50"
+                  keyboardType="numeric"
+                />
+              </View>
+              <View style={styles.priceCol}>
+                <Field
+                  label="SKU Code"
+                  required
+                  icon="barcode"
+                  value={sku}
+                  onChangeText={setSku}
+                  placeholder="TEA-GRN-001"
+                />
+              </View>
+            </View>
+          </SectionCard>
+
+          <SectionCard
+            icon={<ProductCameraIcon width={20} height={20} color={colors.primary} />}
+            title="Product Photos"
+            subtitle="Cover image + gallery for better sales"
+          >
+            <Text style={styles.helperLabel}>Cover Thumbnail</Text>
+            {thumbnail ? (
+              <View style={styles.thumbnailCard}>
+                <Image source={{ uri: thumbnail }} style={styles.thumbnailPreview} />
+                <View style={styles.thumbnailOverlay}>
+                  <TouchableOpacity style={styles.overlayBtn} onPress={() => selectThumbnail('gallery')}>
+                    <MaterialCommunityIcons name="image-edit-outline" size={16} color="#fff" />
+                    <Text style={styles.overlayBtnText}>Change</Text>
                   </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          )}
+                  <TouchableOpacity style={[styles.overlayBtn, styles.overlayBtnDanger]} onPress={() => setThumbnail('')}>
+                    <MaterialCommunityIcons name="trash-can-outline" size={16} color="#fff" />
+                    <Text style={styles.overlayBtnText}>Remove</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : (
+              <UploadZone
+                title="Add cover photo"
+                hint="This image appears in product cards"
+                onCamera={() => selectThumbnail('camera')}
+                onGallery={() => selectThumbnail('gallery')}
+              />
+            )}
 
-          <Field label="Price" value={price} onChangeText={setPrice} placeholder="499" keyboardType="numeric" />
-          <Field label="Discounted Price" value={discountedPrice} onChangeText={setDiscountedPrice} placeholder="399" keyboardType="numeric" />
-          <Field label="Stock" value={stock} onChangeText={setStock} placeholder="50" keyboardType="numeric" />
-          <Field label="SKU" value={sku} onChangeText={setSku} placeholder="TEA-GRN-001" />
+            <View style={styles.galleryHeader}>
+              <Text style={styles.helperLabel}>Gallery Images</Text>
+              <View style={styles.countBadge}>
+                <Text style={styles.countBadgeText}>
+                  {images.length}/{MAX_PRODUCT_IMAGES}
+                </Text>
+              </View>
+            </View>
 
-          <View style={styles.fieldWrap}>
-            <View style={styles.sectionHeaderRow}>
-              <Text style={styles.fieldLabel}>Thumbnail Image</Text>
-              {thumbnail ? (
-                <TouchableOpacity onPress={() => setThumbnail('')}>
-                  <Text style={styles.clearText}>Remove</Text>
+            <View style={styles.previewGrid}>
+              {images.map((uri, index) => (
+                <View key={`${uri}-${index}`} style={styles.previewCard}>
+                  <Image source={{ uri }} style={styles.previewImage} />
+                  <View style={styles.previewIndex}>
+                    <Text style={styles.previewIndexText}>{index + 1}</Text>
+                  </View>
+                  <View style={styles.previewActions}>
+                    <TouchableOpacity style={styles.smallActionBtn} onPress={() => replaceProductImage(index, 'gallery')}>
+                      <MaterialCommunityIcons name="pencil-outline" size={14} color={colors.white} />
+                    </TouchableOpacity>
+                    <TouchableOpacity style={[styles.smallActionBtn, styles.deleteBtn]} onPress={() => removeProductImage(index)}>
+                      <MaterialCommunityIcons name="trash-can-outline" size={14} color={colors.white} />
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ))}
+
+              {images.length < MAX_PRODUCT_IMAGES ? (
+                <TouchableOpacity style={styles.addImageTile} onPress={() => addProductImage('gallery')}>
+                  <MaterialCommunityIcons name="plus" size={24} color={colors.primary} />
+                  <Text style={styles.addImageText}>Add</Text>
                 </TouchableOpacity>
               ) : null}
             </View>
-            <View style={styles.imagePickerRow}>
-              <TouchableOpacity style={styles.imagePickerBtn} onPress={() => selectThumbnail('camera')}>
-                <MaterialCommunityIcons name="camera-outline" size={16} color={colors.orange} />
-                <Text style={styles.imagePickerText}>Camera</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.imagePickerBtn} onPress={() => selectThumbnail('gallery')}>
-                <MaterialCommunityIcons name="image-outline" size={16} color={colors.orange} />
-                <Text style={styles.imagePickerText}>Gallery</Text>
-              </TouchableOpacity>
-            </View>
-            {thumbnail ? <Image source={{ uri: thumbnail }} style={styles.thumbnailPreview} /> : null}
-          </View>
 
-          <View style={styles.fieldWrap}>
-            <View style={styles.sectionHeaderRow}>
-              <Text style={styles.fieldLabel}>Product Images</Text>
-              <Text style={styles.countHint}>{images.length}/{MAX_PRODUCT_IMAGES}</Text>
-            </View>
-            <View style={styles.imagePickerRow}>
-              <TouchableOpacity style={styles.imagePickerBtn} onPress={() => addProductImage('camera')}>
-                <MaterialCommunityIcons name="camera-plus-outline" size={16} color={colors.orange} />
-                <Text style={styles.imagePickerText}>Add Camera</Text>
+            <View style={styles.quickUploadRow}>
+              <TouchableOpacity style={styles.quickUploadBtn} onPress={() => addProductImage('camera')}>
+                <MaterialCommunityIcons name="camera-outline" size={18} color={colors.primaryDark} />
+                <Text style={styles.quickUploadText}>Camera</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.imagePickerBtn} onPress={() => addProductImage('gallery')}>
-                <MaterialCommunityIcons name="image-plus-outline" size={16} color={colors.orange} />
-                <Text style={styles.imagePickerText}>Add Gallery</Text>
+              <TouchableOpacity style={styles.quickUploadBtn} onPress={() => addProductImage('gallery')}>
+                <MaterialCommunityIcons name="image-multiple-outline" size={18} color={colors.primaryDark} />
+                <Text style={styles.quickUploadText}>Gallery</Text>
               </TouchableOpacity>
             </View>
+          </SectionCard>
 
-            {!!images.length && (
-              <View style={styles.previewGrid}>
-                {images.map((uri, index) => (
-                  <View key={`${uri}-${index}`} style={styles.previewCard}>
-                    <Image source={{ uri }} style={styles.previewImage} />
-                    <View style={styles.previewActions}>
-                      <TouchableOpacity style={styles.smallActionBtn} onPress={() => replaceProductImage(index, 'gallery')}>
-                        <MaterialCommunityIcons name="pencil-outline" size={14} color={colors.white} />
-                      </TouchableOpacity>
-                      <TouchableOpacity style={[styles.smallActionBtn, styles.deleteBtn]} onPress={() => removeProductImage(index)}>
-                        <MaterialCommunityIcons name="trash-can-outline" size={14} color={colors.white} />
-                      </TouchableOpacity>
-                    </View>
+          <SectionCard
+            icon={<ProductTagIcon width={20} height={20} color={colors.primary} />}
+            title="Tags"
+            subtitle="Help customers discover your product"
+          >
+            <Field
+              label="Search Tags"
+              icon="pound"
+              value={tagsText}
+              onChangeText={setTagsText}
+              placeholder="organic, tea, beverage"
+            />
+            {parsedTags.length > 0 ? (
+              <View style={styles.tagPreviewWrap}>
+                {parsedTags.map((tag) => (
+                  <View key={tag} style={styles.tagChip}>
+                    <Text style={styles.tagChipText}>#{tag}</Text>
                   </View>
                 ))}
               </View>
-            )}
-          </View>
-
-          <Field
-            label="Tags (comma separated)"
-            value={tagsText}
-            onChangeText={setTagsText}
-            placeholder="organic, tea, beverage"
-          />
-
-          <Toggle label="Active Product" value={isActive} onToggle={() => setIsActive((prev) => !prev)} />
-          <Toggle label="Featured Product" value={isFeatured} onToggle={() => setIsFeatured((prev) => !prev)} />
-
-          <TouchableOpacity style={styles.submitButton} onPress={handleSubmit} disabled={isSubmitting}>
-            {isSubmitting ? (
-              <ActivityIndicator color={colors.white} />
             ) : (
-              <>
-                <MaterialCommunityIcons
-                  name={isEditMode ? 'content-save-outline' : 'plus-circle-outline'}
-                  size={18}
-                  color={colors.white}
-                />
-                <Text style={styles.submitButtonText}>{isEditMode ? 'Update Product' : 'Save Product'}</Text>
-              </>
+              <Text style={styles.tagHint}>Separate tags with commas</Text>
             )}
-          </TouchableOpacity>
+          </SectionCard>
+
+          <SectionCard
+            icon={<ProductSettingsIcon width={20} height={20} color={colors.primary} />}
+            title="Visibility"
+            subtitle="Control how this product appears"
+          >
+            <ToggleRow
+              icon="eye-outline"
+              label="Active Product"
+              hint="Visible to customers in your shop"
+              value={isActive}
+              onToggle={() => setIsActive((prev) => !prev)}
+            />
+            <ToggleRow
+              icon="star-outline"
+              label="Featured Product"
+              hint="Highlight this item in listings"
+              value={isFeatured}
+              onToggle={() => setIsFeatured((prev) => !prev)}
+            />
+          </SectionCard>
 
           {isEditMode ? (
             <TouchableOpacity style={styles.deleteProductBtn} onPress={handleDelete} disabled={isSubmitting}>
@@ -575,11 +761,124 @@ const AddProductScreen = () => {
               <Text style={styles.deleteProductText}>Delete Product</Text>
             </TouchableOpacity>
           ) : null}
+
+          <View style={{ height: 110 }} />
+        </ScrollView>
+
+        <View style={styles.footer}>
+          <TouchableOpacity style={styles.submitButton} onPress={handleSubmit} disabled={isSubmitting}>
+            {isSubmitting ? (
+              <ActivityIndicator color={colors.white} />
+            ) : (
+              <>
+                <MaterialCommunityIcons
+                  name={isEditMode ? 'content-save-check-outline' : 'check-circle-outline'}
+                  size={20}
+                  color={colors.white}
+                />
+                <Text style={styles.submitButtonText}>{isEditMode ? 'Save Changes' : 'Publish Product'}</Text>
+              </>
+            )}
+          </TouchableOpacity>
         </View>
-      </ScrollView>
-    </SafeAreaView>
+      </KeyboardAvoidingView>
+    </ScreenSafeArea>
   );
 };
+
+const SectionCard = ({
+  icon,
+  title,
+  subtitle,
+  children,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  subtitle: string;
+  children: React.ReactNode;
+}) => (
+  <View style={styles.sectionCard}>
+    <View style={styles.sectionHeader}>
+      <View style={styles.sectionIconWrap}>{icon}</View>
+      <View style={styles.sectionHeaderText}>
+        <Text style={styles.sectionTitle}>{title}</Text>
+        <Text style={styles.sectionSubtitle}>{subtitle}</Text>
+      </View>
+    </View>
+    <View style={styles.sectionBody}>{children}</View>
+  </View>
+);
+
+const InfoPill = ({ icon, label, value }: { icon: string; label: string; value: string }) => (
+  <View style={styles.infoPill}>
+    <View style={styles.infoPillIcon}>
+      <MaterialCommunityIcons name={icon as any} size={16} color={colors.primaryDark} />
+    </View>
+    <View style={styles.infoPillBody}>
+      <Text style={styles.infoPillLabel}>{label}</Text>
+      <Text style={styles.infoPillValue}>{value || '-'}</Text>
+    </View>
+  </View>
+);
+
+const UploadZone = ({
+  title,
+  hint,
+  onCamera,
+  onGallery,
+}: {
+  title: string;
+  hint: string;
+  onCamera: () => void;
+  onGallery: () => void;
+}) => (
+  <View style={styles.uploadZone}>
+    <View style={styles.uploadZoneIcon}>
+      <ProductCameraIcon width={28} height={28} color={colors.primary} />
+    </View>
+    <Text style={styles.uploadZoneTitle}>{title}</Text>
+    <Text style={styles.uploadZoneHint}>{hint}</Text>
+    <View style={styles.uploadZoneActions}>
+      <TouchableOpacity style={styles.uploadActionBtn} onPress={onCamera}>
+        <MaterialCommunityIcons name="camera-outline" size={16} color={colors.primaryDark} />
+        <Text style={styles.uploadActionText}>Camera</Text>
+      </TouchableOpacity>
+      <TouchableOpacity style={[styles.uploadActionBtn, styles.uploadActionBtnPrimary]} onPress={onGallery}>
+        <MaterialCommunityIcons name="image-outline" size={16} color="#fff" />
+        <Text style={[styles.uploadActionText, styles.uploadActionTextPrimary]}>Gallery</Text>
+      </TouchableOpacity>
+    </View>
+  </View>
+);
+
+const ToggleRow = ({
+  icon,
+  label,
+  hint,
+  value,
+  onToggle,
+}: {
+  icon: string;
+  label: string;
+  hint: string;
+  value: boolean;
+  onToggle: () => void;
+}) => (
+  <TouchableOpacity style={styles.toggleRow} onPress={onToggle} activeOpacity={0.85}>
+    <View style={styles.toggleLeft}>
+      <View style={styles.toggleIconWrap}>
+        <MaterialCommunityIcons name={icon as any} size={18} color={colors.primaryDark} />
+      </View>
+      <View style={styles.toggleTextWrap}>
+        <Text style={styles.toggleLabel}>{label}</Text>
+        <Text style={styles.toggleHint}>{hint}</Text>
+      </View>
+    </View>
+    <View style={[styles.togglePill, value && styles.togglePillActive]}>
+      <View style={[styles.toggleDot, value && styles.toggleDotActive]} />
+    </View>
+  </TouchableOpacity>
+);
 
 const Field = ({
   label,
@@ -588,6 +887,9 @@ const Field = ({
   placeholder,
   multiline = false,
   keyboardType = 'default',
+  icon,
+  prefix,
+  required = false,
 }: {
   label: string;
   value: string;
@@ -595,196 +897,337 @@ const Field = ({
   placeholder: string;
   multiline?: boolean;
   keyboardType?: 'default' | 'numeric';
+  icon?: string;
+  prefix?: string;
+  required?: boolean;
 }) => (
   <View style={styles.fieldWrap}>
-    <Text style={styles.fieldLabel}>{label}</Text>
-    <TextInput
-      style={[styles.input, multiline && styles.inputMultiline]}
-      value={value}
-      onChangeText={onChangeText}
-      placeholder={placeholder}
-      placeholderTextColor={colors.lighterGray}
-      multiline={multiline}
-      keyboardType={keyboardType}
-      textAlignVertical={multiline ? 'top' : 'center'}
-    />
-  </View>
-);
-
-const ReadonlyField = ({ label, value }: { label: string; value: string }) => (
-  <View style={styles.fieldWrap}>
-    <Text style={styles.fieldLabel}>{label}</Text>
-    <View style={styles.readonlyWrap}>
-      <Text style={styles.readonlyText}>{value || '-'}</Text>
+    <View style={styles.fieldLabelRow}>
+      <Text style={styles.fieldLabel}>
+        {label}
+        {required ? <Text style={styles.requiredMark}> *</Text> : null}
+      </Text>
+    </View>
+    <View style={[styles.inputWrap, multiline && styles.inputWrapMultiline]}>
+      {prefix ? <Text style={styles.inputPrefix}>{prefix}</Text> : null}
+      {icon ? (
+        <MaterialCommunityIcons name={icon as any} size={18} color="#94A3B8" style={styles.inputIcon} />
+      ) : null}
+      <TextInput
+        style={[
+          styles.input,
+          multiline && styles.inputMultiline,
+          (icon || prefix) ? styles.inputWithIcon : null,
+        ]}
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor="#94A3B8"
+        multiline={multiline}
+        keyboardType={keyboardType}
+        textAlignVertical={multiline ? 'top' : 'center'}
+      />
     </View>
   </View>
 );
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#FBFBFB',
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: colors.white,
-  },
-  headerIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+  container: { flex: 1, backgroundColor: '#F4F7FB' },
+  flex: { flex: 1 },
+  progressBadge: {
+    minWidth: 48,
+    height: 32,
+    borderRadius: 999,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#F8FAFC',
+    paddingHorizontal: 10,
   },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#111827',
+  progressBadgeText: { fontSize: 12, fontWeight: '800', color: colors.primaryDark },
+  progressTrack: {
+    height: 4,
+    backgroundColor: '#E2E8F0',
   },
-  scrollContent: {
-    padding: 16,
-    paddingBottom: 100,
+  progressFill: {
+    height: '100%',
+    backgroundColor: colors.primary,
+    borderRadius: 999,
   },
-  subtitle: {
-    fontSize: 13,
-    color: '#64748B',
-    marginBottom: 12,
-  },
-  card: {
-    backgroundColor: colors.white,
+  scrollContent: { padding: 16, gap: 14 },
+  heroCard: {
+    flexDirection: 'row',
+    gap: 12,
+    backgroundColor: '#EFF6FF',
     borderRadius: 18,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#EEF2F7',
+    borderColor: '#BFDBFE',
   },
-  chipWrap: {
-    gap: 8,
-    paddingBottom: 8,
-    marginTop: -4,
+  heroIconWrap: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: colors.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#DBEAFE',
+  },
+  heroBody: { flex: 1 },
+  heroTitle: { fontSize: 15, fontWeight: '800', color: '#0F172A' },
+  heroText: { fontSize: 12, color: '#475569', marginTop: 4, lineHeight: 18 },
+  sectionCard: {
+    backgroundColor: colors.white,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#E8EDF4',
+    overflow: 'hidden',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.04,
+    shadowRadius: 10,
+    elevation: 2,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    backgroundColor: '#F8FAFC',
+    borderBottomWidth: 1,
+    borderBottomColor: '#EEF2F7',
+  },
+  sectionIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#DBEAFE',
+  },
+  sectionHeaderText: { flex: 1 },
+  sectionTitle: { fontSize: 15, fontWeight: '800', color: '#0F172A' },
+  sectionSubtitle: { fontSize: 11, color: '#64748B', marginTop: 2 },
+  sectionBody: { padding: 14 },
+  infoPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    padding: 10,
     marginBottom: 10,
   },
+  infoPillIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  infoPillBody: { flex: 1 },
+  infoPillLabel: { fontSize: 11, color: '#64748B', fontWeight: '600' },
+  infoPillValue: { fontSize: 14, color: '#0F172A', fontWeight: '700', marginTop: 2 },
+  helperLabel: {
+    fontSize: 12,
+    color: '#334155',
+    fontWeight: '700',
+    marginBottom: 8,
+  },
+  chipWrap: { gap: 8, paddingBottom: 4 },
   chip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     borderRadius: 999,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },
   chipActive: {
-    backgroundColor: '#FFF7ED',
-    borderColor: '#FDBA74',
+    backgroundColor: '#EFF6FF',
+    borderColor: '#93C5FD',
   },
-  chipText: {
-    fontSize: 12,
-    color: '#475569',
-    fontWeight: '600',
-  },
-  chipTextActive: {
-    color: '#C2410C',
-  },
-  fieldWrap: {
-    marginBottom: 12,
-  },
-  fieldLabel: {
-    fontSize: 12,
-    color: '#334155',
-    fontWeight: '700',
-    marginBottom: 6,
-  },
-  input: {
-    height: 46,
+  chipText: { fontSize: 12, color: '#475569', fontWeight: '700' },
+  chipTextActive: { color: colors.primaryDark },
+  fieldWrap: { marginBottom: 12 },
+  fieldLabelRow: { marginBottom: 6 },
+  fieldLabel: { fontSize: 12, color: '#334155', fontWeight: '700' },
+  requiredMark: { color: '#EF4444' },
+  inputWrap: {
+    minHeight: 48,
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    color: '#0F172A',
-    backgroundColor: '#FCFCFD',
-  },
-  inputMultiline: {
-    minHeight: 90,
-    paddingTop: 10,
-    height: undefined,
-  },
-  readonlyWrap: {
-    minHeight: 46,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    justifyContent: 'center',
-    backgroundColor: '#F8FAFC',
-  },
-  readonlyText: {
-    color: '#334155',
-    fontWeight: '600',
-  },
-  sectionHeaderRow: {
+    borderRadius: 12,
+    backgroundColor: '#FCFDFF',
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
   },
-  clearText: {
-    color: '#DC2626',
+  inputWrapMultiline: { alignItems: 'flex-start', minHeight: 110 },
+  inputIcon: { marginLeft: 12 },
+  inputPrefix: {
+    marginLeft: 12,
+    fontSize: 15,
     fontWeight: '700',
-    fontSize: 12,
-  },
-  countHint: {
     color: '#64748B',
-    fontWeight: '700',
-    fontSize: 12,
   },
-  imagePickerRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  imagePickerBtn: {
+  input: {
     flex: 1,
-    height: 42,
-    borderRadius: 10,
-    backgroundColor: '#FFF7ED',
+    height: 48,
+    paddingHorizontal: 12,
+    color: '#0F172A',
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  inputWithIcon: { paddingLeft: 8 },
+  inputMultiline: {
+    minHeight: 100,
+    paddingTop: 12,
+    height: undefined,
+    textAlignVertical: 'top',
+  },
+  priceRow: { flexDirection: 'row', gap: 10 },
+  priceCol: { flex: 1 },
+  savingsBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#ECFDF3',
     borderWidth: 1,
-    borderColor: '#FDBA74',
+    borderColor: '#86EFAC',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 12,
+  },
+  savingsText: { fontSize: 12, color: '#166534', fontWeight: '600', flex: 1 },
+  savingsStrong: { fontWeight: '800' },
+  uploadZone: {
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: '#93C5FD',
+    borderRadius: 16,
+    backgroundColor: '#F8FBFF',
+    alignItems: 'center',
+    paddingVertical: 20,
+    paddingHorizontal: 16,
+    marginBottom: 14,
+  },
+  uploadZoneIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 16,
+    backgroundColor: colors.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#DBEAFE',
+    marginBottom: 10,
+  },
+  uploadZoneTitle: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
+  uploadZoneHint: { fontSize: 12, color: '#64748B', marginTop: 4, textAlign: 'center' },
+  uploadZoneActions: { flexDirection: 'row', gap: 10, marginTop: 14 },
+  uploadActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  uploadActionBtnPrimary: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  uploadActionText: { fontSize: 12, fontWeight: '700', color: colors.primaryDark },
+  uploadActionTextPrimary: { color: colors.white },
+  thumbnailCard: {
+    borderRadius: 16,
+    overflow: 'hidden',
+    marginBottom: 14,
+    backgroundColor: '#E2E8F0',
+    position: 'relative',
+  },
+  thumbnailPreview: { width: '100%', height: 180 },
+  thumbnailOverlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: 'row',
+    gap: 8,
+    padding: 10,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+  },
+  overlayBtn: {
+    flex: 1,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.18)',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
   },
-  imagePickerText: {
-    fontSize: 12,
-    color: '#C2410C',
-    fontWeight: '700',
+  overlayBtnDanger: { backgroundColor: 'rgba(220, 38, 38, 0.55)' },
+  overlayBtnText: { color: colors.white, fontSize: 12, fontWeight: '700' },
+  galleryHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
   },
-  thumbnailPreview: {
-    marginTop: 10,
-    width: '100%',
-    height: 150,
-    borderRadius: 10,
-    backgroundColor: '#F1F5F9',
+  countBadge: {
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
   },
+  countBadgeText: { fontSize: 11, fontWeight: '800', color: colors.primaryDark },
   previewGrid: {
-    marginTop: 10,
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 10,
+    marginBottom: 10,
   },
   previewCard: {
     width: '31%',
     aspectRatio: 1,
-    borderRadius: 10,
+    borderRadius: 12,
     overflow: 'hidden',
-    backgroundColor: '#F1F5F9',
+    backgroundColor: '#E2E8F0',
     position: 'relative',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
   },
-  previewImage: {
-    width: '100%',
-    height: '100%',
+  previewImage: { width: '100%', height: '100%' },
+  previewIndex: {
+    position: 'absolute',
+    top: 6,
+    left: 6,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: 'rgba(15, 23, 42, 0.7)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
+  previewIndexText: { color: colors.white, fontSize: 10, fontWeight: '800' },
   previewActions: {
     position: 'absolute',
     right: 6,
@@ -793,67 +1236,126 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   smallActionBtn: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: 'rgba(15, 23, 42, 0.75)',
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: 'rgba(15, 23, 42, 0.78)',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  deleteBtn: {
-    backgroundColor: 'rgba(220, 38, 38, 0.85)',
+  deleteBtn: { backgroundColor: 'rgba(220, 38, 38, 0.88)' },
+  addImageTile: {
+    width: '31%',
+    aspectRatio: 1,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: '#93C5FD',
+    backgroundColor: '#F8FBFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
   },
+  addImageText: { fontSize: 11, fontWeight: '700', color: colors.primaryDark },
+  quickUploadRow: { flexDirection: 'row', gap: 10 },
+  quickUploadBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  quickUploadText: { fontSize: 12, fontWeight: '700', color: colors.primaryDark },
+  tagPreviewWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  tagChip: {
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  tagChipText: { fontSize: 12, color: colors.primaryDark, fontWeight: '700' },
+  tagHint: { fontSize: 11, color: '#94A3B8', marginTop: -4 },
   toggleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 8,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
   },
-  toggleLabel: {
-    color: '#334155',
-    fontSize: 13,
-    fontWeight: '600',
+  toggleLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, paddingRight: 12 },
+  toggleIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
+  toggleTextWrap: { flex: 1 },
+  toggleLabel: { color: '#0F172A', fontSize: 14, fontWeight: '700' },
+  toggleHint: { color: '#64748B', fontSize: 11, marginTop: 2 },
   togglePill: {
-    width: 46,
-    height: 26,
-    borderRadius: 13,
+    width: 50,
+    height: 28,
+    borderRadius: 14,
     backgroundColor: '#CBD5E1',
     padding: 3,
     justifyContent: 'center',
   },
-  togglePillActive: {
-    backgroundColor: '#FDBA74',
-  },
+  togglePillActive: { backgroundColor: '#93C5FD' },
   toggleDot: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: '#FFFFFF',
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: colors.white,
   },
   toggleDotActive: {
-    transform: [{ translateX: 20 }],
-    backgroundColor: colors.orange,
+    transform: [{ translateX: 22 }],
+    backgroundColor: colors.primary,
+  },
+  footer: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: Platform.OS === 'ios' ? 24 : 16,
+    backgroundColor: colors.white,
+    borderTopWidth: 1,
+    borderTopColor: '#E8EDF4',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
+    elevation: 8,
   },
   submitButton: {
-    marginTop: 10,
-    backgroundColor: colors.orange,
-    height: 46,
-    borderRadius: 12,
+    backgroundColor: colors.primary,
+    height: 52,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
     flexDirection: 'row',
     gap: 8,
+    shadowColor: colors.primaryDark,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.25,
+    shadowRadius: 10,
+    elevation: 4,
   },
-  submitButtonText: {
-    color: colors.white,
-    fontWeight: '700',
-    fontSize: 14,
-  },
+  submitButtonText: { color: colors.white, fontWeight: '800', fontSize: 15 },
   deleteProductBtn: {
-    marginTop: 10,
-    height: 46,
-    borderRadius: 12,
+    height: 48,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: '#FECACA',
     backgroundColor: '#FEF2F2',
@@ -862,11 +1364,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
   },
-  deleteProductText: {
-    color: '#DC2626',
-    fontWeight: '700',
-    fontSize: 14,
-  },
+  deleteProductText: { color: '#DC2626', fontWeight: '700', fontSize: 14 },
 });
 
 export default AddProductScreen;

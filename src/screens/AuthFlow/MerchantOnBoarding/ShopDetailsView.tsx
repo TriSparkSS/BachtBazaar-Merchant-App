@@ -5,15 +5,16 @@ import {
     Text,
     View,
     TouchableOpacity,
-    SafeAreaView,
     TextInput,
     ScrollView,
     Dimensions,
     Image,
 } from 'react-native';
+import ScreenSafeArea from '../../../components/ScreenSafeArea';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import Feather from 'react-native-vector-icons/Feather';
-import { colors, fonts, safeTop, screenWidth } from '../../../helpers/styles';
+import { colors, fonts, screenWidth } from '../../../helpers/styles';
+import ScreenHeader from '../../../components/ScreenHeader';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useAppContext } from '../../../context/AppContext';
 import { appAlert } from '../../../services/dialogService';
@@ -234,15 +235,9 @@ const ShopDetailsView = () => {
     );
 
     return (
-        <SafeAreaView style={[styles.container, { paddingTop: safeTop }]}>
+        <ScreenSafeArea style={styles.container}>
             {/* Header */}
-            <View style={styles.header}>
-                <TouchableOpacity onPress={() => navigation.goBack()} style={styles.headerIcon}>
-                    <Feather name="arrow-left" size={24} color={colors.darkGray} />
-                </TouchableOpacity>
-                <Text style={styles.headerTitle}>Merchant Profile</Text>
-                <View style={{ width: 40 }} />
-            </View>
+            <ScreenHeader title="Merchant Profile" />
 
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
                 {/* Progress Bar Section */}
@@ -294,9 +289,9 @@ const ShopDetailsView = () => {
                                         name={cat.label}
                                         value={cat.value}
                                         image={cat.image}
-                                        color={selectedCategoryId === cat._id ? '#FFF7ED' : '#F8FAFC'}
-                                        textColor={selectedCategoryId === cat._id ? '#EA580C' : '#475569'}
-                                        borderColor={selectedCategoryId === cat._id ? '#FB923C' : '#E2E8F0'}
+                                        color={selectedCategoryId === cat._id ? '#EFF6FF' : '#F8FAFC'}
+                                        textColor={selectedCategoryId === cat._id ? '#2563EB' : '#475569'}
+                                        borderColor={selectedCategoryId === cat._id ? '#2563EB' : '#E2E8F0'}
                                         isSelected={selectedCategoryId === cat._id}
                                         onPress={() => {
                                             setSelectedCategory(cat.label);
@@ -489,7 +484,7 @@ const ShopDetailsView = () => {
                     <Feather name="arrow-right" size={20} color={colors.white} />
                 </TouchableOpacity>
             </View>
-        </SafeAreaView>
+        </ScreenSafeArea>
     );
 };
 
@@ -499,21 +494,6 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
         backgroundColor: '#fff',
-    },
-    header: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: 20,
-        paddingVertical: 15,
-    },
-    headerIcon: {
-        padding: 5,
-    },
-    headerTitle: {
-        fontSize: 18,
-        fontWeight: 'bold',
-        color: '#1B202D',
     },
     scrollContent: {
         paddingBottom: 40,
@@ -538,7 +518,7 @@ const styles = StyleSheet.create({
     },
     progressBarBg: {
         height: 6,
-        backgroundColor: '#FFE5D4',
+        backgroundColor: '#DBEAFE',
         borderRadius: 3,
     },
     progressBarFill: {
@@ -702,8 +682,8 @@ const styles = StyleSheet.create({
         height: 40,
         borderRadius: 10,
         borderWidth: 1,
-        borderColor: '#FDBA74',
-        backgroundColor: '#FFF7ED',
+        borderColor: '#93C5FD',
+        backgroundColor: '#EFF6FF',
         alignItems: 'center',
         justifyContent: 'center',
         flexDirection: 'row',
@@ -711,7 +691,7 @@ const styles = StyleSheet.create({
         marginBottom: 12,
     },
     mapSelectText: {
-        color: '#C2410C',
+        color: '#1D4ED8',
         fontSize: 13,
         fontWeight: '700',
     },

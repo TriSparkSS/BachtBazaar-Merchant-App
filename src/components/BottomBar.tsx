@@ -3,7 +3,11 @@ import { Animated, Dimensions, Easing, Platform, StyleSheet, Text, TouchableOpac
 import Svg, { Defs, LinearGradient, Polygon, Stop } from 'react-native-svg';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '../helpers/styles';
+import { BottomTabName, useBottomTabContext } from '../navigation/MainStack/BottomStack/BottomTabContext';
+import { useAppContext } from '../context/AppContext';
+import { runIfAccountActive } from '../helpers/accountNavigationGuard';
 
 interface BottomBarProps {
   activeTab?: 'Home' | 'Offers' | 'Calendar' | 'Insights' | 'Profile';
@@ -31,23 +35,33 @@ const TrapezoidSpotlight = () => (
   >
     <Defs>
       <LinearGradient id="sg" x1="0" y1="0" x2="0" y2="1">
-        <Stop offset="0" stopColor="#E8521A" stopOpacity="0.25" />
-        <Stop offset="0.7" stopColor="#E8521A" stopOpacity="0.08" />
-        <Stop offset="1" stopColor="#E8521A" stopOpacity="0" />
+        <Stop offset="0" stopColor="#2563EB" stopOpacity="0.25" />
+        <Stop offset="0.7" stopColor="#2563EB" stopOpacity="0.08" />
+        <Stop offset="1" stopColor="#2563EB" stopOpacity="0" />
       </LinearGradient>
     </Defs>
     <Polygon points={points} fill="url(#sg)" />
   </Svg>
 );
 
+const BOTTOM_TAB_ROUTE_MAP: Record<string, BottomTabName> = {
+  Home: 'HomeScreen',
+  Offers: 'BannerScreen',
+  Profile: 'ProfileScreen',
+};
+
 const BottomBar: React.FC<BottomBarProps> = ({ activeTab = 'Home', onTabPress }) => {
   const navigation = useNavigation<any>();
+  const bottomTabContext = useBottomTabContext();
+  const { accountAccess } = useAppContext();
+  const insets = useSafeAreaInsets();
   const slideX = useRef(new Animated.Value(0)).current;
+  const bottomPadding = Math.max(insets.bottom, Platform.OS === 'android' ? 8 : 4);
 
   const tabs = [
     { name: 'Home', icon: 'home-outline', activeIcon: 'home', route: 'HomeScreen', stack: 'bottom' },
     { name: 'Offers', icon: 'tag-outline', activeIcon: 'tag', route: 'BannerScreen', stack: 'bottom' },
-    { name: 'Calendar', icon: 'calendar-blank-outline', activeIcon: 'calendar-blank' },
+    { name: 'Calendar', icon: 'calendar-blank-outline', activeIcon: 'calendar-blank', route: 'CalendarOverviewScreen' },
     { name: 'Insights', icon: 'chart-bar', activeIcon: 'chart-bar' },
     { name: 'Profile', icon: 'account-outline', activeIcon: 'account', route: 'ProfileScreen', stack: 'bottom' },
   ];
@@ -73,12 +87,15 @@ const BottomBar: React.FC<BottomBarProps> = ({ activeTab = 'Home', onTabPress })
       onTabPress(tab.name);
       return;
     }
-    if (tab.route && tab.stack === 'bottom') {
-      navigation.navigate(tab.route);
+
+    const bottomTabRoute = BOTTOM_TAB_ROUTE_MAP[tab.name];
+    if (bottomTabContext && bottomTabRoute) {
+      bottomTabContext.setActiveTab(bottomTabRoute);
       return;
     }
+
     if (tab.route) {
-      navigation.navigate(tab.route);
+      runIfAccountActive(accountAccess.isActive, () => navigation.navigate(tab.route));
     }
   };
 
@@ -101,7 +118,7 @@ const BottomBar: React.FC<BottomBarProps> = ({ activeTab = 'Home', onTabPress })
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { paddingBottom: bottomPadding }]}>
       <Animated.View
         pointerEvents="none"
         style={[
@@ -143,16 +160,11 @@ const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
     width: '100%',
-    left: 0,
-    right: 0,
     backgroundColor: '#FFFFFF',
     paddingTop: 0,
-    paddingBottom: Platform.OS === 'ios' ? 25 : 12,
     borderTopWidth: 1,
     borderTopColor: '#F1F5F9',
     alignItems: 'flex-start',
-    position: 'absolute',
-    bottom: 0,
     overflow: 'hidden',
   },
   indicatorWrap: {

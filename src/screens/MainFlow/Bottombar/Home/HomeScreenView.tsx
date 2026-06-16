@@ -5,28 +5,88 @@ import {
     View,
     TouchableOpacity,
     ScrollView,
-    SafeAreaView,
     Dimensions,
     FlatList,
+    Platform,
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
-import { colors, safeTop } from '../../../../helpers/styles';
-import { BottomBar } from '../../../../components';
+import LinearGradient from 'react-native-linear-gradient';
+import { colors } from '../../../../helpers/styles';
+import { useBottomTabScrollPadding } from '../../../../helpers/safeArea';
 import { appAlert } from '../../../../services/dialogService';
 import { useNavigation } from '@react-navigation/native';
 import { useAppContext } from '../../../../context/AppContext';
-import { fetchCalendarAvailableDatesRequest, fetchCategoriesRequest } from '../../../../services/merchantApi';
+import { runIfAccountActive } from '../../../../helpers/accountNavigationGuard';
+import { fetchCalendarAvailableDatesRequest, fetchCategoriesRequest, fetchMerchantOffersRequest } from '../../../../services/merchantApi';
+import {
+    buildCalendarOfferMaps,
+    getCalendarSlotAlertMessage,
+    resolveCalendarSlotStatus,
+    toLocalYmd,
+} from '../../../../helpers/offerCalendarRules';
 import { normalizeItemMode, resolveMerchantItemModeFromDraft } from './offerFlow/merchantItemMode';
 import ProgressRewards from './components/ProgressRewards';
 import HomeTasks from './components/HomeTasks';
 import HomeWidgets from './components/HomeWidgets';
+import QuickActionsBar from './components/QuickActionsBar';
+import type { QuickActionId } from '../../../../helpers/quickActionsStorage';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 48) / 2;
-const CALENDAR_CARD_WIDTH = 62;
+const CALENDAR_CARD_WIDTH = 65;
+const CALENDAR_CARD_HEIGHT = 80;
 const CALENDAR_CARD_GAP = 8;
+const CALENDAR_SNAP_INTERVAL = CALENDAR_CARD_WIDTH + CALENDAR_CARD_GAP;
+const CALENDAR_SCROLL_FADE_WIDTH = 32;
+const CALENDAR_ORANGE = '#FF6B00';
+
+type MetricsPeriod = 'Today' | 'Weekly' | 'Monthly' | 'Yearly';
+
+const METRICS_PERIODS: MetricsPeriod[] = ['Today', 'Weekly', 'Monthly', 'Yearly'];
+
+const METRIC_ITEMS = [
+    {
+        name: 'Total Views',
+        values: { Today: '2,456', Weekly: '14,230', Monthly: '58,400', Yearly: '6.8L' },
+        trends: { Today: '+12%', Weekly: '+9%', Monthly: '+18%', Yearly: '+24%' },
+        bg: '#DDF5E8',
+        icon: 'eye-outline',
+        iconBg: '#FFFFFF',
+        iconColor: '#16A34A',
+    },
+    {
+        name: 'Offer Clicks',
+        values: { Today: '987', Weekly: '5,640', Monthly: '21,300', Yearly: '2.4L' },
+        trends: { Today: '+8%', Weekly: '+6%', Monthly: '+11%', Yearly: '+15%' },
+        bg: '#EAE4FF',
+        icon: 'cursor-default-click-outline',
+        iconBg: '#FFFFFF',
+        iconColor: '#7C3AED',
+    },
+    {
+        name: 'Redeems',
+        values: { Today: '342', Weekly: '1,980', Monthly: '7,450', Yearly: '89K' },
+        trends: { Today: '+5%', Weekly: '+4%', Monthly: '+7%', Yearly: '+10%' },
+        bg: '#DCEEFF',
+        icon: 'ticket-confirmation-outline',
+        iconBg: '#FFFFFF',
+        iconColor: '#2563EB',
+    },
+    {
+        name: 'Store Footfall',
+        values: { Today: '156', Weekly: '890', Monthly: '3,420', Yearly: '41K' },
+        trends: { Today: '+3%', Weekly: '+2%', Monthly: '+5%', Yearly: '+8%' },
+        bg: '#FFE8D6',
+        icon: 'store-check-outline',
+        iconBg: '#FFFFFF',
+        iconColor: '#EA580C',
+    },
+] as const;
+
+type CalendarSlotTone = 'grey' | 'green' | 'red';
 
 type CalendarItem = {
+      backgroundColor: 'transparent',
     id: string;
     date: Date;
     dayLabel: string;
@@ -35,19 +95,25 @@ type CalendarItem = {
     isFull: boolean;
     bookedCount: number;
     maxAllowed: number;
+    canCreate: boolean;
+    hasCalendarOffer: boolean;
+    blockReason?: 'past' | 'window' | 'api' | 'full' | 'gap' | 'has_offer';
 };
 
-const toLocalYmd = (date: Date) => {
-    const y = date.getFullYear();
-    const m = `${date.getMonth() + 1}`.padStart(2, '0');
-    const d = `${date.getDate()}`.padStart(2, '0');
-    return `${y}-${m}-${d}`;
+const getCalendarSlotTone = (item: CalendarItem): CalendarSlotTone => {
+    if (item.hasCalendarOffer || item.blockReason === 'has_offer') return 'red';
+    if (item.canCreate) return 'green';
+    return 'grey';
 };
+
+const shouldShowCalendarLock = (item: CalendarItem) =>
+    item.blockReason === 'past' || item.blockReason === 'window';
 
 const HomeScreenView = () => {
     const navigation = useNavigation<any>();
-    const { shopDraft, authToken, saveShopDraft } = useAppContext();
+    const { shopDraft, authToken, saveShopDraft, accountAccess } = useAppContext();
     const calendarRef = useRef<FlatList<CalendarItem>>(null);
+    const bottomScrollPadding = useBottomTabScrollPadding();
 
     const today = useMemo(() => {
         const now = new Date();
@@ -55,7 +121,16 @@ const HomeScreenView = () => {
     }, []);
 
     const todayKey = useMemo(() => toLocalYmd(today), [today]);
+    const tomorrowKey = useMemo(() => {
+        const tomorrow = new Date(today);
+        tomorrow.setDate(today.getDate() + 1);
+        return toLocalYmd(tomorrow);
+    }, [today]);
     const [selectedDateKey, setSelectedDateKey] = useState(todayKey);
+    const [isQuickActionsEditing, setIsQuickActionsEditing] = useState(false);
+    const [metricsPeriod, setMetricsPeriod] = useState<MetricsPeriod>('Today');
+    const [showMetricsPeriodMenu, setShowMetricsPeriodMenu] = useState(false);
+    const [metricsMenuAnchor, setMetricsMenuAnchor] = useState(0);
 
     const fallbackCalendarDays = useMemo(() => {
         const days: CalendarItem[] = [];
@@ -63,32 +138,33 @@ const HomeScreenView = () => {
         for (let offset = -2; offset <= 30; offset += 1) {
             const d = new Date(today);
             d.setDate(today.getDate() + offset);
+            const id = toLocalYmd(d);
+            const isPast = offset < 0;
+            const isOutsideActiveWindow = id !== todayKey && id !== tomorrowKey;
 
             days.push({
-                id: toLocalYmd(d),
+                id,
                 date: d,
                 dayLabel: d.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase(),
                 dayNumber: d.getDate(),
-                isLocked: offset < 0,
+                isLocked: isPast || isOutsideActiveWindow,
                 isFull: false,
                 bookedCount: 0,
                 maxAllowed: 0,
+                canCreate: !isPast && !isOutsideActiveWindow,
+                hasCalendarOffer: false,
+                blockReason: isPast ? 'past' : isOutsideActiveWindow ? 'window' : undefined,
             });
         }
 
         return days;
-    }, [today]);
+    }, [today, todayKey, tomorrowKey]);
 
     const [calendarDays, setCalendarDays] = useState<CalendarItem[]>(fallbackCalendarDays);
 
     const selectedDate = useMemo(
         () => calendarDays.find((item) => item.id === selectedDateKey)?.date || today,
         [calendarDays, selectedDateKey, today],
-    );
-
-    const selectedDayData = useMemo(
-        () => calendarDays.find((item) => item.id === selectedDateKey),
-        [calendarDays, selectedDateKey],
     );
 
     useEffect(() => {
@@ -105,14 +181,20 @@ const HomeScreenView = () => {
             }
 
             try {
-                const response = await fetchCalendarAvailableDatesRequest(
-                    authToken,
-                    toLocalYmd(start),
-                    toLocalYmd(end),
-                );
+                const [calendarRes, offersRes] = await Promise.all([
+                    fetchCalendarAvailableDatesRequest(
+                        authToken,
+                        toLocalYmd(start),
+                        toLocalYmd(end),
+                    ),
+                    fetchMerchantOffersRequest(authToken),
+                ]);
+
+                const { allOffersByDate, calendarOffersByDate, allCalendarOfferDateKeys } =
+                    buildCalendarOfferMaps(offersRes?.data || []);
 
                 const mapByDate = new Map(
-                    (response?.data || []).map((entry) => [
+                    (calendarRes?.data || []).map((entry) => [
                         toLocalYmd(new Date(entry.date)),
                         entry,
                     ]),
@@ -120,18 +202,28 @@ const HomeScreenView = () => {
 
                 const mapped = fallbackCalendarDays.map((base) => {
                     const cfg = mapByDate.get(base.id);
-                    const maxAllowed = Number(cfg?.max_allowed_offers ?? 0) || 0;
-                    const bookedCount = Number(cfg?.current_booked_count ?? 0) || 0;
-                    const isApiLocked = Boolean(cfg?.is_locked);
-                    const isPastLocked = base.date < today;
-                    const isFull = maxAllowed > 0 && bookedCount >= maxAllowed;
+                    const isPast = base.date < today;
+                    const isOutsideActiveWindow = base.id !== todayKey && base.id !== tomorrowKey;
+                    const slot = resolveCalendarSlotStatus({
+                        dateKey: base.id,
+                        allOffersByDate,
+                        calendarOffersByDate,
+                        allCalendarOfferDateKeys,
+                        isPast,
+                        isOutsideActiveWindow,
+                        apiLocked: Boolean(cfg?.is_locked),
+                        apiBookedCount: Number(cfg?.current_booked_count ?? 0) || 0,
+                    });
 
                     return {
                         ...base,
-                        maxAllowed,
-                        bookedCount,
-                        isFull,
-                        isLocked: isPastLocked || isApiLocked || isFull,
+                        maxAllowed: slot.maxAllowed,
+                        bookedCount: slot.bookedCount,
+                        isFull: slot.isFull,
+                        isLocked: slot.isLocked,
+                        canCreate: slot.canCreate,
+                        hasCalendarOffer: slot.hasCalendarOffer,
+                        blockReason: slot.blockReason,
                     };
                 });
 
@@ -142,7 +234,7 @@ const HomeScreenView = () => {
         };
 
         loadCalendarConfig();
-    }, [authToken, today, fallbackCalendarDays]);
+    }, [authToken, today, todayKey, tomorrowKey, fallbackCalendarDays]);
 
     useEffect(() => {
         const timer = setTimeout(() => {
@@ -168,91 +260,116 @@ const HomeScreenView = () => {
         return `${day} ${month}, ${year}`;
     }, [selectedDate]);
 
-    const quickActions = [
-        {
-            label: 'Add Offer',
-            icon: 'tag-plus-outline',
-            color: '#EA580C',
-            bg: '#FFF4EC',
-            border: '#FDBA74',
-            nav: () => navigation.navigate('AddOfferScreen', { entryType: 'offer' }),
-        },
-        {
-            label: 'Items',
-            icon: 'package-variant',
-            color: '#16A34A',
-            bg: '#F0FDF4',
-            border: '#86EFAC',
-            nav: () => handleItemsNav(),
-        },
-        {
-            label: 'Add Banner',
-            icon: 'image-plus-outline',
-            color: '#2563EB',
-            bg: '#EFF6FF',
-            border: '#BFDBFE',
-            nav: () => navigation.navigate('AddOfferScreen', { entryType: 'banner' }),
-        },
-        {
-            label: 'Bulk Upload',
-            icon: 'cloud-upload-outline',
-            color: '#9333EA',
-            bg: '#FDF4FF',
-            border: '#E9D5FF',
-            nav: () => appAlert('Coming soon', 'Bulk Upload will be connected here.'),
-        },
-        {
-            label: 'Customer Journal',
-            icon: 'notebook-outline',
-            color: '#0D9488',
-            bg: '#F0FDFA',
-            border: '#99F6E4',
-            nav: () => appAlert('Coming soon', 'Customer Journal will be connected here.'),
-        },
-        {
-            label: 'My Unlocks',
-            icon: 'lock-open-variant-outline',
-            color: '#EA580C',
-            bg: '#FFF7ED',
-            border: '#FED7AA',
-            nav: () => appAlert('Coming soon', 'My Unlocks will be connected here.'),
-        },
-    ];
+    const handleQuickActionPress = (id: QuickActionId) => {
+        switch (id) {
+            case 'add_offer':
+                runIfAccountActive(accountAccess.isActive, () =>
+                    navigation.navigate('AddOfferScreen', { entryType: 'offer' }),
+                );
+                break;
+            case 'add_items':
+                runIfAccountActive(accountAccess.isActive, handleItemsNav);
+                break;
+            case 'add_banner':
+                runIfAccountActive(accountAccess.isActive, () =>
+                    navigation.navigate('AddOfferScreen', { entryType: 'banner' }),
+                );
+                break;
+            case 'bulk_upload':
+                appAlert('Coming soon', 'Bulk Upload will be connected here.');
+                break;
+            case 'customer_journal':
+                appAlert('Coming soon', 'Customer Journal will be connected here.');
+                break;
+            case 'my_unlocks':
+                appAlert('Coming soon', 'My Unlocks will be connected here.');
+                break;
+            default:
+                break;
+        }
+    };
 
-    const metrics = [
-        {
-            label: 'Total Views',
-            value: '2,456',
-            trend: '+12%',
-            icon: 'eye-outline',
-            iconBg: '#EFF6FF',
-            iconColor: '#2563EB',
-        },
-        {
-            label: 'Offer Clicks',
-            value: '987',
-            trend: '+8%',
-            icon: 'cursor-default-click-outline',
-            iconBg: '#F0FDF4',
-            iconColor: '#16A34A',
-        },
-        {
-            label: 'Redeems',
-            value: '342',
-            trend: '+5%',
-            icon: 'ticket-confirmation-outline',
-            iconBg: '#F5F3FF',
-            iconColor: '#7C3AED',
-        },
-        {
-            label: 'Store Footfall',
-            value: '156',
-            trend: '+3%',
-            icon: 'store-check-outline',
-            iconBg: '#F0FDFA',
-            iconColor: '#0D9488',
-        },
-    ];
+    const metrics = useMemo(
+        () =>
+            METRIC_ITEMS.map((item) => ({
+                name: item.name,
+                value: item.values[metricsPeriod],
+                trend: item.trends[metricsPeriod],
+                bg: item.bg,
+                icon: item.icon,
+                iconBg: item.iconBg,
+                iconColor: item.iconColor,
+            })),
+        [metricsPeriod],
+    );
+
+    const handleMetricsPeriodSelect = (period: MetricsPeriod) => {
+        setMetricsPeriod(period);
+        setShowMetricsPeriodMenu(false);
+    };
+
+    const toggleMetricsPeriodMenu = (cardIndex: number) => {
+        setMetricsMenuAnchor(cardIndex);
+        setShowMetricsPeriodMenu((prev) => (metricsMenuAnchor === cardIndex ? !prev : true));
+    };
+
+    const renderMetricLabel = (name: string, cardIndex: number) => {
+        const label = `${metricsPeriod} ${name}`;
+
+        return (
+            <TouchableOpacity
+                style={styles.metLblTouchable}
+                activeOpacity={0.7}
+                onPress={() => toggleMetricsPeriodMenu(cardIndex)}
+            >
+                <Text style={styles.metLbl} numberOfLines={2}>
+                    {label}
+                </Text>
+                <MaterialCommunityIcons
+                    name={showMetricsPeriodMenu && metricsMenuAnchor === cardIndex ? 'chevron-up' : 'chevron-down'}
+                    size={20}
+                    color="#94A3B8"
+                    style={styles.metLblArrow}
+                />
+            </TouchableOpacity>
+        );
+    };
+
+    const renderMetricPeriodMenu = (cardIndex: number) => {
+        if (!showMetricsPeriodMenu || metricsMenuAnchor !== cardIndex) {
+            return null;
+        }
+
+        return (
+            <View style={styles.periodMenuPopover}>
+                {METRICS_PERIODS.map((period, index) => {
+                    const isSelected = period === metricsPeriod;
+                    const isLast = index === METRICS_PERIODS.length - 1;
+                    return (
+                        <TouchableOpacity
+                            key={period}
+                            style={[
+                                styles.periodMenuItem,
+                                isSelected && styles.periodMenuItemActive,
+                                isLast && styles.periodMenuItemLast,
+                            ]}
+                            activeOpacity={0.75}
+                            onPress={() => handleMetricsPeriodSelect(period)}
+                        >
+                            <Text
+                                style={[
+                                    styles.periodMenuItemText,
+                                    isSelected && styles.periodMenuItemTextActive,
+                                ]}
+                            >
+                                {period}
+                            </Text>
+                        </TouchableOpacity>
+                    );
+                })}
+            </View>
+        );
+    };
 
     const handleItemsNav = async () => {
         let itemMode = resolveMerchantItemModeFromDraft(shopDraft);
@@ -283,88 +400,154 @@ const HomeScreenView = () => {
         appAlert('Category type missing', 'Please select your shop category first.');
     };
 
-    const renderCalendarItem = ({ item }: { item: CalendarItem }) => {
-        const isActive = item.id === selectedDateKey;
-        const isToday = item.id === todayKey;
-        const dotCount = Math.min(item.bookedCount, 3);
+    const renderCalendarCornerIcon = (
+        tone: CalendarSlotTone,
+        isActive: boolean,
+    ) => {
+        if (tone === 'red') {
+            return (
+                <View
+                    style={[
+                        styles.calActionBtn,
+                        styles.calActionBtnRed,
+                        isActive && styles.calActionBtnRedActive,
+                    ]}
+                >
+                    <MaterialCommunityIcons
+                        name="ticket-confirmation"
+                        size={13}
+                        color={isActive ? '#FFFFFF' : '#EF8888'}
+                    />
+                </View>
+            );
+        }
+
+        if (tone === 'green') {
+            return (
+                <View
+                    style={[
+                        styles.calActionBtn,
+                        styles.calActionBtnGreen,
+                        isActive && styles.calActionBtnGreenActive,
+                    ]}
+                >
+                    <MaterialCommunityIcons name="plus" size={15} color="#FFFFFF" />
+                </View>
+            );
+        }
 
         return (
-            <TouchableOpacity
-                disabled={item.isLocked}
-                activeOpacity={0.75}
-                style={[
-                    styles.calCard,
-                    isActive && styles.calCardActive,
-                    isToday && !isActive && styles.calCardToday,
-                    item.isLocked && styles.calCardLocked,
-                ]}
-                onPress={() => {
-                    setSelectedDateKey(item.id);
+            <View style={[styles.calActionBtn, styles.calActionBtnGrey]}>
+                <MaterialCommunityIcons name="sleep" size={14} color="#6B7280" />
+            </View>
+        );
+    };
 
-                    if (!item.isLocked) {
-                        navigation.navigate('AddOfferScreen', {
-                            entryType: 'calendar',
-                            selectedDate: item.id,
-                        });
-                    }
-                }}
-            >
-                <Text
+    const renderCalendarItem = ({ item }: { item: CalendarItem }) => {
+        const isActive = item.id === selectedDateKey;
+        const tone = getCalendarSlotTone(item);
+        const toneCardStyle = isActive
+            ? tone === 'green'
+                ? styles.calCardGreenActive
+                : tone === 'red'
+                  ? styles.calCardRedActive
+                  : styles.calCardGreyActive
+            : tone === 'green'
+              ? styles.calCardGreen
+              : tone === 'red'
+                ? styles.calCardRed
+                : styles.calCardGrey;
+        const toneLabelStyle =
+            tone === 'green'
+                ? isActive
+                    ? styles.calDayLblGreenActive
+                    : styles.calDayLblGreen
+                : tone === 'red'
+                  ? isActive
+                      ? styles.calDayLblRedActive
+                      : styles.calDayLblRed
+                  : isActive
+                    ? styles.calDayLblGreyActive
+                    : styles.calDayLblGrey;
+        const toneNumStyle =
+            tone === 'green'
+                ? isActive
+                    ? styles.calDayNumGreenActive
+                    : styles.calDayNumGreen
+                : tone === 'red'
+                  ? isActive
+                      ? styles.calDayNumRedActive
+                      : styles.calDayNumRed
+                  : isActive
+                    ? styles.calDayNumGreyActive
+                    : styles.calDayNumGrey;
+
+        return (
+            <View style={styles.calCardWrap}>
+                <TouchableOpacity
+                    activeOpacity={0.75}
                     style={[
-                        styles.calDayLbl,
-                        isActive && styles.textWhite,
-                        item.isLocked && !isActive && styles.textMuted,
+                        styles.calCard,
+                        toneCardStyle,
+                        isActive && styles.calCardSelected,
                     ]}
+                    onPress={() => {
+                        setSelectedDateKey(item.id);
+
+                        if (item.canCreate) {
+                            runIfAccountActive(accountAccess.isActive, () =>
+                                navigation.navigate('AddOfferScreen', {
+                                    entryType: 'calendar',
+                                    selectedDate: item.id,
+                                }),
+                            );
+                            return;
+                        }
+
+                        if (item.blockReason) {
+                            appAlert(
+                                'Date unavailable',
+                                getCalendarSlotAlertMessage(
+                                    {
+                                        bookedCount: item.bookedCount,
+                                        maxAllowed: item.maxAllowed,
+                                        isFull: item.isFull,
+                                        isGapBlocked: item.blockReason === 'gap',
+                                        hasOffer: item.blockReason === 'has_offer',
+                                        hasCalendarOffer: item.blockReason === 'has_offer',
+                                        offers: [],
+                                        canCreate: item.canCreate,
+                                        isLocked: item.isLocked,
+                                        blockReason: item.blockReason,
+                                    },
+                                    item.id,
+                                ),
+                            );
+                        }
+                    }}
                 >
-                    {item.dayLabel}
-                </Text>
+                    {shouldShowCalendarLock(item) && (
+                        <View style={styles.calLockBadge}>
+                            <MaterialCommunityIcons name="lock" size={12} color="#B45309" />
+                        </View>
+                    )}
 
-                <Text
-                    style={[
-                        styles.calDayNum,
-                        isActive && styles.textWhite,
-                        item.isLocked && !isActive && styles.textMuted,
-                    ]}
-                >
-                    {item.dayNumber}
-                </Text>
+                    <Text style={[styles.calDayLbl, toneLabelStyle]}>{item.dayLabel}</Text>
 
-                {item.isLocked ? (
-                    <MaterialCommunityIcons
-                        name={item.isFull ? 'close' : 'lock-outline'}
-                        size={13}
-                        color={isActive ? 'rgba(255,255,255,0.7)' : '#94A3B8'}
-                    />
-                ) : (
-                    <View style={styles.calDotRow}>
-                        {Array.from({ length: dotCount }).map((_, i) => (
-                            <View key={i} style={[styles.calDot, isActive && styles.calDotActive]} />
-                        ))}
-                        {dotCount === 0 && <View style={{ height: 5 }} />}
-                    </View>
-                )}
+                    <Text style={[styles.calDayNum, toneNumStyle]}>{item.dayNumber}</Text>
 
-                {isToday && (
-                    <View style={[styles.todayTag, isActive && styles.todayTagActive]}>
-                        <Text style={styles.todayTagText}>today</Text>
-                    </View>
-                )}
-
-                {!item.isLocked && !isToday && (
-                    <View style={[styles.calAddCircle, isActive && styles.calAddCircleActive]}>
-                        <MaterialCommunityIcons
-                            name="plus"
-                            size={11}
-                            color={isActive ? colors.orange : '#fff'}
-                        />
-                    </View>
-                )}
-            </TouchableOpacity>
+                    {!shouldShowCalendarLock(item) && (
+                        <View style={styles.calCutout}>
+                            {renderCalendarCornerIcon(tone, isActive)}
+                        </View>
+                    )}
+                </TouchableOpacity>
+            </View>
         );
     };
 
     return (
-        <SafeAreaView style={[styles.container, { paddingTop: safeTop }]}>
+        <View style={styles.container}>
             <View style={styles.header}>
                 <TouchableOpacity style={styles.hdrIconBtn}>
                     <MaterialCommunityIcons name="menu" size={22} color="#475569" />
@@ -391,149 +574,100 @@ const HomeScreenView = () => {
 
             <ScrollView
                 showsVerticalScrollIndicator={false}
-                contentContainerStyle={styles.scrollContent}
+                scrollEnabled={!isQuickActionsEditing}
+                contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomScrollPadding }]}
             >
-                <View style={styles.calPanel}>
-                    <View style={styles.calPanelTop}>
-                        <View>
-                            <Text style={styles.calPanelTitle}>Offer Calendar</Text>
-                            <Text style={styles.calPanelSub}>{selectedDateText}</Text>
-                        </View>
+               <View>
+                   <View style={styles.calPanelTop}>
+                       <Text style={styles.calPanelDate}>{selectedDateText}</Text>
 
-                        <View style={styles.calPanelBadges}>
-                            <View style={styles.liveBadge}>
-                                <View style={styles.liveDot} />
-                                <Text style={styles.liveBadgeText}>2 Active</Text>
-                            </View>
+                       <TouchableOpacity
+                           style={styles.calActiveOffersRow}
+                           activeOpacity={0.7}
+                           onPress={() =>
+                               runIfAccountActive(accountAccess.isActive, () =>
+                                   navigation.navigate('CalendarOverviewScreen'),
+                               )
+                           }
+                       >
+                           <Text style={styles.calActiveOffersText}>Active Offers</Text>
+                           <MaterialCommunityIcons
+                               name="chevron-right"
+                               size={16}
+                               color={CALENDAR_ORANGE}
+                           />
+                       </TouchableOpacity>
+                   </View>
 
-                            <TouchableOpacity
-                                style={styles.seeAllBtn}
-                                onPress={() => navigation.navigate('CalendarOverviewScreen')}
-                            >
-                                <Text style={styles.seeAllText}>See all</Text>
-                                <MaterialCommunityIcons
-                                    name="chevron-right"
-                                    size={13}
-                                    color="#0369A1"
-                                />
-                            </TouchableOpacity>
-                        </View>
-                    </View>
-
-                    <FlatList
-                        ref={calendarRef}
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        data={calendarDays}
-                        keyExtractor={(item) => item.id}
-                        style={styles.calScroll}
-                        contentContainerStyle={styles.calScrollContent}
-                        getItemLayout={(_, index) => ({
-                            length: CALENDAR_CARD_WIDTH + CALENDAR_CARD_GAP,
-                            offset: (CALENDAR_CARD_WIDTH + CALENDAR_CARD_GAP) * index,
-                            index,
-                        })}
-                        renderItem={renderCalendarItem}
-                    />
-
-                    <View style={styles.calStrip}>
-                        <View style={styles.stripItem}>
-                            <MaterialCommunityIcons
-                                name="ticket-outline"
-                                size={14}
-                                color={colors.orange}
-                            />
-                            <Text style={styles.stripVal}>{selectedDayData?.bookedCount ?? 0}</Text>
-                            <Text style={styles.stripLbl}>booked</Text>
-                        </View>
-
-                        <View style={styles.stripDivider} />
-
-                        <View style={styles.stripItem}>
-                            <MaterialCommunityIcons
-                                name="view-grid-plus-outline"
-                                size={14}
-                                color="#10B981"
-                            />
-                            <Text style={styles.stripVal}>{selectedDayData?.maxAllowed ?? 0}</Text>
-                            <Text style={styles.stripLbl}>slots</Text>
-                        </View>
-
-                        <View style={styles.stripDivider} />
-
-                        <View style={styles.stripLegend}>
-                            <View style={styles.legDotFill} />
-                            <Text style={styles.legLbl}>Selected</Text>
-                            <View style={styles.legDotOutline} />
-                            <Text style={styles.legLbl}>Today</Text>
-                        </View>
-                    </View>
+                   <View style={styles.calScrollWrap}>
+                       <FlatList
+                           ref={calendarRef}
+                           horizontal
+                           showsHorizontalScrollIndicator={false}
+                           data={calendarDays}
+                           keyExtractor={(item) => item.id}
+                           style={styles.calScroll}
+                           contentContainerStyle={styles.calScrollContent}
+                           snapToInterval={CALENDAR_SNAP_INTERVAL}
+                           snapToAlignment="start"
+                           decelerationRate="fast"
+                           disableIntervalMomentum
+                           getItemLayout={(_, index) => ({
+                               length: CALENDAR_SNAP_INTERVAL,
+                               offset: CALENDAR_SNAP_INTERVAL * index,
+                               index,
+                           })}
+                           renderItem={renderCalendarItem}
+                       />
+                   </View>
+               </View>
+  <View style={styles.secHeader}>
+                    <Text style={styles.secTitle}>Quick Action</Text>
                 </View>
+                <QuickActionsBar
+                    onActionPress={handleQuickActionPress}
+                    onInteractionChange={setIsQuickActionsEditing}
+                />
 
-                <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    style={styles.qaScroll}
-                    contentContainerStyle={styles.qaContent}
-                >
-                    {quickActions.map((action, i) => (
-                        <TouchableOpacity
-                            key={i}
-                            style={styles.qaItem}
-                            activeOpacity={0.7}
-                            onPress={action.nav}
-                        >
+                <View style={styles.metricsSection}>
+                    <View style={styles.metricsGrid}>
+                        {metrics.map((m, i) => (
                             <View
+                                key={i}
                                 style={[
-                                    styles.qaIcon,
-                                    {
-                                        backgroundColor: action.bg,
-                                        borderColor: action.border,
-                                    },
+                                    styles.metCardWrap,
+                                    showMetricsPeriodMenu &&
+                                        metricsMenuAnchor === i &&
+                                        styles.metCardWrapRaised,
                                 ]}
                             >
-                                <MaterialCommunityIcons
-                                    name={action.icon as any}
-                                    size={26}
-                                    color={action.color}
-                                />
-                            </View>
+                                <View style={[styles.metCard, { backgroundColor: m.bg }]}>
+                                    <View style={styles.metTop}>
+                                        <View style={[styles.metIcon, { backgroundColor: m.iconBg }]}>
+                                            <MaterialCommunityIcons
+                                                name={m.icon as any}
+                                                size={18}
+                                                color={m.iconColor}
+                                            />
+                                        </View>
 
-                            <Text style={styles.qaLabel}>{action.label}</Text>
-                        </TouchableOpacity>
-                    ))}
-                </ScrollView>
+                                        <View style={styles.metTrend}>
+                                            <MaterialCommunityIcons
+                                                name="trending-up"
+                                                size={13}
+                                                color="#10B981"
+                                            />
+                                            <Text style={styles.metTrendText}>{m.trend}</Text>
+                                        </View>
+                                    </View>
 
-                <View style={styles.secHeader}>
-                    <Text style={styles.secTitle}>Today's Performance</Text>
-                </View>
-
-                <View style={styles.metricsGrid}>
-                    {metrics.map((m, i) => (
-                        <View key={i} style={styles.metCard}>
-                            <View style={styles.metTop}>
-                                <View style={[styles.metIcon, { backgroundColor: m.iconBg }]}>
-                                    <MaterialCommunityIcons
-                                        name={m.icon as any}
-                                        size={18}
-                                        color={m.iconColor}
-                                    />
+                                    <Text style={styles.metVal}>{m.value}</Text>
+                                    {renderMetricLabel(m.name, i)}
                                 </View>
-
-                                <View style={styles.metTrend}>
-                                    <MaterialCommunityIcons
-                                        name="trending-up"
-                                        size={13}
-                                        color="#10B981"
-                                    />
-                                    <Text style={styles.metTrendText}>{m.trend}</Text>
-                                </View>
+                                {renderMetricPeriodMenu(i)}
                             </View>
-
-                            <Text style={styles.metVal}>{m.value}</Text>
-                            <Text style={styles.metLbl}>{m.label}</Text>
-                        </View>
-                    ))}
+                        ))}
+                    </View>
                 </View>
 
                 <View style={styles.bottomWidgets}>
@@ -542,9 +676,7 @@ const HomeScreenView = () => {
                     <HomeWidgets />
                 </View>
             </ScrollView>
-
-            <BottomBar activeTab="Home" />
-        </SafeAreaView>
+        </View>
     );
 };
 
@@ -624,307 +756,301 @@ const styles = StyleSheet.create({
     },
 
     scrollContent: {
-        paddingBottom: 110,
+        paddingBottom: 24,
     },
 
     calPanel: {
-        marginHorizontal: 12,
+          backgroundColor: 'transparent',
+          padding: 0,
+          margin: 0,
+          borderRadius: 0,
+          elevation: 0,
+          shadowOpacity: 0,
+        marginHorizontal: 16,
         marginTop: 14,
         backgroundColor: '#fff',
-        borderRadius: 20,
-        borderWidth: 0.5,
-        borderColor: '#E8ECF2',
+        borderRadius: 24,
+        paddingBottom: 16,
         overflow: 'hidden',
+        ...Platform.select({
+            ios: {
+                shadowColor: '#000',
+                shadowOffset: { width: 0, height: 4 },
+                shadowOpacity: 0.08,
+                shadowRadius: 12,
+            },
+            android: {
+                elevation: 4,
+            },
+        }),
     },
 
     calPanelTop: {
         flexDirection: 'row',
-        alignItems: 'flex-start',
+        alignItems: 'center',
         justifyContent: 'space-between',
-        padding: 14,
-        paddingBottom: 0,
+        paddingHorizontal: 18,
+        paddingTop: 8,
     },
 
-    calPanelTitle: {
-        fontSize: 15,
-        fontWeight: '700',
-        color: '#1E293B',
+    calPanelDate: {
+        fontSize: 16,
+        fontWeight: '600',
+        color: '#3D4654',
+        letterSpacing: -0.2,
     },
 
-    calPanelSub: {
-        fontSize: 11,
-        color: '#94A3B8',
-        marginTop: 2,
-    },
-
-    calPanelBadges: {
+    calActiveOffersRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 7,
+        gap: 2,
     },
 
-    liveBadge: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 5,
-        backgroundColor: '#FFF4EC',
-        borderWidth: 0.5,
-        borderColor: '#FDBA74',
-        borderRadius: 999,
-        paddingHorizontal: 9,
-        paddingVertical: 4,
-    },
-
-    liveDot: {
-        width: 6,
-        height: 6,
-        borderRadius: 3,
-        backgroundColor: colors.orange,
-    },
-
-    liveBadgeText: {
-        fontSize: 10,
-        color: '#B84A0A',
+    calActiveOffersText: {
+        fontSize: 14,
         fontWeight: '700',
+        color: CALENDAR_ORANGE,
     },
 
-    seeAllBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 1,
-        backgroundColor: '#F0F9FF',
-        borderWidth: 0.5,
-        borderColor: '#BAE6FD',
-        borderRadius: 999,
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-    },
-
-    seeAllText: {
-        fontSize: 10,
-        color: '#0369A1',
-        fontWeight: '700',
+    calScrollWrap: {
+        position: 'relative',
+        overflow: 'hidden',
     },
 
     calScroll: {
-        marginTop: 12,
+        flexGrow: 0,
     },
 
     calScrollContent: {
         gap: CALENDAR_CARD_GAP,
-        paddingHorizontal: 14,
+        paddingHorizontal: 18,
+        paddingTop: 4,
+        paddingBottom: 4,
+    },
+
+    calScrollFadeLeft: {
+        position: 'absolute',
+        left: 0,
+        top: 0,
+        bottom: 0,
+        width: CALENDAR_SCROLL_FADE_WIDTH,
+        zIndex: 2,
+    },
+
+    calScrollFadeRight: {
+        position: 'absolute',
+        right: 0,
+        top: 0,
+        bottom: 0,
+        width: CALENDAR_SCROLL_FADE_WIDTH,
+        zIndex: 2,
+    },
+
+    calCardWrap: {
+        width: CALENDAR_CARD_WIDTH,
+        paddingTop: 6,
+        paddingRight: 4,
         paddingBottom: 8,
+        overflow: 'visible',
     },
 
     calCard: {
         width: CALENDAR_CARD_WIDTH,
-        height: 90,
-        borderRadius: 14,
-        borderWidth: 0.5,
-        borderColor: '#E2E8F0',
-        backgroundColor: '#F8FAFC',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 3,
-        position: 'relative',
-    },
-
-    calCardActive: {
-        backgroundColor: colors.orange,
-        borderColor: colors.orange,
-    },
-
-    calCardToday: {
-        borderWidth: 1.5,
-        borderColor: colors.orange,
-        backgroundColor: '#FFF8F3',
-    },
-
-    calCardLocked: {
-        opacity: 0.42,
-    },
-
-    calDayLbl: {
-        fontSize: 9,
-        fontWeight: '700',
-        color: '#64748B',
-        letterSpacing: 0.5,
-    },
-
-    calDayNum: {
-        fontSize: 22,
-        fontWeight: '700',
-        color: '#1E293B',
-        lineHeight: 26,
-    },
-
-    textWhite: {
-        color: '#fff',
-    },
-
-    textMuted: {
-        color: '#94A3B8',
-    },
-
-    calDotRow: {
-        flexDirection: 'row',
-        gap: 3,
-        alignItems: 'center',
-        height: 6,
-    },
-
-    calDot: {
-        width: 5,
-        height: 5,
-        borderRadius: 999,
-        backgroundColor: colors.orange,
-    },
-
-    calDotActive: {
-        backgroundColor: 'rgba(255,255,255,0.75)',
-    },
-
-    todayTag: {
-        position: 'absolute',
-        bottom: 5,
-        backgroundColor: colors.orange,
-        paddingHorizontal: 5,
-        paddingVertical: 1,
-        borderRadius: 999,
-    },
-
-    todayTagActive: {
-        backgroundColor: 'rgba(255,255,255,0.25)',
-    },
-
-    todayTagText: {
-        fontSize: 8,
-        fontWeight: '700',
-        color: '#fff',
-        letterSpacing: 0.3,
-    },
-
-    calAddCircle: {
-        position: 'absolute',
-        bottom: 7,
-        right: 7,
-        width: 17,
-        height: 17,
-        borderRadius: 999,
-        backgroundColor: colors.orange,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-
-    calAddCircleActive: {
-        backgroundColor: '#fff',
-    },
-
-    calStrip: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        borderTopWidth: 0.5,
-        borderTopColor: '#EEF2F7',
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-    },
-
-    stripItem: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 5,
-    },
-
-    stripVal: {
-        fontSize: 12,
-        fontWeight: '700',
-        color: '#1E293B',
-    },
-
-    stripLbl: {
-        fontSize: 11,
-        color: '#94A3B8',
-    },
-
-    stripDivider: {
-        width: 0.5,
-        height: 16,
-        backgroundColor: '#E2E8F0',
-        marginHorizontal: 10,
-    },
-
-    stripLegend: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'flex-end',
-        gap: 5,
-    },
-
-    legDotFill: {
-        width: 8,
-        height: 8,
-        borderRadius: 4,
-        backgroundColor: colors.orange,
-    },
-
-    legDotOutline: {
-        width: 8,
-        height: 8,
-        borderRadius: 4,
-        borderWidth: 1.5,
-        borderColor: colors.orange,
-    },
-
-    legLbl: {
-        fontSize: 10,
-        color: '#94A3B8',
-        marginRight: 4,
-    },
-
-    qaScroll: {
-        marginTop: 14,
-        marginBottom: 12,
-    },
-
-    qaContent: {
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        gap: 10,
-        paddingHorizontal: 12,
-        paddingVertical: 2,
-    },
-
-    qaItem: {
-        width: 68,
-        alignItems: 'center',
-        gap: 7,
-    },
-
-    qaIcon: {
-        width: 58,
-        height: 58,
+        height: CALENDAR_CARD_HEIGHT,
         borderRadius: 18,
         alignItems: 'center',
         justifyContent: 'center',
-        borderWidth: 0.5,
+        paddingTop: 6,
+        position: 'relative',
+        borderWidth: 1,
     },
 
-    qaLabel: {
-        fontSize: 10,
+    calCardSelected: {
+        borderWidth: 2,
+        borderColor: '#FFFFFF',
+        ...Platform.select({
+            ios: {
+                shadowColor: '#000',
+                shadowOffset: { width: 0, height: 3 },
+                shadowOpacity: 0.12,
+                shadowRadius: 6,
+            },
+            android: {
+                elevation: 5,
+            },
+        }),
+    },
+
+    calCardGrey: {
+        backgroundColor: '#ECEEF2',
+        borderColor: '#D5DAE3',
+    },
+
+    calCardGreyActive: {
+        backgroundColor: '#9CA3AF',
+        borderColor: '#9CA3AF',
+    },
+
+    calCardGreen: {
+        backgroundColor: '#E5F9ED',
+        borderColor: '#A7EBC3',
+    },
+
+    calCardGreenActive: {
+        backgroundColor: '#22C55E',
+        borderColor: '#22C55E',
+        ...Platform.select({
+            ios: {
+                shadowColor: '#22C55E',
+                shadowOffset: { width: 0, height: 4 },
+                shadowOpacity: 0.35,
+                shadowRadius: 8,
+            },
+            android: {
+                elevation: 6,
+            },
+        }),
+    },
+
+    calCardRed: {
+        backgroundColor: '#FFF5F5',
+        borderColor: '#FAD4D4',
+    },
+
+    calCardRedActive: {
+        backgroundColor: '#DC2626',
+        borderColor: '#F87171',
+        ...Platform.select({
+            ios: {
+                shadowColor: '#F87171',
+                shadowOffset: { width: 0, height: 4 },
+                shadowOpacity: 0.25,
+                shadowRadius: 8,
+            },
+            android: {
+                elevation: 6,
+            },
+        }),
+    },
+
+    calLockBadge: {
+        position: 'absolute',
+        top: 5,
+        right: 5,
+        width: 22,
+        height: 22,
+        borderRadius: 11,
+        backgroundColor: '#FFFFFF',
+        borderWidth: 1,
+        borderColor: '#E5E7EB',
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 3,
+        ...Platform.select({
+            ios: {
+                shadowColor: '#000',
+                shadowOffset: { width: 0, height: 1 },
+                shadowOpacity: 0.1,
+                shadowRadius: 2,
+            },
+            android: {
+                elevation: 2,
+            },
+        }),
+    },
+
+    calDayLbl: {
+        fontSize: 8,
         fontWeight: '600',
-        color: '#475569',
-        textAlign: 'center',
-        lineHeight: 14,
+        letterSpacing: 0.6,
+    },
+
+    calDayLblGrey: { color: '#9CA3AF' },
+    calDayLblGreyActive: { color: '#F9FAFB' },
+    calDayLblGreen: { color: '#22C55E' },
+    calDayLblGreenActive: { color: '#F0FDF4' },
+    calDayLblRed: { color: '#EF8888' },
+    calDayLblRedActive: { color: '#FFF5F5' },
+
+    calDayNum: {
+        fontSize: 18,
+        fontWeight: '700',
+        lineHeight: 28,
+        marginTop: 0,
+    },
+
+    calDayNumGrey: { color: '#6B7280' },
+    calDayNumGreyActive: { color: '#FFFFFF' },
+    calDayNumGreen: { color: '#16A34A' },
+    calDayNumGreenActive: { color: '#FFFFFF' },
+    calDayNumRed: { color: '#EF8888' },
+    calDayNumRedActive: { color: '#FFFFFF' },
+
+    calCutout: {
+        position: 'absolute',
+        bottom: 4,
+        right: 4,
+        width: 28,
+        height: 28,
+        borderRadius: 14,
+        backgroundColor: '#FFFFFF',
+        borderWidth: 1,
+        borderColor: '#E5E7EB',
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 2,
+        ...Platform.select({
+            ios: {
+                shadowColor: '#000',
+                shadowOffset: { width: 0, height: 1 },
+                shadowOpacity: 0.12,
+                shadowRadius: 3,
+            },
+            android: {
+                elevation: 3,
+            },
+        }),
+    },
+
+    calActionBtn: {
+        width: 22,
+        height: 22,
+        borderRadius: 11,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+
+    calActionBtnGrey: {
+        backgroundColor: '#F3F4F6',
+    },
+
+    calActionBtnGreen: {
+        backgroundColor: '#22C55E',
+    },
+
+    calActionBtnGreenActive: {
+        backgroundColor: '#15803D',
+        width: 24,
+        height: 24,
+        borderRadius: 12,
+    },
+
+    calActionBtnRed: {
+        backgroundColor: '#FEE2E2',
+    },
+
+    calActionBtnRedActive: {
+        backgroundColor: '#EF8888',
+        width: 24,
+        height: 24,
+        borderRadius: 12,
     },
 
     secHeader: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        paddingHorizontal: 16,
-        paddingTop: 10,
-        paddingBottom: 10,
+        paddingHorizontal: 18,
     },
 
     secTitle: {
@@ -933,22 +1059,34 @@ const styles = StyleSheet.create({
         color: '#1E293B',
     },
 
+    metricsSection: {
+        marginTop: 16, // Add top space
+        marginBottom: 14,
+        marginHorizontal: 12,
+        zIndex: 20,
+    },
+
     metricsGrid: {
         flexDirection: 'row',
         flexWrap: 'wrap',
         justifyContent: 'space-between',
         gap: 10,
-        marginHorizontal: 12,
-        marginBottom: 14,
+    },
+
+    metCardWrap: {
+        width: CARD_WIDTH,
+        position: 'relative',
+        zIndex: 1,
+    },
+
+    metCardWrapRaised: {
+        zIndex: 50,
     },
 
     metCard: {
-        width: CARD_WIDTH,
-        backgroundColor: '#fff',
+        width: '100%',
         borderRadius: 16,
         padding: 14,
-        borderWidth: 0.5,
-        borderColor: '#E8ECF2',
     },
 
     metTop: {
@@ -985,11 +1123,69 @@ const styles = StyleSheet.create({
         lineHeight: 26,
     },
 
+    metLblTouchable: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        alignSelf: 'flex-start',
+        marginTop: 4,
+        gap: 2,
+    },
+
     metLbl: {
         fontSize: 11,
-        color: '#94A3B8',
+        color: '#64748B',
         fontWeight: '500',
-        marginTop: 3,
+        lineHeight: 15,
+        flexShrink: 1,
+    },
+
+    metLblArrow: {
+        marginTop: 0,
+    },
+
+    periodMenuPopover: {
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        top: '100%',
+        marginTop: 4,
+        backgroundColor: '#FFFFFF',
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
+        overflow: 'hidden',
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 6 },
+        shadowOpacity: 0.1,
+        shadowRadius: 12,
+        elevation: 8,
+        zIndex: 30,
+    },
+
+    periodMenuItem: {
+        paddingHorizontal: 12,
+        paddingVertical: 9,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: '#EEF2F7',
+    },
+
+    periodMenuItemActive: {
+        backgroundColor: '#F8FAFC',
+    },
+
+    periodMenuItemLast: {
+        borderBottomWidth: 0,
+    },
+
+    periodMenuItemText: {
+        fontSize: 12,
+        fontWeight: '500',
+        color: '#475569',
+    },
+
+    periodMenuItemTextActive: {
+        color: '#1E293B',
+        fontWeight: '700',
     },
 
     bottomWidgets: {

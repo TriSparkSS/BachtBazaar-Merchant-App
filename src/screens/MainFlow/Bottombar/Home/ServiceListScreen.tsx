@@ -4,18 +4,20 @@ import {
   FlatList,
   Image,
   RefreshControl,
-  SafeAreaView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import ScreenSafeArea from '../../../../components/ScreenSafeArea';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
-import { colors, safeTop } from '../../../../helpers/styles';
+import { colors } from '../../../../helpers/styles';
+import ScreenHeader from '../../../../components/ScreenHeader';
 import { useAppContext } from '../../../../context/AppContext';
 import { appAlert } from '../../../../services/dialogService';
 import { fetchMerchantServicesRequest, MerchantService } from '../../../../services/merchantApi';
+import { formatRupee } from '../../../../helpers/currency';
 
 const ServiceListScreen = () => {
   const navigation = useNavigation<any>();
@@ -57,17 +59,16 @@ const ServiceListScreen = () => {
   );
 
   return (
-    <SafeAreaView style={[styles.container, { paddingTop: safeTop }]}> 
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
-          <MaterialCommunityIcons name="arrow-left" size={24} color={colors.darkGray} />
-        </TouchableOpacity>
-        <Text style={styles.title}>Services</Text>
-        <TouchableOpacity style={styles.addBtn} onPress={() => navigation.navigate('AddServiceScreen')}>
-          <MaterialCommunityIcons name="plus" size={18} color={colors.white} />
-          <Text style={styles.addBtnText}>Add Service</Text>
-        </TouchableOpacity>
-      </View>
+    <ScreenSafeArea style={styles.container}> 
+      <ScreenHeader
+        title="Services"
+        rightElement={
+          <TouchableOpacity style={styles.addBtn} onPress={() => navigation.navigate('AddServiceScreen')}>
+            <MaterialCommunityIcons name="plus" size={18} color={colors.white} />
+            <Text style={styles.addBtnText}>Add Service</Text>
+          </TouchableOpacity>
+        }
+      />
 
       {isLoading ? (
         <View style={styles.loadingWrap}>
@@ -108,15 +109,17 @@ const ServiceListScreen = () => {
                   {!!item.description && <Text style={styles.desc} numberOfLines={2}>{item.description}</Text>}
 
                   <View style={styles.priceRow}>
-                    <Text style={styles.mainPrice}>Rs {item.discounted_price ?? item.price ?? 0}</Text>
+                    <Text style={styles.mainPrice}>
+                      {formatRupee(item.discounted_price ?? item.price ?? 0)}
+                    </Text>
                     {item.discounted_price && item.price && item.discounted_price < item.price ? (
-                      <Text style={styles.cutPrice}>Rs {item.price}</Text>
+                      <Text style={styles.cutPrice}>{formatRupee(item.price)}</Text>
                     ) : null}
                   </View>
 
                   <View style={styles.metaRow}>
                     <View style={styles.metaPill}>
-                      <MaterialCommunityIcons name="clock-outline" size={14} color="#B45309" />
+                      <MaterialCommunityIcons name="clock-outline" size={14} color="#1D4ED8" />
                       <Text style={styles.metaPillText}>{item.pricing_type || 'fixed'}</Text>
                     </View>
                     <View style={[styles.metaPill, styles.metaPillAlt]}>
@@ -134,35 +137,19 @@ const ServiceListScreen = () => {
                 style={styles.editBtn}
                 onPress={() => navigation.navigate('AddServiceScreen', { service: item })}
               >
-                <MaterialCommunityIcons name="pencil-outline" size={16} color="#C2410C" />
+                <MaterialCommunityIcons name="pencil-outline" size={16} color="#1D4ED8" />
                 <Text style={styles.editBtnText}>Edit</Text>
               </TouchableOpacity>
             </View>
           )}
         />
       )}
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F4F6FA' },
-  header: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  backBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#F3F4F6',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  title: { fontSize: 20, fontWeight: '700', color: '#111827' },
   addBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -265,9 +252,9 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 6,
-    backgroundColor: '#FFF7ED',
+    backgroundColor: '#EFF6FF',
     borderWidth: 1,
-    borderColor: '#FDBA74',
+    borderColor: '#93C5FD',
   },
   metaPillAlt: {
     backgroundColor: '#F8FAFC',
@@ -275,7 +262,7 @@ const styles = StyleSheet.create({
   },
   metaPillText: {
     fontSize: 11,
-    color: '#C2410C',
+    color: '#1D4ED8',
     fontWeight: '700',
     textTransform: 'capitalize',
   },
@@ -295,16 +282,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#FFF7ED',
+    backgroundColor: '#EFF6FF',
     borderWidth: 1,
-    borderColor: '#FDBA74',
+    borderColor: '#93C5FD',
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 5,
   },
   editBtnText: {
     fontSize: 12,
-    color: '#C2410C',
+    color: '#1D4ED8',
     fontWeight: '700',
   },
 });

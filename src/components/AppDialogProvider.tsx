@@ -13,7 +13,7 @@ const getDialogTone = (title: string) => {
     return { icon: 'alert-circle', accent: '#DC2626', bg: '#FEF2F2' };
   }
   if (value.includes('logout') || value.includes('hold on') || value.includes('confirm')) {
-    return { icon: 'help-circle', accent: colors.orange, bg: '#FFF7ED' };
+    return { icon: 'help-circle', accent: colors.orange, bg: '#EFF6FF' };
   }
   return { icon: 'information', accent: '#0EA5E9', bg: '#EFF6FF' };
 };

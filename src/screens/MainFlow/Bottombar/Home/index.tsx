@@ -10,7 +10,8 @@ import ServiceDetailScreen from './ServiceDetailScreen'
 import BannerScreen from './BannerScreen'
 import CalendarOverviewScreen from './CalendarOverviewScreen'
 import BannerDetailScreen from './BannerDetailScreen'
+import OfferCatalogPickerScreen from './offerFlow/OfferCatalogPickerScreen'
 
 export default HomeScreen
 
-export { AddProductScreen, AddOfferScreen, OfferTemplateEditorScreen, ProductListScreen, ProductDetailScreen, ServiceListScreen, AddServiceScreen, ServiceDetailScreen, BannerScreen, CalendarOverviewScreen, BannerDetailScreen }
+export { AddProductScreen, AddOfferScreen, OfferTemplateEditorScreen, OfferCatalogPickerScreen, ProductListScreen, ProductDetailScreen, ServiceListScreen, AddServiceScreen, ServiceDetailScreen, BannerScreen, CalendarOverviewScreen, BannerDetailScreen }

@@ -6,14 +6,14 @@ import {
     View,
     TouchableOpacity,
     Image,
-    SafeAreaView,
     TextInput,
     ScrollView,
     Dimensions
 } from 'react-native';
+import ScreenSafeArea from '../../../components/ScreenSafeArea';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
-import { colors, fonts, safeTop } from '../../../helpers/styles';
-import backarrowicon from '../../../assets/icons/backarrow.png';
+import { colors, fonts } from '../../../helpers/styles';
+import ScreenHeader from '../../../components/ScreenHeader';
 import { useNavigation } from '@react-navigation/native';
 import { pick, types, isErrorWithCode, errorCodes } from '@react-native-documents/picker';
 import { uploadMerchantDocumentsRequest } from '../../../services/merchantApi';
@@ -131,17 +131,16 @@ const MarchantOnBoarding = () => {
     };
 
     return (
-        <SafeAreaView style={[styles.container, { paddingTop: safeTop }]}>
+        <ScreenSafeArea style={styles.container}>
             {/* Header */}
-            <View style={styles.header}>
-                <TouchableOpacity onPress={() => navigation.goBack()} style={styles.headerIcon}>
-                    <Image source={backarrowicon} style={styles.backIcon} />
-                </TouchableOpacity>
-                <Text style={styles.headerTitle}>Documentation</Text>
-                <TouchableOpacity style={styles.headerIcon}>
-                    <MaterialCommunityIcons name="help-circle-outline" size={24} color={colors.darkGray} />
-                </TouchableOpacity>
-            </View>
+            <ScreenHeader
+                title="Documentation"
+                rightElement={
+                    <TouchableOpacity style={styles.helpBtn}>
+                        <MaterialCommunityIcons name="help-circle-outline" size={22} color="#0F172A" />
+                    </TouchableOpacity>
+                }
+            />
 
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
                 {/* Progress Bar Section */}
@@ -306,7 +305,7 @@ const MarchantOnBoarding = () => {
                     )}
                 </TouchableOpacity>
             </View>
-        </SafeAreaView>
+        </ScreenSafeArea>
     );
 };
 
@@ -317,27 +316,11 @@ const styles = StyleSheet.create({
         flex: 1,
         backgroundColor: '#fff',
     },
-    header: {
-        flexDirection: 'row',
+    helpBtn: {
+        width: 42,
+        height: 42,
         alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: 20,
-        paddingVertical: 15,
-        borderBottomWidth: 1,
-        borderBottomColor: '#F3F4F6',
-    },
-    backIcon: {
-        width: 24,
-        height: 24,
-        resizeMode: 'contain',
-    },
-    headerIcon: {
-        padding: 5,
-    },
-    headerTitle: {
-        fontSize: 18,
-        fontWeight: 'bold',
-        color: colors.darkGray,
+        justifyContent: 'center',
     },
     scrollContent: {
         paddingBottom: 100,
@@ -427,7 +410,7 @@ const styles = StyleSheet.create({
     },
     radioActive: {
         borderColor: colors.orange,
-        backgroundColor: '#FFF7ED',
+        backgroundColor: '#EFF6FF',
     },
     radioText: {
         fontSize: 13,

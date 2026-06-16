@@ -1,0 +1,105 @@
+import React from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAppContext } from '../context/AppContext';
+import { navigationRef } from '../navigation';
+import { CommonActions } from '@react-navigation/native';
+
+const AccountAccessGuard = ({ children }: { children: React.ReactNode }) => {
+  const insets = useSafeAreaInsets();
+  const { accountAccess, clearSession } = useAppContext();
+
+  const handleLogout = async () => {
+    await clearSession();
+    if (navigationRef.isReady()) {
+      navigationRef.dispatch(
+        CommonActions.reset({
+          index: 0,
+          routes: [{ name: 'AuthFlow' }],
+        }),
+      );
+    }
+  };
+
+  const blocked = !accountAccess.isActive;
+  const bannerTitle =
+    accountAccess.statusLabel === 'Rejected'
+      ? 'Account rejected'
+      : accountAccess.isBlocked
+        ? 'Account blocked'
+        : 'Account not active';
+
+  return (
+    <View style={styles.root}>
+      {children}
+
+      {blocked ? (
+        <View
+          style={[styles.bannerWrap, { top: insets.top + 6 }]}
+          pointerEvents="box-none"
+        >
+          <View style={styles.banner} pointerEvents="auto">
+            <MaterialCommunityIcons name="alert-circle" size={16} color="#FFFFFF" />
+            <View style={styles.bannerTextWrap}>
+              <Text style={styles.bannerTitle} numberOfLines={2}>
+                {bannerTitle} · {accountAccess.message}
+              </Text>
+            </View>
+            <Pressable style={styles.logoutBtn} onPress={handleLogout} hitSlop={8}>
+              <Text style={styles.logoutBtnText}>Logout</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+    </View>
+  );
+};
+
+export default AccountAccessGuard;
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+  bannerWrap: {
+    position: 'absolute',
+    left: 10,
+    right: 10,
+    zIndex: 1000,
+  },
+  banner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#DC2626',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 4,
+    elevation: 6,
+  },
+  bannerTextWrap: {
+    flex: 1,
+  },
+  bannerTitle: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '700',
+    lineHeight: 15,
+  },
+  logoutBtn: {
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  logoutBtnText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+});

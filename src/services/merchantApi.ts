@@ -269,7 +269,7 @@ export const fetchUnifiedProfileRequest = (token: string) =>
     user?: Record<string, any>;
     merchant?: Merchant & Record<string, any>;
     role?: 'user' | 'merchant';
-  }>(`${API_ROOT}/profile`, {
+  }>(`${API_ROOT}/profile/merchant`, {
     method: 'GET',
     token,
   });
@@ -450,10 +450,39 @@ type UpdateProductPayload = {
   is_featured: boolean;
 };
 
-const PRODUCT_CLIENT_ID = Config.PRODUCT_CLIENT_ID;
-const PRODUCT_CLIENT_SECRET = Config.PRODUCT_CLIENT_SECRET;
+const PRODUCT_CLIENT_ID = Config.PRODUCT_CLIENT_ID ?? '';
+const PRODUCT_CLIENT_SECRET = Config.PRODUCT_CLIENT_SECRET ?? '';
 const UPLOAD_BASE_URL = 'https://bachatbazaar.tech';
 
+const extractApiList = (response: Record<string, any> | undefined, listKey: string): any[] => {
+  if (!response) return [];
+  const direct = response[listKey];
+  if (Array.isArray(direct)) return direct;
+  if (Array.isArray(response.data)) return response.data;
+  const nested = response.data?.[listKey];
+  if (Array.isArray(nested)) return nested;
+  const alternateKeys = [listKey, 'items', 'records', 'result', 'docs', 'list'];
+  for (const key of alternateKeys) {
+    if (Array.isArray(response[key])) return response[key];
+    if (Array.isArray(response.data?.[key])) return response.data[key];
+  }
+  return [];
+};
+
+const extractApiRecord = (response: Record<string, any> | undefined, recordKey: string) => {
+  if (!response) return undefined;
+  if (response[recordKey]) return response[recordKey];
+  if (response.data?.[recordKey]) return response.data[recordKey];
+  if (response.data && !Array.isArray(response.data) && typeof response.data === 'object') {
+    return response.data;
+  }
+  return undefined;
+};
+
+const ensureRecordId = <T extends Record<string, any>>(item: T): T => ({
+  ...item,
+  _id: String(item?._id || item?.id || ''),
+});
 
 const toAbsoluteMediaUrl = (value?: string) => {
   if (!value) return value;
@@ -542,12 +571,14 @@ export const createMerchantProductRequest = (token: string, payload: CreateProdu
       },
     ).then((response) => ({
       ...response,
-      product: normalizeProductMedia(response.product) as MerchantProduct,
+      product: normalizeProductMedia(
+        ensureRecordId(extractApiRecord(response, 'product') || {}) as MerchantProduct,
+      ) as MerchantProduct,
     }));
   })();
 
 export const fetchMerchantProductsRequest = (token: string) =>
-  apiRequest<{ success: boolean; products: MerchantProduct[]; message?: string }>(
+  apiRequest<{ success: boolean; products?: MerchantProduct[]; data?: MerchantProduct[] | { products?: MerchantProduct[] }; message?: string }>(
     'https://bachatbazaar.tech/api/merchant/products',
     {
       method: 'GET',
@@ -559,11 +590,13 @@ export const fetchMerchantProductsRequest = (token: string) =>
     },
   ).then((response) => ({
     ...response,
-    products: (response.products || []).map((item) => normalizeProductMedia(item) as MerchantProduct),
+    products: extractApiList(response, 'products').map(
+      (item) => normalizeProductMedia(ensureRecordId(item) as MerchantProduct) as MerchantProduct,
+    ),
   }));
 
 export const fetchMerchantProductByIdRequest = (token: string, productId: string) =>
-  apiRequest<{ success: boolean; product?: MerchantProduct; message?: string }>(
+  apiRequest<{ success: boolean; product?: MerchantProduct; data?: MerchantProduct | { product?: MerchantProduct }; message?: string }>(
     `https://bachatbazaar.tech/api/merchant/products/${productId}`,
     {
       method: 'GET',
@@ -575,7 +608,9 @@ export const fetchMerchantProductByIdRequest = (token: string, productId: string
     },
   ).then((response) => ({
     ...response,
-    product: normalizeProductMedia(response.product),
+    product: normalizeProductMedia(
+      ensureRecordId((extractApiRecord(response, 'product') || {}) as MerchantProduct),
+    ),
   }));
 
 export const fetchMerchantServicesRequest = (token: string) =>
@@ -591,7 +626,9 @@ export const fetchMerchantServicesRequest = (token: string) =>
     },
   ).then((response) => ({
     ...response,
-    services: (response.services || []).map((item) => normalizeServiceMedia(item) as MerchantService),
+    services: extractApiList(response, 'services').map(
+      (item) => normalizeServiceMedia(ensureRecordId(item) as MerchantService) as MerchantService,
+    ),
   }));
 
 export const createMerchantServiceRequest = (token: string, payload: CreateServicePayload) =>
@@ -630,7 +667,9 @@ export const createMerchantServiceRequest = (token: string, payload: CreateServi
       },
     ).then((response) => ({
       ...response,
-      service: normalizeServiceMedia(response.service),
+      service: normalizeServiceMedia(
+        ensureRecordId(extractApiRecord(response, 'service') || {}) as MerchantService,
+      ),
     }));
   })();
 
@@ -664,7 +703,9 @@ export const fetchMerchantServiceByIdRequest = (token: string, serviceId: string
     },
   ).then((response) => ({
     ...response,
-    service: normalizeServiceMedia(response.service),
+    service: normalizeServiceMedia(
+      ensureRecordId((extractApiRecord(response, 'service') || {}) as MerchantService),
+    ),
   }));
 
 export const updateMerchantServiceRequest = (token: string, serviceId: string, payload: UpdateServicePayload) =>
@@ -1037,7 +1078,9 @@ export const updateMerchantProductRequest = (token: string, productId: string, p
     },
   ).then((response) => ({
     ...response,
-    product: normalizeProductMedia(response.product),
+    product: normalizeProductMedia(
+      ensureRecordId((extractApiRecord(response, 'product') || {}) as MerchantProduct),
+    ),
   }));
 
 export const deleteMerchantProductRequest = (token: string, productId: string) =>

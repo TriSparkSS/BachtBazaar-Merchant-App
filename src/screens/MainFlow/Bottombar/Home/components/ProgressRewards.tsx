@@ -1,7 +1,8 @@
-import React from 'react';
-import { StyleSheet, Text, View, TouchableOpacity } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { Platform, StyleSheet, Text, View, TouchableOpacity } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
-import { colors } from '../../../../../helpers/styles';
+
+const DEFAULT_VISIBLE_COUNT = 3;
 
 interface RewardItemProps {
     icon: string;
@@ -10,125 +11,203 @@ interface RewardItemProps {
     count: string;
     daysLeft: string;
     color: string;
+    iconBg: string;
     percent: number;
     completed?: boolean;
+    isLast?: boolean;
 }
 
-const RewardItem = ({ icon, title, progress, count, daysLeft, color, percent, completed }: RewardItemProps) => (
-    <View style={styles.rewardItem}>
-        <View style={styles.rewardHeader}>
-            <View style={styles.rewardIconTitle}>
-                <MaterialCommunityIcons name={icon as any} size={20} color={color} />
-                <Text style={styles.rewardTitle}>{title}</Text>
-            </View>
-            <Text style={[styles.rewardPercent, { color: completed ? '#10B981' : '#3B82F6' }]}>
+type RewardData = Omit<RewardItemProps, 'isLast'>;
+
+const REWARDS: RewardData[] = [
+    {
+        icon: 'eye-outline',
+        title: 'Offer Views Progress',
+        progress: '82%',
+        count: '2,456/3,000',
+        daysLeft: '12 days left',
+        color: '#16A34A',
+        iconBg: '#ECFDF3',
+        percent: 82,
+    },
+    {
+        icon: 'ticket-outline',
+        title: 'Scratch Cards Given',
+        progress: '65%',
+        count: '195/300',
+        daysLeft: '8 days left',
+        color: '#FF6B00',
+        iconBg: '#FFF4EC',
+        percent: 65,
+    },
+    {
+        icon: 'gift-outline',
+        title: 'Reward Unlock Progress',
+        progress: '45%',
+        count: '45/100',
+        daysLeft: '15 days left',
+        color: '#2563EB',
+        iconBg: '#EFF6FF',
+        percent: 45,
+    },
+    {
+        icon: 'qrcode-scan',
+        title: 'Daily QR Scans Tracker',
+        progress: '90%',
+        count: '27/30',
+        daysLeft: '3 days left',
+        color: '#7C3AED',
+        iconBg: '#F5F3FF',
+        percent: 90,
+    },
+    {
+        icon: 'walk',
+        title: 'Customer Visits Counter',
+        progress: '52%',
+        count: '156/300',
+        daysLeft: '10 days left',
+        color: '#0D9488',
+        iconBg: '#F0FDFA',
+        percent: 52,
+    },
+    {
+        icon: 'chart-bar',
+        title: 'Offer Upload Master',
+        progress: '75%',
+        count: '15/20',
+        daysLeft: '5 days left',
+        color: '#EA580C',
+        iconBg: '#FFF7ED',
+        percent: 75,
+    },
+    {
+        icon: 'image-outline',
+        title: 'Smart Banner Uploader',
+        progress: '60%',
+        count: '12/20',
+        daysLeft: '7 days left',
+        color: '#3B82F6',
+        iconBg: '#EFF6FF',
+        percent: 60,
+    },
+    {
+        icon: 'trending-up',
+        title: 'Reports Dekhne Ka Ustaad',
+        progress: '100%',
+        count: 'Completed',
+        daysLeft: '',
+        color: '#16A34A',
+        iconBg: '#ECFDF3',
+        percent: 100,
+        completed: true,
+    },
+];
+
+const RewardItem = ({
+    icon,
+    title,
+    progress,
+    count,
+    daysLeft,
+    color,
+    iconBg,
+    percent,
+    completed,
+    isLast,
+}: RewardItemProps) => (
+    <View style={[styles.rewardRow, !isLast && styles.rewardRowBorder]}>
+        <View style={[styles.iconWrap, { backgroundColor: iconBg }]}>
+            <MaterialCommunityIcons name={icon as any} size={20} color={color} />
+        </View>
+
+        <View style={styles.rewardBody}>
+            <View style={styles.rewardTop}>
+                <Text style={styles.rewardTitle} numberOfLines={1}>
+                    {title}
+                </Text>
                 {completed ? (
-                    <View style={styles.unlockedRow}>
-                        <MaterialCommunityIcons name="check-circle" size={16} color="#10B981" />
-                        <Text style={styles.unlockedText}> Unlocked</Text>
+                    <View style={styles.unlockedBadge}>
+                        <MaterialCommunityIcons name="check-circle" size={12} color="#16A34A" />
+                        <Text style={styles.unlockedText}>Unlocked</Text>
                     </View>
-                ) : progress}
-            </Text>
-        </View>
-        {!completed && (
-            <View style={styles.rewardSubRow}>
-                <Text style={styles.rewardStats}>{count} • {daysLeft}</Text>
+                ) : (
+                    <Text style={[styles.rewardPercent, { color }]}>{progress}</Text>
+                )}
             </View>
-        )}
-        <View style={styles.progressBg}>
-            <View style={[styles.progressFill, { width: `${percent}%`, backgroundColor: color }]} />
+
+            {!completed ? (
+                <Text style={styles.rewardStats}>
+                    {count}
+                    {daysLeft ? ` · ${daysLeft}` : ''}
+                </Text>
+            ) : (
+                <Text style={styles.rewardStats}>Goal completed successfully</Text>
+            )}
+
+            <View style={styles.progressBg}>
+                <View
+                    style={[
+                        styles.progressFill,
+                        {
+                            width: `${Math.min(percent, 100)}%`,
+                            backgroundColor: color,
+                        },
+                    ]}
+                />
+            </View>
         </View>
-        {completed && <Text style={styles.completedText}>Completed!</Text>}
     </View>
 );
 
 const ProgressRewards = () => {
+    const [expanded, setExpanded] = useState(false);
+
+    const visibleRewards = useMemo(
+        () => (expanded ? REWARDS : REWARDS.slice(0, DEFAULT_VISIBLE_COUNT)),
+        [expanded],
+    );
+
+    const canToggle = REWARDS.length > DEFAULT_VISIBLE_COUNT;
+
     return (
         <View style={styles.container}>
-            <Text style={styles.mainTitle}>Your Progress & Rewards</Text>
-            <View style={styles.card}>
-                <RewardItem 
-                    icon="eye-outline" 
-                    title="Offer Views Progress" 
-                    progress="82%" 
-                    count="2,456/3,000" 
-                    daysLeft="12 days left" 
-                    color="#10B981" 
-                    percent={82} 
-                />
-                <RewardItem 
-                    icon="ticket-outline" 
-                    title="Scratch Cards Given" 
-                    progress="65%" 
-                    count="195/300" 
-                    daysLeft="8 days left" 
-                    color="#FF7D2F" 
-                    percent={65} 
-                />
-                <RewardItem 
-                    icon="gift-outline" 
-                    title="Reward Unlock Progress" 
-                    progress="45%" 
-                    count="45/100" 
-                    daysLeft="15 days left" 
-                    color="#3B82F6" 
-                    percent={45} 
-                />
-                <RewardItem 
-                    icon="qrcode-scan" 
-                    title="Daily QR Scans Tracker" 
-                    progress="90%" 
-                    count="27/30" 
-                    daysLeft="3 days left" 
-                    color="#8B5CF6" 
-                    percent={90} 
-                />
-                <RewardItem 
-                    icon="walk" 
-                    title="Customer Visits Counter" 
-                    progress="52%" 
-                    count="156/300" 
-                    daysLeft="10 days left" 
-                    color="#10B981" 
-                    percent={52} 
-                />
-                <RewardItem 
-                    icon="chart-bar" 
-                    title="Offer Upload Master" 
-                    progress="75%" 
-                    count="15/20" 
-                    daysLeft="5 days left" 
-                    color="#FF7D2F" 
-                    percent={75} 
-                />
-                <RewardItem 
-                    icon="image-outline" 
-                    title="Smart Banner Uploader" 
-                    progress="60%" 
-                    count="12/20" 
-                    daysLeft="7 days left" 
-                    color="#3B82F6" 
-                    percent={60} 
-                />
-                <RewardItem 
-                    icon="trending-up" 
-                    title="Reports Dekhne Ka Ustaad" 
-                    progress="100%" 
-                    count="Completed!" 
-                    daysLeft="" 
-                    color="#EF4444" 
-                    percent={100} 
-                    completed
-                />
+            <View style={styles.sectionHeader}>
+                <Text style={styles.sectionTitle}>Reward Progress</Text>
+                <Text style={styles.sectionSub}>
+                    {REWARDS.filter((r) => r.completed).length}/{REWARDS.length} unlocked
+                </Text>
+            </View>
 
-                <TouchableOpacity style={styles.hideBtn}>
-                    <Text style={styles.hideBtnText}>Hide Rewards </Text>
-                    <MaterialCommunityIcons name="chevron-down-box" size={18} color="#3B82F6" />
-                </TouchableOpacity>
+            <View style={styles.card}>
+                {visibleRewards.map((reward, index) => (
+                    <RewardItem
+                        key={`${reward.title}-${index}`}
+                        {...reward}
+                        isLast={index === visibleRewards.length - 1}
+                    />
+                ))}
+
+                {canToggle ? (
+                    <TouchableOpacity
+                        style={styles.toggleBtn}
+                        activeOpacity={0.75}
+                        onPress={() => setExpanded((prev) => !prev)}
+                    >
+                        <Text style={styles.toggleBtnText}>
+                            {expanded ? 'Hide Rewards' : 'Show All Rewards'}
+                        </Text>
+                        <MaterialCommunityIcons
+                            name={expanded ? 'chevron-up' : 'chevron-down'}
+                            size={18}
+                            color="#2563EB"
+                        />
+                    </TouchableOpacity>
+                ) : null}
 
                 <View style={styles.tipBox}>
+                    <MaterialCommunityIcons name="lightbulb-on-outline" size={16} color="#D97706" />
                     <Text style={styles.tipText}>
-                        Keep going! Complete 3 more and unlock surprise reward 🎉
+                        Complete 3 more milestones to unlock a surprise reward
                     </Text>
                 </View>
             </View>
@@ -140,107 +219,143 @@ export default ProgressRewards;
 
 const styles = StyleSheet.create({
     container: {
-        marginTop: 20,
-        marginBottom: 20,
+        marginBottom: 8,
     },
-    mainTitle: {
-        fontSize: 18,
-        fontWeight: 'bold',
-        color: '#1B202D',
-        marginBottom: 15,
+    sectionHeader: {
+        flexDirection: 'row',
+        alignItems: 'baseline',
+        justifyContent: 'space-between',
+        marginBottom: 10,
+        paddingHorizontal: 2,
+    },
+    sectionTitle: {
+        fontSize: 15,
+        fontWeight: '700',
+        color: '#1E293B',
+    },
+    sectionSub: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: '#64748B',
     },
     card: {
-        backgroundColor: '#fff',
-        borderRadius: 24,
-        padding: 20,
-        borderWidth: 1,
-        borderColor: '#F3F4F6',
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.05,
-        shadowRadius: 12,
-        elevation: 3,
+        backgroundColor: '#FFFFFF',
+        borderRadius: 20,
+        paddingHorizontal: 14,
+        paddingTop: 4,
+        paddingBottom: 14,
+        ...Platform.select({
+            ios: {
+                shadowColor: '#000',
+                shadowOffset: { width: 0, height: 3 },
+                shadowOpacity: 0.06,
+                shadowRadius: 10,
+            },
+            android: {
+                elevation: 3,
+            },
+        }),
     },
-    rewardItem: {
-        marginBottom: 20,
-    },
-    rewardHeader: {
+    rewardRow: {
         flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 12,
+        paddingVertical: 14,
+    },
+    rewardRowBorder: {
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: '#EEF2F7',
+    },
+    iconWrap: {
+        width: 42,
+        height: 42,
+        borderRadius: 14,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginTop: 1,
+    },
+    rewardBody: {
+        flex: 1,
+    },
+    rewardTop: {
+        flexDirection: 'row',
+        alignItems: 'center',
         justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: 4,
-    },
-    rewardIconTitle: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 10,
+        gap: 8,
+        marginBottom: 3,
     },
     rewardTitle: {
-        fontSize: 14,
+        flex: 1,
+        fontSize: 13,
         fontWeight: '700',
-        color: '#1B202D',
+        color: '#1E293B',
     },
     rewardPercent: {
-        fontSize: 14,
+        fontSize: 13,
         fontWeight: '800',
-    },
-    rewardSubRow: {
-        marginBottom: 8,
-        paddingLeft: 30,
     },
     rewardStats: {
         fontSize: 11,
-        color: colors.lightGray,
+        color: '#94A3B8',
         fontWeight: '500',
+        marginBottom: 8,
     },
     progressBg: {
-        height: 6,
+        height: 5,
         backgroundColor: '#F1F5F9',
-        borderRadius: 3,
+        borderRadius: 999,
         overflow: 'hidden',
     },
     progressFill: {
         height: '100%',
-        borderRadius: 3,
+        borderRadius: 999,
     },
-    unlockedRow: {
+    unlockedBadge: {
         flexDirection: 'row',
         alignItems: 'center',
+        gap: 4,
+        backgroundColor: '#ECFDF3',
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 999,
     },
     unlockedText: {
-        fontSize: 12,
-        fontWeight: 'bold',
-        color: '#10B981',
-    },
-    completedText: {
         fontSize: 11,
-        color: colors.lightGray,
-        marginTop: 4,
+        fontWeight: '700',
+        color: '#16A34A',
     },
-    hideBtn: {
+    toggleBtn: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        marginTop: 10,
-        marginBottom: 20,
+        gap: 4,
+        marginTop: 2,
+        marginBottom: 12,
+        paddingVertical: 10,
+        borderRadius: 12,
+        backgroundColor: '#F8FAFC',
     },
-    hideBtnText: {
-        fontSize: 14,
-        fontWeight: 'bold',
-        color: '#3B82F6',
+    toggleBtnText: {
+        fontSize: 13,
+        fontWeight: '700',
+        color: '#2563EB',
     },
     tipBox: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
         backgroundColor: '#FFFBEB',
-        padding: 15,
+        paddingHorizontal: 12,
+        paddingVertical: 11,
         borderRadius: 12,
         borderWidth: 1,
         borderColor: '#FEF3C7',
     },
     tipText: {
+        flex: 1,
         fontSize: 12,
         color: '#92400E',
-        fontWeight: '600',
-        textAlign: 'center',
-        lineHeight: 18,
+        fontWeight: '500',
+        lineHeight: 17,
     },
 });

@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Image,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,11 +9,12 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import ScreenSafeArea from '../../../components/ScreenSafeArea';
 import Feather from 'react-native-vector-icons/Feather';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { colors, screenWidth } from '../../../helpers/styles';
-import backarrowicon from '../../../assets/icons/backarrow.png';
+import { ScreenBackButton } from '../../../components/ScreenHeader';
 import { forgotPasswordRequest } from '../../../services/authApi';
 import { appAlert } from '../../../services/dialogService';
 
@@ -64,11 +64,9 @@ const ForgotPasswordResetView = () => {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <ScreenSafeArea style={styles.container}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
-        <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
-          <Image source={backarrowicon} style={styles.backarrowicon} />
-        </TouchableOpacity>
+        <ScreenBackButton style={styles.backButton} />
 
         <View style={styles.brandContainer}>
           <Image source={require('../../../assets/logo.png')} style={styles.logo} resizeMode="contain" />
@@ -159,7 +157,7 @@ const ForgotPasswordResetView = () => {
           {isSubmitting ? <ActivityIndicator color={colors.white} /> : <Text style={styles.primaryButtonText}>Reset Password</Text>}
         </TouchableOpacity>
       </ScrollView>
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 
@@ -178,11 +176,6 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
     marginLeft: 20,
     marginTop: 10,
-  },
-  backarrowicon: {
-    width: 24,
-    height: 24,
-    resizeMode: 'contain',
   },
   brandContainer: {
     alignItems: 'center',

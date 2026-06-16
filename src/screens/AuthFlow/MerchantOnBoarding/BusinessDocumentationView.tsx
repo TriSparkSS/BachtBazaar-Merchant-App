@@ -6,14 +6,15 @@ import {
     View,
     TouchableOpacity,
     Image,
-    SafeAreaView,
     TextInput,
     ScrollView,
     Dimensions,
 } from 'react-native';
+import ScreenSafeArea from '../../../components/ScreenSafeArea';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import Feather from 'react-native-vector-icons/Feather';
-import { colors, fonts, safeTop } from '../../../helpers/styles';
+import { colors, fonts } from '../../../helpers/styles';
+import ScreenHeader from '../../../components/ScreenHeader';
 import { useNavigation } from '@react-navigation/native';
 import { pick, types, isErrorWithCode, errorCodes } from '@react-native-documents/picker';
 import { useAppContext } from '../../../context/AppContext';
@@ -139,17 +140,16 @@ const BusinessDocumentationView = () => {
     };
 
     return (
-        <SafeAreaView style={[styles.container, { paddingTop: safeTop }]}>
+        <ScreenSafeArea style={styles.container}>
             {/* Header */}
-            <View style={styles.header}>
-                <TouchableOpacity onPress={() => navigation.goBack()} style={styles.headerIcon}>
-                    <Feather name="arrow-left" size={24} color={colors.darkGray} />
-                </TouchableOpacity>
-                <Text style={styles.headerTitle}>Documentation</Text>
-                <TouchableOpacity style={styles.headerIcon}>
-                    <MaterialCommunityIcons name="help-circle-outline" size={24} color={colors.darkGray} />
-                </TouchableOpacity>
-            </View>
+            <ScreenHeader
+                title="Documentation"
+                rightElement={
+                    <TouchableOpacity style={styles.helpBtn}>
+                        <MaterialCommunityIcons name="help-circle-outline" size={22} color="#0F172A" />
+                    </TouchableOpacity>
+                }
+            />
 
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
                 {/* Progress Bar Section */}
@@ -302,7 +302,7 @@ const BusinessDocumentationView = () => {
                     )}
                 </TouchableOpacity>
             </View>
-        </SafeAreaView>
+        </ScreenSafeArea>
     );
 };
 
@@ -313,20 +313,11 @@ const styles = StyleSheet.create({
         flex: 1,
         backgroundColor: '#fff',
     },
-    header: {
-        flexDirection: 'row',
+    helpBtn: {
+        width: 42,
+        height: 42,
         alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: 20,
-        paddingVertical: 15,
-    },
-    headerIcon: {
-        padding: 5,
-    },
-    headerTitle: {
-        fontSize: 18,
-        fontWeight: 'bold',
-        color: colors.darkGray,
+        justifyContent: 'center',
     },
     scrollContent: {
         paddingBottom: 100,
@@ -351,7 +342,7 @@ const styles = StyleSheet.create({
     },
     progressBarBg: {
         height: 6,
-        backgroundColor: '#FFE5D4',
+        backgroundColor: '#DBEAFE',
         borderRadius: 3,
     },
     progressBarFill: {

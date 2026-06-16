@@ -6,15 +6,16 @@ import {
     View,
     TouchableOpacity,
     Image,
-    SafeAreaView,
     TextInput,
     ScrollView,
     Dimensions,
     Platform
 } from 'react-native';
+import ScreenSafeArea from '../../../components/ScreenSafeArea';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import Feather from 'react-native-vector-icons/Feather';
-import { colors, fonts, safeTop, screenWidth } from '../../../helpers/styles';
+import { colors, fonts, screenWidth } from '../../../helpers/styles';
+import ScreenHeader from '../../../components/ScreenHeader';
 import { useNavigation } from '@react-navigation/native';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { useAppContext } from '../../../context/AppContext';
@@ -179,15 +180,9 @@ const EditProfileView = () => {
     };
 
     return (
-        <SafeAreaView style={[styles.container, { paddingTop: safeTop }]}>
+        <ScreenSafeArea style={styles.container}>
             {/* Header */}
-            <View style={styles.header}>
-                <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
-                    <Feather name="arrow-left" size={24} color={colors.darkGray} />
-                </TouchableOpacity>
-                <Text style={styles.headerTitle}>Edit Profile</Text>
-                <View style={{ width: 40 }} />
-            </View>
+            <ScreenHeader title="Edit Profile" />
 
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
                 {/* Profile Image Section */}
@@ -254,7 +249,7 @@ const EditProfileView = () => {
                     )}
                 </TouchableOpacity>
             </ScrollView>
-        </SafeAreaView>
+        </ScreenSafeArea>
     );
 };
 
@@ -264,21 +259,6 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
         backgroundColor: '#FBFBFB', // Subtle off-white background
-    },
-    header: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: 20,
-        paddingVertical: 15,
-    },
-    backButton: {
-        padding: 8,
-    },
-    headerTitle: {
-        fontSize: 20,
-        fontWeight: 'bold',
-        color: '#1B202D',
     },
     scrollContent: {
         paddingBottom: 40,

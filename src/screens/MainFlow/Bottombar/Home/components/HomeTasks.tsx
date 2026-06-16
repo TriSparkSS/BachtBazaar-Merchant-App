@@ -23,18 +23,17 @@ const HomeTasks = () => {
 
     return (
         <View style={styles.container}>
-            {/* Active Offers Section */}
             <View style={styles.sectionHeader}>
                 <Text style={styles.sectionTitle}>Active Offers</Text>
                 <TouchableOpacity style={styles.viewAllRow}>
                     <Text style={styles.viewAllText}>View All </Text>
-                    <Feather name="chevron-right" size={14} color="#3B82F6" />
+                    <Feather name="chevron-right" size={12} color="#3B82F6" />
                 </TouchableOpacity>
             </View>
-            
-            <ScrollView 
-                horizontal 
-                showsHorizontalScrollIndicator={false} 
+
+            <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.offersRow}
             >
                 {offers.map((offer, idx) => (
@@ -47,8 +46,8 @@ const HomeTasks = () => {
                                 <TouchableOpacity style={[styles.offerBtn, { backgroundColor: '#EFF6FF' }]}>
                                     <Text style={[styles.offerBtnText, { color: '#3B82F6' }]}>Edit</Text>
                                 </TouchableOpacity>
-                                <TouchableOpacity style={[styles.offerBtn, { backgroundColor: '#FFF7ED' }]}>
-                                    <Text style={[styles.offerBtnText, { color: '#FF7D2F' }]}>Pause</Text>
+                                <TouchableOpacity style={[styles.offerBtn, { backgroundColor: '#EFF6FF' }]}>
+                                    <Text style={[styles.offerBtnText, { color: '#2563EB' }]}>Pause</Text>
                                 </TouchableOpacity>
                                 <TouchableOpacity style={[styles.offerBtn, { backgroundColor: '#ECFDF5' }]}>
                                     <Text style={[styles.offerBtnText, { color: '#10B981' }]}>Share</Text>
@@ -60,22 +59,21 @@ const HomeTasks = () => {
                 ))}
             </ScrollView>
 
-            {/* Tasks Section */}
             <View style={styles.tasksCard}>
                 {tasks.map((task, idx) => (
                     <View key={idx} style={styles.taskItem}>
                         <View style={styles.taskLeft}>
-                            <MaterialCommunityIcons 
-                                name={task.icon as any} 
-                                size={20} 
-                                color={task.completed ? colors.lightGray : colors.orange} 
+                            <MaterialCommunityIcons
+                                name={task.icon as any}
+                                size={17}
+                                color={task.completed ? colors.lightGray : colors.orange}
                             />
                             <Text style={[styles.taskLabel, task.completed && styles.taskLabelCompleted]}>
                                 {task.label}
                             </Text>
                         </View>
                         {task.completed ? (
-                            <MaterialCommunityIcons name="check-circle" size={24} color="#10B981" />
+                            <MaterialCommunityIcons name="check-circle" size={20} color="#10B981" />
                         ) : (
                             <TouchableOpacity>
                                 <Text style={styles.taskAction}>{task.action}</Text>
@@ -93,7 +91,7 @@ const HomeTasks = () => {
 
                 <TouchableOpacity style={styles.viewTasksBtn}>
                     <Text style={styles.viewTasksText}>View All Tasks </Text>
-                    <Feather name="arrow-right" size={16} color="#3B82F6" />
+                    <Feather name="arrow-right" size={14} color="#3B82F6" />
                 </TouchableOpacity>
             </View>
         </View>
@@ -104,17 +102,17 @@ export default HomeTasks;
 
 const styles = StyleSheet.create({
     container: {
-        marginTop: 20,
+        marginTop: 12,
     },
     sectionHeader: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        paddingHorizontal: 4,
-        marginBottom: 15,
+        paddingHorizontal: 2,
+        marginBottom: 10,
     },
     sectionTitle: {
-        fontSize: 18,
+        fontSize: 15,
         fontWeight: 'bold',
         color: '#1B202D',
     },
@@ -123,125 +121,126 @@ const styles = StyleSheet.create({
         alignItems: 'center',
     },
     viewAllText: {
-        fontSize: 13,
+        fontSize: 11,
         fontWeight: 'bold',
         color: '#3B82F6',
     },
     offersRow: {
-        paddingBottom: 10,
-        gap: 16,
+        paddingBottom: 8,
+        gap: 12,
     },
     offerCard: {
-        width: width * 0.75,
+        width: width * 0.7,
         backgroundColor: '#fff',
-        borderRadius: 20,
+        borderRadius: 16,
         overflow: 'hidden',
         borderWidth: 1,
         borderColor: '#F3F4F6',
         shadowColor: '#000',
         shadowOffset: { width: 0, height: 2 },
         shadowOpacity: 0.05,
-        shadowRadius: 10,
+        shadowRadius: 8,
         elevation: 2,
     },
     offerImg: {
         width: '100%',
-        height: 140,
+        height: 110,
     },
     offerBody: {
-        padding: 15,
+        padding: 12,
     },
     offerTitle: {
-        fontSize: 16,
+        fontSize: 14,
         fontWeight: 'bold',
         color: '#1B202D',
-        marginBottom: 4,
+        marginBottom: 3,
     },
     offerEnds: {
-        fontSize: 12,
+        fontSize: 11,
         color: colors.lightGray,
-        marginBottom: 12,
+        marginBottom: 10,
     },
     offerActions: {
         flexDirection: 'row',
         justifyContent: 'space-between',
-        marginBottom: 12,
+        marginBottom: 10,
     },
     offerBtn: {
-        paddingVertical: 8,
-        paddingHorizontal: 16,
-        borderRadius: 8,
-        minWidth: 70,
+        paddingVertical: 6,
+        paddingHorizontal: 12,
+        borderRadius: 7,
+        minWidth: 60,
         alignItems: 'center',
     },
     offerBtnText: {
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: 'bold',
     },
     seenText: {
-        fontSize: 11,
+        fontSize: 10,
         color: colors.lightGray,
         fontWeight: '500',
     },
     tasksCard: {
         backgroundColor: '#fff',
-        borderRadius: 24,
-        padding: 20,
-        marginTop: 25,
+        borderRadius: 18,
+        padding: 14,
+        marginTop: 16,
         borderWidth: 1,
         borderColor: '#F3F4F6',
         shadowColor: '#000',
-        shadowOffset: { width: 0, height: 4 },
+        shadowOffset: { width: 0, height: 3 },
         shadowOpacity: 0.05,
-        shadowRadius: 12,
-        elevation: 3,
+        shadowRadius: 8,
+        elevation: 2,
     },
     taskItem: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        marginBottom: 20,
+        marginBottom: 14,
     },
     taskLeft: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 12,
+        gap: 10,
         flex: 1,
     },
     taskLabel: {
-        fontSize: 14,
+        fontSize: 12,
         fontWeight: '600',
         color: '#1B202D',
+        flex: 1,
     },
     taskLabelCompleted: {
         color: '#D1D5DB',
         textDecorationLine: 'line-through',
     },
     taskAction: {
-        fontSize: 13,
+        fontSize: 11,
         fontWeight: 'bold',
         color: '#3B82F6',
     },
     progressSection: {
-        marginTop: 10,
-        paddingTop: 15,
+        marginTop: 6,
+        paddingTop: 10,
         borderTopWidth: 1,
         borderTopColor: '#F3F4F6',
     },
     progressContainer: {
-        height: 8,
+        height: 6,
         backgroundColor: '#F1F5F9',
-        borderRadius: 4,
+        borderRadius: 3,
         overflow: 'hidden',
-        marginBottom: 8,
+        marginBottom: 6,
     },
     progressFill: {
         height: '100%',
         backgroundColor: colors.black,
-        borderRadius: 4,
+        borderRadius: 3,
     },
     progressPercent: {
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: 'bold',
         color: colors.lightGray,
         textAlign: 'right',
@@ -250,11 +249,11 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        marginTop: 20,
-        gap: 8,
+        marginTop: 14,
+        gap: 6,
     },
     viewTasksText: {
-        fontSize: 14,
+        fontSize: 12,
         fontWeight: 'bold',
         color: '#3B82F6',
     },
