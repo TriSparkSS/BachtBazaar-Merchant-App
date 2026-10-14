@@ -19,7 +19,7 @@ import { useAppContext } from '../../../../context/AppContext';
 import { appAlert } from '../../../../services/dialogService';
 import {
   Category,
-  deleteMerchantProductRequest,
+  deleteMerchantProductWithOfferCheckRequest,
   fetchCategoriesRequest,
   fetchMerchantProductByIdRequest,
   fetchSubcategoriesRequest,
@@ -172,7 +172,7 @@ const ProductDetailScreen = () => {
         onPress: async () => {
           try {
             setIsDeleting(true);
-            await deleteMerchantProductRequest(authToken, productData._id);
+            await deleteMerchantProductWithOfferCheckRequest(authToken, productData._id);
             appAlert('Deleted', 'Product deleted successfully.', [
               { text: 'OK', onPress: () => navigation.goBack() },
             ]);
@@ -358,7 +358,7 @@ const styles = StyleSheet.create({
   updateBtn: {
     height: 46,
     borderRadius: 12,
-    backgroundColor: colors.orange,
+    backgroundColor: colors.primary,
     justifyContent: 'center',
     alignItems: 'center',
     flexDirection: 'row',

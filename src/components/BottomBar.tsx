@@ -47,6 +47,7 @@ const TrapezoidSpotlight = () => (
 const BOTTOM_TAB_ROUTE_MAP: Record<string, BottomTabName> = {
   Home: 'HomeScreen',
   Offers: 'BannerScreen',
+  Insights: 'InsightsScreen',
   Profile: 'ProfileScreen',
 };
 
@@ -62,7 +63,7 @@ const BottomBar: React.FC<BottomBarProps> = ({ activeTab = 'Home', onTabPress })
     { name: 'Home', icon: 'home-outline', activeIcon: 'home', route: 'HomeScreen', stack: 'bottom' },
     { name: 'Offers', icon: 'tag-outline', activeIcon: 'tag', route: 'BannerScreen', stack: 'bottom' },
     { name: 'Calendar', icon: 'calendar-blank-outline', activeIcon: 'calendar-blank', route: 'CalendarOverviewScreen' },
-    { name: 'Insights', icon: 'chart-bar', activeIcon: 'chart-bar' },
+    { name: 'Insights', icon: 'chart-bar', activeIcon: 'chart-bar', route: 'InsightsScreen', stack: 'bottom' },
     { name: 'Profile', icon: 'account-outline', activeIcon: 'account', route: 'ProfileScreen', stack: 'bottom' },
   ];
 
@@ -144,7 +145,7 @@ const BottomBar: React.FC<BottomBarProps> = ({ activeTab = 'Home', onTabPress })
             <MaterialCommunityIcons
               name={(isActive ? tab.activeIcon : tab.icon) as any}
               size={26}
-              color={isActive ? colors.orange : '#94A3B8'}
+              color={isActive ? colors.primary : '#94A3B8'}
             />
             <Text style={[styles.tabLabel, isActive && styles.activeTabLabel]}>{tab.name}</Text>
           </TouchableOpacity>
@@ -193,7 +194,7 @@ const styles = StyleSheet.create({
     height: 3,
     borderBottomLeftRadius: 2,
     borderBottomRightRadius: 2,
-    backgroundColor: colors.orange,
+    backgroundColor: colors.primary,
   },
   tabLabel: {
     fontSize: 10,
@@ -201,6 +202,6 @@ const styles = StyleSheet.create({
     color: '#94A3B8',
   },
   activeTabLabel: {
-    color: colors.orange,
+    color: colors.primary,
   },
 });

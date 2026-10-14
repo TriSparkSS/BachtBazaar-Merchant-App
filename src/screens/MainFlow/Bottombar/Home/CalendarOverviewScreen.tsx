@@ -10,11 +10,12 @@ import {
 } from 'react-native';
 import ScreenSafeArea from '../../../../components/ScreenSafeArea';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import ScreenHeader from '../../../../components/ScreenHeader';
 import { useAppContext } from '../../../../context/AppContext';
 import { appAlert } from '../../../../services/dialogService';
 import { fetchCalendarAvailableDatesRequest, fetchMerchantOffersRequest, MerchantOffer } from '../../../../services/merchantApi';
+import { resolveOfferSlotCoordinates } from '../../../../helpers/deviceLocation';
 import {
   buildCalendarOfferMaps,
   formatOfferDateRange,
@@ -254,7 +255,9 @@ const LegendItem = ({
 
 const CalendarOverviewScreen = () => {
   const navigation = useNavigation<any>();
-  const { authToken } = useAppContext();
+  const route = useRoute<any>();
+  const pickSlotForOffer = Boolean(route?.params?.pickSlotForOffer);
+  const { authToken, shopDraft } = useAppContext();
   const [viewDate, setViewDate] = useState(new Date());
   const [isLoading, setIsLoading] = useState(false);
   const [daysMap, setDaysMap] = useState<Record<string, DayStatus>>({});
@@ -328,8 +331,24 @@ const CalendarOverviewScreen = () => {
 
     try {
       setIsLoading(true);
+
+      const coords = await resolveOfferSlotCoordinates({
+        latitude: shopDraft.latitude,
+        longitude: shopDraft.longitude,
+      });
+
+      if (!coords) {
+        return;
+      }
+
       const [calendarRes, offersRes] = await Promise.all([
-        fetchCalendarAvailableDatesRequest(authToken, toLocalYmd(start), toLocalYmd(end)),
+        fetchCalendarAvailableDatesRequest(
+          authToken,
+          toLocalYmd(start),
+          toLocalYmd(end),
+          coords.latitude,
+          coords.longitude,
+        ),
         fetchMerchantOffersRequest(authToken),
       ]);
 
@@ -390,7 +409,7 @@ const CalendarOverviewScreen = () => {
   useFocusEffect(
     React.useCallback(() => {
       buildMonthDaysMap();
-    }, [authToken, viewDate, today, todayKey, tomorrowKey]),
+    }, [authToken, shopDraft.latitude, shopDraft.longitude, viewDate, today, todayKey, tomorrowKey]),
   );
 
   const goPrevMonth = () => {
@@ -415,8 +434,14 @@ const CalendarOverviewScreen = () => {
     }
 
     if (cell.canCreate) {
-      navigation.navigate('AddOfferScreen', {
-        entryType: 'calendar',
+      if (pickSlotForOffer) {
+        navigation.replace('CreateCalendarOfferScreen', {
+          selectedDate: cell.id,
+        });
+        return;
+      }
+
+      navigation.navigate('CreateCalendarOfferScreen', {
         selectedDate: cell.id,
       });
       return;
@@ -524,8 +549,7 @@ const CalendarOverviewScreen = () => {
                 <TouchableOpacity
                   style={styles.addOfferBtn}
                   onPress={() =>
-                    navigation.navigate('AddOfferScreen', {
-                      entryType: 'calendar',
+                    navigation.navigate('CreateCalendarOfferScreen', {
                       selectedDate: selectedDay.id,
                     })
                   }

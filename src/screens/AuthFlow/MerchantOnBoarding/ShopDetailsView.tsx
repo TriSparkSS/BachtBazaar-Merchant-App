@@ -11,11 +11,13 @@ import {
     Image,
 } from 'react-native';
 import ScreenSafeArea from '../../../components/ScreenSafeArea';
+import ScreenFooter from '../../../components/ScreenFooter';
+import { useStickyFooterScrollPadding } from '../../../helpers/safeArea';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import Feather from 'react-native-vector-icons/Feather';
 import { colors, fonts, screenWidth } from '../../../helpers/styles';
 import ScreenHeader from '../../../components/ScreenHeader';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { useAppContext } from '../../../context/AppContext';
 import { appAlert } from '../../../services/dialogService';
 import {
@@ -24,13 +26,21 @@ import {
     Category,
     Subcategory,
 } from '../../../services/merchantApi';
+import {
+    clearFieldError,
+    formatMissingFieldsAlert,
+    FORM_VALIDATION_COLORS,
+    validateFieldChecks,
+} from '../../../helpers/formValidationUtils';
+import { isShopBusinessAddressComplete, resolveShopAreaLabel } from '../../../helpers/addressUtils';
 
 const { width } = Dimensions.get('window');
 
 const ShopDetailsView = () => {
     const navigation = useNavigation<any>();
     const route = useRoute<any>();
-    const { authToken, shopDraft, saveShopDraft, merchant } = useAppContext();
+    const { authToken, shopDraft, saveShopDraft, merchant, storeBrandingDraft } = useAppContext();
+    const scrollBottomPadding = useStickyFooterScrollPadding();
 
     // State for categories
     const [selectedCategory, setSelectedCategory] = useState(shopDraft.category);
@@ -62,6 +72,7 @@ const ShopDetailsView = () => {
     const [subcategories, setSubcategories] = useState<Subcategory[]>([]);
     const [loadingCategories, setLoadingCategories] = useState(false);
     const [loadingSubcategories, setLoadingSubcategories] = useState(false);
+    const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
     useEffect(() => {
         const loadCategories = async () => {
@@ -74,7 +85,7 @@ const ShopDetailsView = () => {
                 const response = await fetchCategoriesRequest(authToken);
                 setCategories(response.categories || []);
 
-                if (!selectedCategoryId && response.categories?.length) {
+                if (!selectedCategoryId && !shopDraft.categoryId && response.categories?.length) {
                     const first = response.categories[0];
                     setSelectedCategory(first.label);
                     setSelectedCategoryId(first._id);
@@ -150,6 +161,61 @@ const ShopDetailsView = () => {
 
         loadSubcategories();
     }, [authToken, selectedCategoryId, selectedSubCategoryIds]);
+
+    const syncLocalStateFromShopDraft = React.useCallback(() => {
+        if (shopDraft.shopName) {
+            setShopName(shopDraft.shopName);
+        }
+        if (shopDraft.categoryId) {
+            setSelectedCategoryId(shopDraft.categoryId);
+        }
+        if (shopDraft.category) {
+            setSelectedCategory(shopDraft.category);
+        }
+        if (shopDraft.address) {
+            setShopAddress(shopDraft.address);
+        }
+        if (shopDraft.address1) {
+            setShopAddress1(shopDraft.address1);
+        }
+        if (shopDraft.city) {
+            setCity(shopDraft.city);
+        }
+        if (shopDraft.phone) {
+            setPhone(shopDraft.phone);
+        }
+        if (typeof shopDraft.latitude === 'number' && typeof shopDraft.longitude === 'number') {
+            setSelectedCoordinates({ latitude: shopDraft.latitude, longitude: shopDraft.longitude });
+        }
+        if (shopDraft.subCategoryIds?.length) {
+            setSelectedSubCategoryIds(shopDraft.subCategoryIds);
+        }
+        if (shopDraft.subCategories?.length) {
+            setSelectedSubCategories(shopDraft.subCategories);
+        }
+    }, [
+        shopDraft.shopName,
+        shopDraft.categoryId,
+        shopDraft.category,
+        shopDraft.address,
+        shopDraft.address1,
+        shopDraft.city,
+        shopDraft.phone,
+        shopDraft.latitude,
+        shopDraft.longitude,
+        shopDraft.subCategoryIds,
+        shopDraft.subCategories,
+    ]);
+
+    useEffect(() => {
+        syncLocalStateFromShopDraft();
+    }, [syncLocalStateFromShopDraft]);
+
+    useFocusEffect(
+        React.useCallback(() => {
+            syncLocalStateFromShopDraft();
+        }, [syncLocalStateFromShopDraft]),
+    );
 
     useEffect(() => {
         const params = route?.params || {};
@@ -235,11 +301,14 @@ const ShopDetailsView = () => {
     );
 
     return (
-        <ScreenSafeArea style={styles.container}>
+        <ScreenSafeArea style={styles.container} edges={['top']}>
             {/* Header */}
             <ScreenHeader title="Merchant Profile" />
 
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+            <ScrollView
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}
+            >
                 {/* Progress Bar Section */}
                 <View style={styles.progressContainer}>
                     <View style={styles.progressTextRow}>
@@ -261,24 +330,30 @@ const ShopDetailsView = () => {
                     {/* Shop Name Card */}
                     <View style={styles.card}>
                         <Text style={styles.cardLabel}>Shop Name</Text>
-                        <View style={styles.inputContainer}>
+                        <View style={[styles.inputContainer, fieldErrors.shopName && styles.inputError]}>
                             <MaterialCommunityIcons name="storefront-outline" size={20} color={colors.lightGray} />
                                 <TextInput 
                                     style={styles.input} 
                                     placeholder="e.g. BachtBazaar Express"
                                     placeholderTextColor="#94A3B8"
                                     value={shopName}
-                                    onChangeText={setShopName}
+                                    onChangeText={(value) => {
+                                        setShopName(value);
+                                        if (value.trim()) {
+                                            setFieldErrors((prev) => clearFieldError(prev, 'shopName'));
+                                        }
+                                    }}
                                 />
                         </View>
+                        {fieldErrors.shopName ? <Text style={styles.fieldErrorText}>{fieldErrors.shopName}</Text> : null}
                     </View>
 
                     {/* Category Selection Card */}
-                    <View style={styles.card}>
+                    <View style={[styles.card, fieldErrors.categoryId && styles.cardError]}>
                         <Text style={styles.cardLabel}>Category</Text>
                         {loadingCategories ? (
                             <View style={styles.categoryLoader}>
-                                <ActivityIndicator color={colors.orange} />
+                                <ActivityIndicator color={colors.primary} />
                                 <Text style={styles.categoryLoaderText}>Loading categories...</Text>
                             </View>
                         ) : (
@@ -308,11 +383,13 @@ const ShopDetailsView = () => {
                                             });
                                             setSelectedSubCategoryIds([]);
                                             setSelectedSubCategories([]);
+                                            setFieldErrors((prev) => clearFieldError(prev, 'categoryId'));
                                         }}
                                     />
                                 ))}
                             </View>
                         )}
+                        {fieldErrors.categoryId ? <Text style={styles.fieldErrorText}>{fieldErrors.categoryId}</Text> : null}
                     </View>
 
                     {/* Sub Category Selection Card */}
@@ -320,7 +397,7 @@ const ShopDetailsView = () => {
                         <Text style={styles.cardLabel}>Sub Category</Text>
                         {loadingSubcategories ? (
                             <View style={styles.categoryLoader}>
-                                <ActivityIndicator color={colors.orange} />
+                                <ActivityIndicator color={colors.primary} />
                                 <Text style={styles.categoryLoaderText}>Loading subcategories...</Text>
                             </View>
                         ) : (
@@ -366,55 +443,52 @@ const ShopDetailsView = () => {
                     </View>
 
                     {/* Shop Address Card */}
-                    <View style={styles.card}>
-                        <Text style={styles.cardLabel}>Shop Address</Text>
+                    <View style={[styles.card, fieldErrors.businessAddress && styles.cardError]}>
+                        <Text style={styles.cardLabel}>Business Address</Text>
+                        <Text style={styles.addressHint}>
+                            Search your area first, then review and edit the auto-filled address fields.
+                        </Text>
                         <TouchableOpacity
                             style={styles.mapSelectBtn}
-                            onPress={() => navigation.navigate('MapPicker')}
+                            onPress={() => navigation.navigate('BusinessAddress')}
                         >
-                            <Feather name="map" size={16} color={colors.orange} />
-                            <Text style={styles.mapSelectText}>Select Address Using Map</Text>
+                            <Feather name="map-pin" size={16} color={colors.primary} />
+                            <Text style={styles.mapSelectText}>Set Business Address</Text>
                         </TouchableOpacity>
 
-                        <View style={[styles.inputContainer, { height: 80, alignItems: 'flex-start', paddingTop: 12 }]}>
-                            <Feather name="map-pin" size={18} color={colors.lightGray} style={{ marginTop: 2 }} />
-                                <TextInput 
-                                    style={[styles.input, { textAlignVertical: 'top' }]} 
-                                    placeholder="Street name, building number..."
-                                    placeholderTextColor="#94A3B8"
-                                    multiline
-                                    value={shopAddress}
-                                    onChangeText={setShopAddress}
-                                />
-                        </View>
-
-                        <Text style={[styles.cardLabel, { marginTop: 15 }]}>City</Text>
-                        <View style={styles.inputContainer}>
-                            <MaterialCommunityIcons name="bank-outline" size={20} color={colors.lightGray} />
-                            <TextInput
-                                style={styles.input}
-                                placeholder="Select City"
-                                placeholderTextColor="#94A3B8"
-                                value={city}
-                                onChangeText={setCity}
-                            />
-                        </View>
-
-                        <Text style={[styles.cardLabel, { marginTop: 15 }]}>Another Address (Address 1)</Text>
-                        <View style={styles.inputContainer}>
-                            <Feather name="home" size={18} color={colors.lightGray} />
-                            <TextInput
-                                style={styles.input}
-                                placeholder="Flat/Building/Landmark (optional)"
-                                placeholderTextColor="#94A3B8"
-                                value={shopAddress1}
-                                onChangeText={setShopAddress1}
-                            />
-                        </View>
+                        {isShopBusinessAddressComplete({
+                            address: shopAddress || shopDraft.address,
+                            address1: shopAddress1 || shopDraft.address1,
+                            area: shopDraft.area,
+                            city: city || shopDraft.city,
+                            latitude: selectedCoordinates?.latitude ?? shopDraft.latitude,
+                            longitude: selectedCoordinates?.longitude ?? shopDraft.longitude,
+                        }) ? (
+                            <View style={styles.addressSummary}>
+                                <Text style={styles.addressSummaryTitle}>
+                                    {resolveShopAreaLabel({
+                                        area: shopDraft.area,
+                                        address: shopAddress || shopDraft.address,
+                                        address1: shopAddress1 || shopDraft.address1,
+                                        city: city || shopDraft.city,
+                                    }) || 'Business address'}
+                                </Text>
+                                <Text style={styles.addressSummaryLine}>{shopAddress}</Text>
+                                {shopAddress1 ? <Text style={styles.addressSummaryLine}>{shopAddress1}</Text> : null}
+                                <Text style={styles.addressSummaryMeta}>
+                                    {[city, shopDraft.state, shopDraft.pincode].filter(Boolean).join(' · ')}
+                                </Text>
+                            </View>
+                        ) : (
+                            <Text style={[styles.addressEmpty, fieldErrors.businessAddress && styles.fieldErrorText]}>
+                                No business address added yet.
+                            </Text>
+                        )}
+                        {fieldErrors.businessAddress ? <Text style={styles.fieldErrorText}>{fieldErrors.businessAddress}</Text> : null}
 
                         {selectedCoordinates ? (
                             <Text style={styles.coordinatesText}>
-                                Selected on map: {selectedCoordinates.latitude.toFixed(5)}, {selectedCoordinates.longitude.toFixed(5)}
+                                Location: {selectedCoordinates.latitude.toFixed(5)}, {selectedCoordinates.longitude.toFixed(5)}
                             </Text>
                         ) : null}
                     </View>
@@ -426,7 +500,7 @@ const ShopDetailsView = () => {
                             <View style={styles.countryCodeBox}>
                                 <Text style={styles.countryCodeText}>+91</Text>
                             </View>
-                            <View style={[styles.inputContainer, { flex: 1, marginBottom: 0 }]}>
+                            <View style={[styles.inputContainer, { flex: 1, marginBottom: 0 }, fieldErrors.phone && styles.inputError]}>
                                 <Feather name="phone" size={18} color={colors.lightGray} />
                                 <TextInput 
                                     style={styles.input} 
@@ -434,28 +508,57 @@ const ShopDetailsView = () => {
                                     placeholderTextColor="#94A3B8"
                                     keyboardType="numeric"
                                     value={phone}
-                                    onChangeText={setPhone}
+                                    onChangeText={(value) => {
+                                        setPhone(value);
+                                        const digits = value.replace(/\D/g, '').slice(-10);
+                                        if (digits.length === 10) {
+                                            setFieldErrors((prev) => clearFieldError(prev, 'phone'));
+                                        }
+                                    }}
                                 />
                             </View>
                         </View>
+                        {fieldErrors.phone ? <Text style={styles.fieldErrorText}>{fieldErrors.phone}</Text> : null}
                     </View>
 
                 </View>
-
-                {/* Footer Button - Needs to be inside ScrollView for the floating look or outside for fixed. Image shows it fixed but reachable. */}
-                <View style={{ height: 100 }} />
             </ScrollView>
 
-            {/* Fixed Footer */}
-            <View style={styles.footer}>
+            <ScreenFooter absolute={false}>
                 <TouchableOpacity 
                     style={styles.continueButton}
                     onPress={async () => {
                         const normalizedPhone = phone.replace(/\D/g, '').slice(-10);
-                        if (!shopName || !selectedCategoryId || !shopAddress || !city || normalizedPhone.length !== 10) {
-                            appAlert('Incomplete details', 'Please fill shop name, category, address, city, and valid phone number.');
+                        const addressSnapshot = {
+                            address: shopAddress.trim() || shopDraft.address?.trim() || '',
+                            address1: shopAddress1.trim() || shopDraft.address1?.trim() || '',
+                            area: shopDraft.area?.trim() || '',
+                            city: city.trim() || shopDraft.city?.trim() || '',
+                            latitude: selectedCoordinates?.latitude ?? shopDraft.latitude,
+                            longitude: selectedCoordinates?.longitude ?? shopDraft.longitude,
+                        };
+                        const validation = validateFieldChecks([
+                            { key: 'shopName', label: 'Shop name', valid: Boolean(shopName.trim()) },
+                            { key: 'categoryId', label: 'Category', valid: Boolean(selectedCategoryId) },
+                            {
+                                key: 'businessAddress',
+                                label: 'Business address',
+                                valid: isShopBusinessAddressComplete(addressSnapshot),
+                            },
+                            { key: 'city', label: 'City', valid: Boolean(city.trim()) },
+                            {
+                                key: 'phone',
+                                label: 'Phone number',
+                                valid: normalizedPhone.length === 10,
+                                message: 'Phone number must be 10 digits',
+                            },
+                        ]);
+                        if (!validation.isValid) {
+                            setFieldErrors(validation.errors);
+                            appAlert('Incomplete details', formatMissingFieldsAlert(validation.missingLabels));
                             return;
                         }
+                        setFieldErrors({});
 
                         await saveShopDraft({
                             shopName,
@@ -471,19 +574,28 @@ const ShopDetailsView = () => {
                                 shopDraft.subCategoryType ||
                                 ''
                             ),
-                            address: shopAddress,
-                            address1: shopAddress1.trim() || shopAddress,
-                            city,
+                            address: addressSnapshot.address,
+                            address1: addressSnapshot.address1 || addressSnapshot.address,
+                            area: addressSnapshot.area || resolveShopAreaLabel(addressSnapshot),
+                            city: addressSnapshot.city,
                             phone: normalizedPhone,
-                            ...(selectedCoordinates ? { latitude: selectedCoordinates.latitude, longitude: selectedCoordinates.longitude } : {}),
+                            ...(selectedCoordinates
+                                ? { latitude: selectedCoordinates.latitude, longitude: selectedCoordinates.longitude }
+                                : typeof shopDraft.latitude === 'number' && typeof shopDraft.longitude === 'number'
+                                  ? { latitude: shopDraft.latitude, longitude: shopDraft.longitude }
+                                  : {}),
                         });
-                        navigation.navigate('FinalizingDetails');
+                        navigation.navigate(
+                            storeBrandingDraft.storeFrontUploaded ? 'FinalizingDetails' : 'StoreFrontPhoto',
+                        );
                     }}
                 >
-                    <Text style={styles.continueButtonText}>Continue to Final Step</Text>
+                    <Text style={styles.continueButtonText}>
+                        {storeBrandingDraft.storeFrontUploaded ? 'Continue to branding' : 'Continue to Premise Photo'}
+                    </Text>
                     <Feather name="arrow-right" size={20} color={colors.white} />
                 </TouchableOpacity>
-            </View>
+            </ScreenFooter>
         </ScreenSafeArea>
     );
 };
@@ -509,7 +621,7 @@ const styles = StyleSheet.create({
     },
     progressLabel: {
         fontSize: 14,
-        color: colors.orange,
+        color: colors.primary,
         fontWeight: '600',
     },
     stepLabel: {
@@ -523,7 +635,7 @@ const styles = StyleSheet.create({
     },
     progressBarFill: {
         height: 6,
-        backgroundColor: colors.orange,
+        backgroundColor: colors.primary,
         borderRadius: 3,
     },
     content: {
@@ -560,6 +672,20 @@ const styles = StyleSheet.create({
         fontWeight: '700',
         color: '#1B202D',
         marginBottom: 12,
+    },
+    cardError: {
+        borderColor: FORM_VALIDATION_COLORS.errorBorder,
+        borderWidth: 1,
+    },
+    inputError: {
+        borderColor: FORM_VALIDATION_COLORS.errorBorder,
+        borderWidth: 1,
+    },
+    fieldErrorText: {
+        color: FORM_VALIDATION_COLORS.errorText,
+        fontSize: 12,
+        marginTop: 8,
+        fontWeight: '600',
     },
     inputContainer: {
         flexDirection: 'row',
@@ -642,8 +768,8 @@ const styles = StyleSheet.create({
         borderWidth: 1,
     },
     subTagSelected: {
-        backgroundColor: colors.orange,
-        borderColor: colors.orange,
+        backgroundColor: colors.primary,
+        borderColor: colors.primary,
     },
     subTagUnselected: {
         backgroundColor: colors.white,
@@ -695,27 +821,38 @@ const styles = StyleSheet.create({
         fontSize: 13,
         fontWeight: '700',
     },
+    addressHint: {
+        fontSize: 12,
+        color: colors.lightGray,
+        lineHeight: 18,
+        marginBottom: 10,
+    },
+    addressSummary: {
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
+        borderRadius: 12,
+        padding: 12,
+        backgroundColor: '#F8FAFC',
+        gap: 4,
+    },
+    addressSummaryTitle: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
+    addressSummaryLine: { fontSize: 13, color: '#475569', lineHeight: 18 },
+    addressSummaryMeta: { fontSize: 12, color: '#64748B', marginTop: 4, fontWeight: '600' },
+    addressEmpty: { fontSize: 13, color: '#94A3B8', fontStyle: 'italic' },
     coordinatesText: {
         marginTop: 10,
         fontSize: 11,
         color: colors.lightGray,
     },
-    footer: {
-        paddingHorizontal: 25,
-        paddingVertical: 20,
-        backgroundColor: colors.white,
-        borderTopWidth: 1,
-        borderTopColor: '#F1F5F9',
-    },
     continueButton: {
-        backgroundColor: colors.orange,
+        backgroundColor: colors.primary,
         height: 56,
         borderRadius: 28,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
         gap: 12,
-        shadowColor: colors.orange,
+        shadowColor: colors.primary,
         shadowOffset: { width: 0, height: 4 },
         shadowOpacity: 0.3,
         shadowRadius: 8,

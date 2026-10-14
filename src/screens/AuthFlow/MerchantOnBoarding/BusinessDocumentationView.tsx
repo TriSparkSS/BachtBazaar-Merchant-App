@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
+    Modal,
+    Pressable,
     StyleSheet,
     Text,
     View,
@@ -11,16 +13,40 @@ import {
     Dimensions,
 } from 'react-native';
 import ScreenSafeArea from '../../../components/ScreenSafeArea';
+import ScreenFooter from '../../../components/ScreenFooter';
+import { useStickyFooterScrollPadding } from '../../../helpers/safeArea';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import Feather from 'react-native-vector-icons/Feather';
 import { colors, fonts } from '../../../helpers/styles';
 import ScreenHeader from '../../../components/ScreenHeader';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { pick, types, isErrorWithCode, errorCodes } from '@react-native-documents/picker';
 import { useAppContext } from '../../../context/AppContext';
 import { uploadBusinessDocumentsRequest } from '../../../services/merchantApi';
+import { verifyBusinessDocumentWithRegistry } from '../../../services/businessDocVerificationApi';
+import {
+    getBusinessDocVerificationKind,
+    isBusinessPanDocSelected,
+    isPanDobFormatValid,
+    resolveBusinessUploadDocumentType,
+    supportsOnlineRegistryVerification,
+} from '../../../helpers/businessDocVerificationUtils';
 import { appAlert } from '../../../services/dialogService';
 import { validateImageUnderOneMb } from '../../../helpers/fileValidation';
+import {
+    clearFieldError,
+    formatMissingFieldsAlert,
+    FORM_VALIDATION_COLORS,
+    validateFieldChecks,
+} from '../../../helpers/formValidationUtils';
+import {
+    BUSINESS_DOC_UI_OPTIONS,
+    BusinessDocUiOption,
+    getBusinessDocNumberForType,
+    getMissingBusinessDocOptions,
+    isBusinessDocTypeOnProfile,
+    normalizeBusinessDocUiTitle,
+} from '../../../helpers/profileDocumentUtils';
 
 const { width } = Dimensions.get('window');
 
@@ -34,21 +60,283 @@ const resolveUploadUri = (file: any): string | null => {
 
 const BusinessDocumentationView = () => {
     const navigation = useNavigation<any>();
-    const { authToken, businessDocumentDraft, saveBusinessDocumentDraft } = useAppContext();
+    const route = useRoute<any>();
+    const isEditMode = route.params?.mode === 'edit';
+    const {
+        authToken,
+        businessDocumentDraft,
+        saveBusinessDocumentDraft,
+        merchantProfileSnapshot,
+        refreshMerchantProfile,
+    } = useAppContext();
     
     const [selectedDocType, setSelectedDocType] = useState(businessDocumentDraft.selectedDocType || '');
     const [certificateId, setCertificateId] = useState(businessDocumentDraft.certificateId);
     const [uploadedFile, setUploadedFile] = useState<any>(businessDocumentDraft.uploadedFile);
     const [isSubmitting, setIsSubmitting] = useState(false);
-    const [showDocTypeOptions, setShowDocTypeOptions] = useState(!businessDocumentDraft.selectedDocType);
+    const scrollBottomPadding = useStickyFooterScrollPadding();
+    const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+    const [panFullName, setPanFullName] = useState(businessDocumentDraft.panFullName || '');
+    const [panDob, setPanDob] = useState(businessDocumentDraft.panDob || '');
+    const [submitStatus, setSubmitStatus] = useState<string | null>(null);
+    const [showDocTypePicker, setShowDocTypePicker] = useState(false);
 
-    const docOptions = [
-        { id: 'gst', title: 'GST Certificate', subtitle: 'Max image size 1MB (PDF or JPG)', icon: 'file-document-outline' },
-        { id: 'pan', title: 'PAN', subtitle: 'PAN number with PAN image', icon: 'card-account-details-outline' },
-        { id: 'trade', title: 'Trade License', subtitle: 'Valid till current year', icon: 'file-certificate-outline' },
-        { id: 'shop', title: 'Shop Registration', subtitle: 'Gumasta or equivalent', icon: 'storefront-outline' },
-        { id: 'fssai', title: 'FSSAI License', subtitle: 'Required for food merchants', icon: 'silverware-variant' },
-    ];
+    const normalizedSelectedDocType = normalizeBusinessDocUiTitle(selectedDocType);
+    const showsRegistryVerification = supportsOnlineRegistryVerification(normalizedSelectedDocType);
+    const isPanSelected = isBusinessPanDocSelected(normalizedSelectedDocType);
+    const lastAutoSubmitRef = useRef('');
+
+    const buildValidationChecks = useCallback(
+        (normalizedDocNumber: string, uploadUri: string | null, hasExistingUploadedDoc: boolean) => {
+            const checks = [
+                { key: 'docType', label: 'Document type', valid: Boolean(selectedDocType) },
+                { key: 'certificateId', label: 'Document number', valid: Boolean(normalizedDocNumber) },
+                {
+                    key: 'documentFile',
+                    label: 'Document upload',
+                    valid: Boolean(uploadUri) || hasExistingUploadedDoc,
+                },
+            ];
+            if (isPanSelected && !hasExistingUploadedDoc) {
+                checks.push(
+                    { key: 'panFullName', label: 'Name as on PAN', valid: Boolean(panFullName.trim()) },
+                    {
+                        key: 'panDob',
+                        label: 'Date of birth (YYYY-MM-DD)',
+                        valid: isPanDobFormatValid(panDob),
+                    },
+                );
+            }
+            return checks;
+        },
+        [isPanSelected, panDob, panFullName, selectedDocType],
+    );
+
+    const profileBusinessDocuments = merchantProfileSnapshot?.businessDocuments;
+
+    const docOptions = useMemo(
+        () => getMissingBusinessDocOptions(profileBusinessDocuments),
+        [profileBusinessDocuments],
+    );
+
+    const profileBusinessDocsLoaded = merchantProfileSnapshot?.businessDocuments != null;
+    const allBusinessDocsOnProfile = profileBusinessDocsLoaded && docOptions.length === 0;
+
+    useFocusEffect(
+        useCallback(() => {
+            if (authToken) {
+                void refreshMerchantProfile();
+            }
+        }, [authToken, refreshMerchantProfile]),
+    );
+
+    const handleSelectDocType = useCallback(
+        (option: BusinessDocUiOption) => {
+            const title = option.title;
+            const profileNumber = getBusinessDocNumberForType(profileBusinessDocuments, option.id);
+            const alreadyOnProfile = isBusinessDocTypeOnProfile(profileBusinessDocuments, option.id);
+
+            lastAutoSubmitRef.current = '';
+            setSelectedDocType(title);
+            setCertificateId(profileNumber);
+            setUploadedFile(null);
+            if (option.id !== 'pan') {
+                setPanFullName('');
+                setPanDob('');
+            }
+            saveBusinessDocumentDraft({
+                selectedDocType: title,
+                certificateId: profileNumber,
+                uploadedFile: null,
+                uploaded: alreadyOnProfile,
+                ...(option.id !== 'pan' ? { panFullName: '', panDob: '' } : {}),
+            });
+            setShowDocTypePicker(false);
+            setFieldErrors((prev) => clearFieldError(prev, 'docType'));
+        },
+        [profileBusinessDocuments, saveBusinessDocumentDraft],
+    );
+
+    const runVerifyAndSaveDocument = useCallback(
+        async (fileForUpload: any, options?: { showValidationAlert?: boolean }) => {
+            if (!authToken) {
+                appAlert('Session expired', 'Please login again to continue onboarding.');
+                return;
+            }
+
+            const normalizedDocNumber = certificateId.trim();
+            const uploadUri = resolveUploadUri(fileForUpload);
+            const hasExistingUploadedDoc = Boolean(
+                businessDocumentDraft.uploaded &&
+                businessDocumentDraft.selectedDocType === selectedDocType &&
+                (businessDocumentDraft.certificateId || '').trim() === normalizedDocNumber &&
+                !uploadUri,
+            );
+
+            const validation = validateFieldChecks(
+                buildValidationChecks(normalizedDocNumber, uploadUri, hasExistingUploadedDoc),
+            );
+            if (!validation.isValid) {
+                if (options?.showValidationAlert) {
+                    setFieldErrors(validation.errors);
+                    appAlert('Incomplete details', formatMissingFieldsAlert(validation.missingLabels));
+                } else if (uploadUri) {
+                    setSubmitStatus(
+                        `Document ready. Add ${validation.missingLabels.join(', ')} to verify and save automatically.`,
+                    );
+                } else {
+                    setSubmitStatus(null);
+                }
+                return;
+            }
+            setFieldErrors({});
+
+            let registryVerifiedStep = false;
+            try {
+                setIsSubmitting(true);
+
+                const normalizedFile = {
+                    ...fileForUpload,
+                    uri: uploadUri,
+                };
+
+                if (hasExistingUploadedDoc && !uploadUri) {
+                    await saveBusinessDocumentDraft({
+                        selectedDocType,
+                        certificateId: normalizedDocNumber,
+                        panFullName: panFullName.trim(),
+                        panDob: panDob.trim(),
+                        uploaded: true,
+                    });
+                    navigation.navigate('ShopDetails');
+                    return;
+                }
+
+                const verificationKind = getBusinessDocVerificationKind(selectedDocType);
+                if (verificationKind) {
+                    setSubmitStatus('Verifying document with official registry…');
+                    await verifyBusinessDocumentWithRegistry({
+                        token: authToken,
+                        kind: verificationKind,
+                        documentNumber: normalizedDocNumber,
+                        panFullName: panFullName.trim(),
+                        panDob: panDob.trim(),
+                        onPhaseChange: setSubmitStatus,
+                    });
+                    registryVerifiedStep = true;
+                    setSubmitStatus('Verification complete. Saving your document…');
+                } else {
+                    setSubmitStatus('Saving your document…');
+                }
+
+                await uploadBusinessDocumentsRequest({
+                    token: authToken,
+                    documentType: resolveBusinessUploadDocumentType(selectedDocType),
+                    documentNumber: normalizedDocNumber,
+                    documentFile: normalizedFile,
+                });
+
+                await saveBusinessDocumentDraft({
+                    selectedDocType,
+                    certificateId: normalizedDocNumber,
+                    uploadedFile: normalizedFile,
+                    panFullName: panFullName.trim(),
+                    panDob: panDob.trim(),
+                    uploaded: true,
+                    registryVerified: Boolean(verificationKind),
+                });
+
+                navigation.navigate('ShopDetails');
+            } catch (error: any) {
+                lastAutoSubmitRef.current = '';
+                const verificationKind = getBusinessDocVerificationKind(selectedDocType);
+                const title =
+                    verificationKind && !registryVerifiedStep ? 'Verification failed' : 'Save failed';
+                appAlert(title, error?.message || 'Unable to complete business document submission right now.');
+            } finally {
+                setIsSubmitting(false);
+                setSubmitStatus(null);
+            }
+        },
+        [
+            authToken,
+            buildValidationChecks,
+            businessDocumentDraft.certificateId,
+            businessDocumentDraft.selectedDocType,
+            businessDocumentDraft.uploaded,
+            certificateId,
+            navigation,
+            panDob,
+            panFullName,
+            saveBusinessDocumentDraft,
+            selectedDocType,
+        ],
+    );
+
+    const tryAutoSubmitDocument = useCallback(
+        async (fileForUpload: any) => {
+            if (isSubmitting) {
+                return;
+            }
+            const uploadUri = resolveUploadUri(fileForUpload);
+            if (!uploadUri) {
+                setSubmitStatus(null);
+                return;
+            }
+            const fingerprint = [
+                selectedDocType,
+                certificateId.trim(),
+                panFullName.trim(),
+                panDob.trim(),
+                uploadUri,
+            ].join('|');
+            if (lastAutoSubmitRef.current === fingerprint) {
+                return;
+            }
+
+            const normalizedDocNumber = certificateId.trim();
+            const hasExistingUploadedDoc = Boolean(
+                businessDocumentDraft.uploaded &&
+                businessDocumentDraft.selectedDocType === selectedDocType &&
+                (businessDocumentDraft.certificateId || '').trim() === normalizedDocNumber &&
+                !uploadUri,
+            );
+            const validation = validateFieldChecks(
+                buildValidationChecks(normalizedDocNumber, uploadUri, hasExistingUploadedDoc),
+            );
+            if (!validation.isValid) {
+                setSubmitStatus(
+                    `Document ready. Add ${validation.missingLabels.join(', ')} to verify and save automatically.`,
+                );
+                return;
+            }
+
+            lastAutoSubmitRef.current = fingerprint;
+            await runVerifyAndSaveDocument(fileForUpload, { showValidationAlert: false });
+        },
+        [
+            buildValidationChecks,
+            businessDocumentDraft.certificateId,
+            businessDocumentDraft.selectedDocType,
+            businessDocumentDraft.uploaded,
+            certificateId,
+            isSubmitting,
+            panDob,
+            panFullName,
+            runVerifyAndSaveDocument,
+            selectedDocType,
+        ],
+    );
+
+    const handleDetailsReadyForAutoSubmit = useCallback(() => {
+        if (uploadedFile?.uri) {
+            void tryAutoSubmitDocument(uploadedFile);
+        }
+    }, [tryAutoSubmitDocument, uploadedFile]);
+
+    const handleContinue = async () => {
+        await runVerifyAndSaveDocument(uploadedFile, { showValidationAlert: true });
+    };
 
     const pickDocument = async () => {
         try {
@@ -70,6 +358,9 @@ const BusinessDocumentationView = () => {
 
             setUploadedFile(normalizedFile);
             saveBusinessDocumentDraft({ uploadedFile: normalizedFile });
+            setFieldErrors((prev) => clearFieldError(prev, 'documentFile'));
+            setSubmitStatus('Document selected. Starting verification…');
+            void tryAutoSubmitDocument(normalizedFile);
         } catch (err) {
             if (isErrorWithCode(err) && err.code === errorCodes.OPERATION_CANCELED) {
                 // User cancelled the picker
@@ -79,68 +370,8 @@ const BusinessDocumentationView = () => {
         }
     };
 
-    const handleContinue = async () => {
-        if (!authToken) {
-            appAlert('Session expired', 'Please login again to continue onboarding.');
-            return;
-        }
-
-        const normalizedDocNumber = certificateId.trim();
-        const uploadUri = resolveUploadUri(uploadedFile);
-        const hasExistingUploadedDoc = Boolean(
-            businessDocumentDraft.uploaded &&
-            businessDocumentDraft.selectedDocType === selectedDocType &&
-            (businessDocumentDraft.certificateId || '').trim() === normalizedDocNumber &&
-            !uploadUri
-        );
-
-        if (!selectedDocType || !normalizedDocNumber || (!uploadUri && !hasExistingUploadedDoc)) {
-            appAlert('Incomplete details', 'Please select document type, enter document number, and upload image.');
-            return;
-        }
-
-        try {
-            setIsSubmitting(true);
-
-            const normalizedFile = {
-                ...uploadedFile,
-                uri: uploadUri,
-            };
-
-            if (hasExistingUploadedDoc && !uploadUri) {
-                await saveBusinessDocumentDraft({
-                    selectedDocType,
-                    certificateId: normalizedDocNumber,
-                    uploaded: true,
-                });
-                navigation.navigate('ShopDetails');
-                return;
-            }
-
-            await uploadBusinessDocumentsRequest({
-                token: authToken,
-                documentType: selectedDocType === 'PAN' ? 'PAN' : 'GST',
-                documentNumber: normalizedDocNumber,
-                documentFile: normalizedFile,
-            });
-
-            await saveBusinessDocumentDraft({
-                selectedDocType,
-                certificateId: normalizedDocNumber,
-                uploadedFile: normalizedFile,
-                uploaded: true,
-            });
-
-            navigation.navigate('ShopDetails');
-        } catch (error: any) {
-            appAlert('Upload failed', error?.message || 'Unable to upload business document right now.');
-        } finally {
-            setIsSubmitting(false);
-        }
-    };
-
     return (
-        <ScreenSafeArea style={styles.container}>
+        <ScreenSafeArea style={styles.container} edges={['top']}>
             {/* Header */}
             <ScreenHeader
                 title="Documentation"
@@ -151,7 +382,12 @@ const BusinessDocumentationView = () => {
                 }
             />
 
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+            <ScrollView
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                nestedScrollEnabled
+                contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}
+            >
                 {/* Progress Bar Section */}
                 <View style={styles.progressContainer}>
                     <View style={styles.progressTextRow}>
@@ -172,46 +408,58 @@ const BusinessDocumentationView = () => {
 
                     {/* Business Documents Header */}
                     <View style={styles.sectionHeader}>
-                        <MaterialCommunityIcons name="briefcase-variant" size={20} color={colors.orange} />
+                        <MaterialCommunityIcons name="briefcase-variant" size={20} color={colors.primary} />
                         <Text style={styles.sectionTitle}>Business Documents</Text>
                     </View>
 
-                    {/* Form Card */}
+                    {allBusinessDocsOnProfile && !isEditMode ? (
+                        <View style={styles.completeCard}>
+                            <MaterialCommunityIcons name="check-decagram" size={28} color="#15803d" />
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.completeTitle}>Business documents on file</Text>
+                                <Text style={styles.completeSubtitle}>
+                                    Your profile already includes the business documents we have on record. You can continue to shop setup.
+                                </Text>
+                            </View>
+                        </View>
+                    ) : null}
+
+                    {allBusinessDocsOnProfile && isEditMode ? (
+                        <View style={styles.editHintCard}>
+                            <MaterialCommunityIcons name="pencil-outline" size={20} color="#0369A1" />
+                            <Text style={styles.editHintText}>
+                                Tap the document type below to choose a different business document and update it.
+                            </Text>
+                        </View>
+                    ) : null}
+
+                    {(!allBusinessDocsOnProfile || isEditMode) ? (
                     <View style={styles.formCard}>
                         <Text style={styles.inputLabel}>Select Business Document Type</Text>
-                        <TouchableOpacity style={styles.dropdown} onPress={() => setShowDocTypeOptions((prev) => !prev)}>
-                            <MaterialCommunityIcons name="file-document-outline" size={20} color={colors.darkGray} style={{ marginRight: 10 }} />
-                            <Text style={styles.dropdownText}>{selectedDocType || 'Tap to choose document type'}</Text>
-                            <Feather name={showDocTypeOptions ? 'chevron-up' : 'chevron-down'} size={20} color={colors.darkGray} />
+                        {!profileBusinessDocsLoaded ? (
+                            <Text style={styles.verifyInfoTextMuted}>Checking which documents are still needed…</Text>
+                        ) : null}
+                        <TouchableOpacity
+                            style={[styles.dropdown, fieldErrors.docType && styles.inputError]}
+                            activeOpacity={0.85}
+                            onPress={() => setShowDocTypePicker(true)}
+                        >
+                            <MaterialCommunityIcons
+                                name="file-document-outline"
+                                size={20}
+                                color={colors.darkGray}
+                                style={{ marginRight: 10 }}
+                            />
+                            <Text style={[styles.dropdownText, !normalizedSelectedDocType && styles.dropdownPlaceholder]}>
+                                {normalizedSelectedDocType || 'Tap to choose document type'}
+                            </Text>
+                            <Feather name="chevron-down" size={20} color={colors.darkGray} />
                         </TouchableOpacity>
-
-                        {/* Document Options List */}
-                        {showDocTypeOptions && (
-                            <View style={styles.optionsList}>
-                                {docOptions.map((opt) => (
-                                    <TouchableOpacity 
-                                        key={opt.id} 
-                                        style={[styles.optionItem, selectedDocType === opt.title && styles.activeOption]}
-                                        onPress={() => {
-                                            setSelectedDocType(opt.title);
-                                            saveBusinessDocumentDraft({ selectedDocType: opt.title });
-                                            setShowDocTypeOptions(false);
-                                        }}
-                                    >
-                                        <View style={styles.optionIconBox}>
-                                            <MaterialCommunityIcons name={opt.icon as any} size={22} color={colors.darkGray} />
-                                        </View>
-                                        <View style={{ flex: 1 }}>
-                                            <Text style={styles.optionTitle}>{opt.title}</Text>
-                                            <Text style={styles.optionSubtitle}>{opt.subtitle}</Text>
-                                        </View>
-                                    </TouchableOpacity>
-                                ))}
-                            </View>
-                        )}
+                        <Text style={styles.changeTypeHint}>You can change the document type anytime before saving.</Text>
+                        {fieldErrors.docType ? <Text style={styles.fieldErrorText}>{fieldErrors.docType}</Text> : null}
 
                         <Text style={styles.inputLabel}>Document Number</Text>
-                        <View style={styles.inputContainer}>
+                        <View style={[styles.inputContainer, fieldErrors.certificateId && styles.inputError]}>
                             <MaterialCommunityIcons name="card-text-outline" size={22} color={colors.lightGray} />
                             <TextInput
                                 style={styles.input}
@@ -219,18 +467,80 @@ const BusinessDocumentationView = () => {
                                 onChangeText={(value) => {
                                     setCertificateId(value);
                                     saveBusinessDocumentDraft({ certificateId: value });
+                                    if (value.trim()) setFieldErrors((prev) => clearFieldError(prev, 'certificateId'));
                                 }}
+                                onEndEditing={handleDetailsReadyForAutoSubmit}
                                 placeholder="Enter ID number"
                             />
                         </View>
+                        {fieldErrors.certificateId ? <Text style={styles.fieldErrorText}>{fieldErrors.certificateId}</Text> : null}
+
+                        {isPanSelected && (
+                            <>
+                                <Text style={styles.inputLabel}>Name as on PAN</Text>
+                                <View style={[styles.inputContainer, fieldErrors.panFullName && styles.inputError]}>
+                                    <MaterialCommunityIcons name="account-outline" size={22} color={colors.lightGray} />
+                                    <TextInput
+                                        style={styles.input}
+                                        value={panFullName}
+                                        onChangeText={(value) => {
+                                            setPanFullName(value);
+                                            saveBusinessDocumentDraft({ panFullName: value });
+                                            if (value.trim()) setFieldErrors((prev) => clearFieldError(prev, 'panFullName'));
+                                        }}
+                                        onEndEditing={handleDetailsReadyForAutoSubmit}
+                                        placeholder="Full name for registry check"
+                                    />
+                                </View>
+                                {fieldErrors.panFullName ? (
+                                    <Text style={styles.fieldErrorText}>{fieldErrors.panFullName}</Text>
+                                ) : null}
+
+                                <Text style={styles.inputLabel}>Date of birth</Text>
+                                <View style={[styles.inputContainer, fieldErrors.panDob && styles.inputError]}>
+                                    <MaterialCommunityIcons name="calendar-month-outline" size={22} color={colors.lightGray} />
+                                    <TextInput
+                                        style={styles.input}
+                                        value={panDob}
+                                        onChangeText={(value) => {
+                                            setPanDob(value);
+                                            saveBusinessDocumentDraft({ panDob: value });
+                                            if (isPanDobFormatValid(value)) setFieldErrors((prev) => clearFieldError(prev, 'panDob'));
+                                        }}
+                                        onEndEditing={handleDetailsReadyForAutoSubmit}
+                                        placeholder="YYYY-MM-DD"
+                                        keyboardType="numbers-and-punctuation"
+                                    />
+                                </View>
+                                {fieldErrors.panDob ? <Text style={styles.fieldErrorText}>{fieldErrors.panDob}</Text> : null}
+                            </>
+                        )}
+
+                        {showsRegistryVerification ? (
+                            <View style={styles.verifyInfoCard}>
+                                <MaterialCommunityIcons name="shield-check-outline" size={22} color="#0369A1" />
+                                <Text style={styles.verifyInfoText}>
+                                    After you upload the document image, we automatically verify it with the official registry,
+                                    then save it to your profile. Fill document number (and PAN details) first, or complete them
+                                    after upload — saving starts as soon as everything is ready.
+                                </Text>
+                            </View>
+                        ) : normalizedSelectedDocType ? (
+                            <View style={styles.verifyInfoCardMuted}>
+                                <MaterialCommunityIcons name="information-outline" size={22} color={colors.darkGray} />
+                                <Text style={styles.verifyInfoTextMuted}>
+                                    After you upload the image, we automatically save this document. No online registry check is required.
+                                </Text>
+                            </View>
+                        ) : null}
 
                         <Text style={styles.inputLabel}>Select Document Image</Text>
-                        <TouchableOpacity style={styles.uploadBox} onPress={pickDocument}>
+                        <TouchableOpacity style={[styles.uploadBox, fieldErrors.documentFile && styles.uploadBoxError]} onPress={pickDocument}>
                             <View style={styles.uploadIconContainer}>
                                 <MaterialCommunityIcons 
                                     name={uploadedFile || businessDocumentDraft.uploaded ? 'file-check-outline' : 'camera-plus-outline'} 
                                     size={26} 
-                                    color={uploadedFile || businessDocumentDraft.uploaded ? '#15803d' : colors.orange}
+                                    color={uploadedFile || businessDocumentDraft.uploaded ? '#15803d' : colors.primary}
                                 />
                             </View>
                             <Text style={styles.uploadTitle}>
@@ -238,12 +548,15 @@ const BusinessDocumentationView = () => {
                             </Text>
                             <Text style={styles.uploadSubtitle}>
                                 {uploadedFile
-                                    ? 'Image selected and ready to upload'
+                                    ? isSubmitting
+                                        ? 'Verification and save in progress…'
+                                        : 'We will verify (if applicable) and save automatically when details are complete'
                                     : businessDocumentDraft.uploaded
                                         ? 'Using your previously uploaded document'
-                                        : 'Image is required to submit business documents'}
+                                        : 'Pick an image — verify and save run automatically when details are filled'}
                             </Text>
                         </TouchableOpacity>
+                        {fieldErrors.documentFile ? <Text style={styles.fieldErrorText}>{fieldErrors.documentFile}</Text> : null}
 
                         {/* Upload Success Status */}
                         {(uploadedFile || businessDocumentDraft.uploaded) && (
@@ -261,6 +574,53 @@ const BusinessDocumentationView = () => {
                             </View>
                         )}
                     </View>
+                    ) : null}
+
+                    <Modal
+                        visible={showDocTypePicker}
+                        transparent
+                        animationType="fade"
+                        onRequestClose={() => setShowDocTypePicker(false)}
+                    >
+                        <Pressable style={styles.modalBackdrop} onPress={() => setShowDocTypePicker(false)}>
+                            <Pressable style={styles.modalSheet} onPress={(event) => event.stopPropagation()}>
+                                <View style={styles.modalHeader}>
+                                    <Text style={styles.modalTitle}>Business document type</Text>
+                                    <TouchableOpacity onPress={() => setShowDocTypePicker(false)} hitSlop={12}>
+                                        <Feather name="x" size={22} color={colors.darkGray} />
+                                    </TouchableOpacity>
+                                </View>
+                                <ScrollView keyboardShouldPersistTaps="handled" style={styles.modalList}>
+                                    {BUSINESS_DOC_UI_OPTIONS.map((opt) => {
+                                        const isActive = normalizedSelectedDocType === opt.title;
+                                        const onProfile = isBusinessDocTypeOnProfile(profileBusinessDocuments, opt.id);
+                                        return (
+                                            <TouchableOpacity
+                                                key={opt.id}
+                                                style={[styles.optionItem, isActive && styles.activeOption]}
+                                                activeOpacity={0.85}
+                                                onPress={() => handleSelectDocType(opt)}
+                                            >
+                                                <View style={styles.optionIconBox}>
+                                                    <MaterialCommunityIcons name={opt.icon as any} size={22} color={colors.darkGray} />
+                                                </View>
+                                                <View style={{ flex: 1 }}>
+                                                    <Text style={styles.optionTitle}>{opt.title}</Text>
+                                                    <Text style={styles.optionSubtitle}>{opt.subtitle}</Text>
+                                                </View>
+                                                {onProfile ? (
+                                                    <Text style={styles.onProfileBadge}>On file</Text>
+                                                ) : null}
+                                                {isActive ? (
+                                                    <MaterialCommunityIcons name="check-circle" size={22} color={colors.primary} />
+                                                ) : null}
+                                            </TouchableOpacity>
+                                        );
+                                    })}
+                                </ScrollView>
+                            </Pressable>
+                        </Pressable>
+                    </Modal>
 
                     {/* Support Card */}
                     <TouchableOpacity style={styles.supportCard}>
@@ -271,7 +631,7 @@ const BusinessDocumentationView = () => {
                             </Text>
                             <View style={styles.contactLink}>
                                 <Text style={styles.contactText}>Contact Support</Text>
-                                <Feather name="external-link" size={14} color={colors.orange} />
+                                <Feather name="external-link" size={14} color={colors.primary} />
                             </View>
                         </View>
                         <Image 
@@ -282,26 +642,40 @@ const BusinessDocumentationView = () => {
                 </View>
             </ScrollView>
 
-            {/* Footer */}
-            <View style={styles.footer}>
+            {submitStatus ? (
+                <View style={styles.statusBanner}>
+                    <ActivityIndicator size="small" color={colors.primary} />
+                    <Text style={styles.statusBannerText}>{submitStatus}</Text>
+                </View>
+            ) : null}
+
+            <ScreenFooter row>
                 <TouchableOpacity style={styles.draftButton}>
                     <Text style={styles.draftButtonText}>Back</Text>
                 </TouchableOpacity>
                 <TouchableOpacity 
                     style={styles.continueButton}
-                    onPress={handleContinue}
+                    onPress={() => {
+                        if (allBusinessDocsOnProfile && !isEditMode) {
+                            navigation.navigate('ShopDetails');
+                            return;
+                        }
+                        void handleContinue();
+                    }}
                     disabled={isSubmitting}
                 >
                     {isSubmitting ? (
                         <ActivityIndicator color={colors.white} />
                     ) : (
                         <>
-                            <Text style={styles.continueButtonText}>Continue</Text>
+                            <Text style={styles.continueButtonText}>
+                                {allBusinessDocsOnProfile && !isEditMode ? 'Continue to shop setup' : 'Continue'}
+                            </Text>
                             <MaterialCommunityIcons name="arrow-right" size={20} color={colors.white} />
                         </>
                     )}
                 </TouchableOpacity>
-            </View>
+            </ScreenFooter>
         </ScreenSafeArea>
     );
 };
@@ -320,7 +694,7 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     scrollContent: {
-        paddingBottom: 100,
+        paddingBottom: 24,
     },
     progressContainer: {
         paddingHorizontal: 20,
@@ -333,7 +707,7 @@ const styles = StyleSheet.create({
     },
     progressLabel: {
         fontSize: 14,
-        color: colors.orange,
+        color: colors.primary,
         fontWeight: '600',
     },
     stepLabel: {
@@ -347,7 +721,7 @@ const styles = StyleSheet.create({
     },
     progressBarFill: {
         height: 6,
-        backgroundColor: colors.orange,
+        backgroundColor: colors.primary,
         borderRadius: 3,
     },
     content: {
@@ -377,6 +751,28 @@ const styles = StyleSheet.create({
         color: colors.darkGray,
         marginLeft: 8,
     },
+    completeCard: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 12,
+        backgroundColor: '#DCFCE7',
+        borderRadius: 16,
+        padding: 16,
+        marginBottom: 20,
+        borderWidth: 1,
+        borderColor: '#86EFAC',
+    },
+    completeTitle: {
+        fontSize: 15,
+        fontWeight: '800',
+        color: '#15803d',
+        marginBottom: 4,
+    },
+    completeSubtitle: {
+        fontSize: 13,
+        lineHeight: 18,
+        color: '#166534',
+    },
     formCard: {
         backgroundColor: '#F3F4F6',
         borderRadius: 20,
@@ -393,10 +789,12 @@ const styles = StyleSheet.create({
     dropdown: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: '#D1D5DB',
+        backgroundColor: colors.white,
         borderRadius: 12,
-        padding: 12,
-        marginBottom: 20,
+        padding: 14,
+        marginBottom: 8,
+        borderWidth: 1,
+        borderColor: '#E5E7EB',
     },
     dropdownText: {
         flex: 1,
@@ -404,9 +802,75 @@ const styles = StyleSheet.create({
         color: colors.darkGray,
         fontWeight: '600',
     },
+    dropdownPlaceholder: {
+        color: colors.lightGray,
+        fontWeight: '500',
+    },
+    changeTypeHint: {
+        fontSize: 12,
+        color: colors.lightGray,
+        marginBottom: 16,
+    },
+    editHintCard: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 10,
+        backgroundColor: '#E0F2FE',
+        borderRadius: 12,
+        padding: 12,
+        marginBottom: 16,
+    },
+    editHintText: {
+        flex: 1,
+        fontSize: 13,
+        lineHeight: 18,
+        color: '#0369A1',
+    },
+    modalBackdrop: {
+        flex: 1,
+        backgroundColor: 'rgba(15, 23, 42, 0.45)',
+        justifyContent: 'flex-end',
+    },
+    modalSheet: {
+        backgroundColor: colors.white,
+        borderTopLeftRadius: 20,
+        borderTopRightRadius: 20,
+        maxHeight: '72%',
+        paddingBottom: 24,
+    },
+    modalHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 20,
+        paddingTop: 18,
+        paddingBottom: 12,
+        borderBottomWidth: 1,
+        borderBottomColor: '#E5E7EB',
+    },
+    modalTitle: {
+        fontSize: 17,
+        fontWeight: '700',
+        color: colors.black,
+    },
+    modalList: {
+        paddingHorizontal: 16,
+        paddingTop: 12,
+    },
+    onProfileBadge: {
+        fontSize: 10,
+        fontWeight: '700',
+        color: '#15803d',
+        backgroundColor: '#DCFCE7',
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+        borderRadius: 8,
+        marginRight: 8,
+        overflow: 'hidden',
+    },
     optionsList: {
-        marginBottom: 25,
-        gap: 12,
+        marginBottom: 20,
+        gap: 10,
     },
     optionItem: {
         flexDirection: 'row',
@@ -414,11 +878,12 @@ const styles = StyleSheet.create({
         backgroundColor: colors.white,
         borderRadius: 12,
         padding: 12,
+        marginBottom: 10,
         borderWidth: 1,
         borderColor: '#E5E7EB',
     },
     activeOption: {
-        borderColor: colors.orange,
+        borderColor: colors.primary,
     },
     optionIconBox: {
         width: 40,
@@ -453,6 +918,67 @@ const styles = StyleSheet.create({
         marginLeft: 10,
         fontSize: 16,
         color: colors.black,
+        fontWeight: '600',
+    },
+    inputError: {
+        borderColor: FORM_VALIDATION_COLORS.errorBorder,
+        borderWidth: 1,
+    },
+    uploadBoxError: {
+        borderColor: FORM_VALIDATION_COLORS.errorBorder,
+        borderWidth: 2,
+    },
+    fieldErrorText: {
+        color: FORM_VALIDATION_COLORS.errorText,
+        fontSize: 12,
+        marginTop: 6,
+        marginBottom: 4,
+        fontWeight: '600',
+    },
+    verifyInfoCard: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 10,
+        backgroundColor: '#E0F2FE',
+        borderRadius: 12,
+        padding: 12,
+        marginBottom: 16,
+    },
+    verifyInfoCardMuted: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 10,
+        backgroundColor: '#F3F4F6',
+        borderRadius: 12,
+        padding: 12,
+        marginBottom: 16,
+    },
+    verifyInfoText: {
+        flex: 1,
+        fontSize: 12,
+        lineHeight: 18,
+        color: '#0369A1',
+    },
+    verifyInfoTextMuted: {
+        flex: 1,
+        fontSize: 12,
+        lineHeight: 18,
+        color: colors.darkGray,
+    },
+    statusBanner: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        paddingHorizontal: 20,
+        paddingVertical: 10,
+        backgroundColor: '#F0F9FF',
+        borderTopWidth: 1,
+        borderTopColor: '#BAE6FD',
+    },
+    statusBannerText: {
+        flex: 1,
+        fontSize: 13,
+        color: '#0369A1',
         fontWeight: '600',
     },
     uploadBox: {
@@ -538,7 +1064,7 @@ const styles = StyleSheet.create({
     supportTitle: {
         fontSize: 16,
         fontWeight: 'bold',
-        color: colors.orange,
+        color: colors.primary,
         marginBottom: 6,
     },
     supportSubtitle: {
@@ -556,7 +1082,7 @@ const styles = StyleSheet.create({
     contactText: {
         fontSize: 13,
         fontWeight: 'bold',
-        color: colors.orange,
+        color: colors.primary,
     },
     supportMascot: {
         width: 80,
@@ -565,19 +1091,6 @@ const styles = StyleSheet.create({
         right: -10,
         bottom: -10,
         opacity: 0.1,
-    },
-    footer: {
-        position: 'absolute',
-        bottom: 0,
-        left: 0,
-        right: 0,
-        flexDirection: 'row',
-        paddingHorizontal: 20,
-        paddingVertical: 15,
-        backgroundColor: colors.white,
-        borderTopWidth: 1,
-        borderTopColor: '#F3F4F6',
-        justifyContent: 'space-between',
     },
     draftButton: {
         backgroundColor: '#F3F4F6',
@@ -593,7 +1106,7 @@ const styles = StyleSheet.create({
         color: colors.darkGray,
     },
     continueButton: {
-        backgroundColor: colors.orange,
+        backgroundColor: colors.primary,
         borderRadius: 30,
         paddingVertical: 15,
         paddingHorizontal: 25,

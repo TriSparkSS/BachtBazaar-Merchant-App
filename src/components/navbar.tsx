@@ -9,7 +9,7 @@ const Navbar = () => {
       {/* Top Bar / Header */}
       <View style={styles.header}>
         <View style={styles.locationSection}>
-          <MaterialCommunityIcons name="map-marker" size={24} color={colors.orange} />
+          <MaterialCommunityIcons name="map-marker" size={24} color={colors.primary} />
           <View>
             <Text style={styles.locationTitle}>Bacht Bazaar</Text>
             <View style={styles.locationSubRow}>

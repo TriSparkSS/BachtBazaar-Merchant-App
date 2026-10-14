@@ -13,16 +13,30 @@ import {
     Dimensions,
 } from 'react-native';
 import ScreenSafeArea from '../../../components/ScreenSafeArea';
+import DisplayableImage from '../../../components/DisplayableImage';
+import BrandingMediaPreview from '../../../components/BrandingMediaPreview';
+import { DEMO_PREMISE_PHOTO, DEMO_SHOP_BANNER, DEMO_SHOP_LOGO } from '../../../helpers/mediaPlaceholders';
+import { toAbsoluteMediaUrl } from '../../../helpers/mediaUrl';
+import ScreenFooter from '../../../components/ScreenFooter';
+import { useStickyFooterScrollPadding } from '../../../helpers/safeArea';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import Feather from 'react-native-vector-icons/Feather';
 import { colors, fonts } from '../../../helpers/styles';
 import ScreenHeader from '../../../components/ScreenHeader';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { pick, types, isErrorWithCode, errorCodes } from '@react-native-documents/picker';
 import { useAppContext } from '../../../context/AppContext';
+import { asLocalUploadImageFile } from '../../../services/apiClient';
 import { fetchShopHoursRequest, ShopOpeningHours, updateMerchantShopRequest, updateShopHoursRequest } from '../../../services/merchantApi';
 import { appAlert } from '../../../services/dialogService';
 import { validateImageUnderOneMb } from '../../../helpers/fileValidation';
+import {
+    clearFieldError,
+    formatMissingFieldsAlert,
+    FORM_VALIDATION_COLORS,
+    validateFieldChecks,
+} from '../../../helpers/formValidationUtils';
+import { isShopBusinessAddressComplete } from '../../../helpers/addressUtils';
 
 const { width } = Dimensions.get('window');
 
@@ -37,6 +51,18 @@ const DAY_ORDER: Array<{ key: DayKey; label: string }> = [
     { key: 'saturday', label: 'Saturday' },
     { key: 'sunday', label: 'Sunday' },
 ];
+
+const FINALIZE_FIELD_LABELS: Record<string, string> = {
+    shopName: 'Shop name',
+    categoryId: 'Category',
+    businessAddress: 'Business address',
+    city: 'City',
+    phone: 'Phone number',
+    description: 'Store description',
+    logo: 'Shop logo',
+    banner: 'Shop banner',
+    storeFront: 'Business premise photo',
+};
 
 const DEFAULT_OPENING_HOURS: ShopOpeningHours = {
     monday: { open: '09:00', close: '21:00', isClosed: false },
@@ -73,16 +99,66 @@ const FinalizingDetailsView = () => {
     const navigation = useNavigation<any>();
     const { authToken, merchant, shopDraft, storeBrandingDraft, saveStoreBrandingDraft, updateMerchant } = useAppContext();
 
-    const [logo, setLogo] = useState<any>(storeBrandingDraft.logo);
-    const [banner, setBanner] = useState<any>(storeBrandingDraft.banner);
+    const [logo, setLogo] = useState<any>(
+        storeBrandingDraft.logo?.uri ? storeBrandingDraft.logo : storeBrandingDraft.logoUrl ? { uri: storeBrandingDraft.logoUrl } : null,
+    );
+    const [banner, setBanner] = useState<any>(
+        storeBrandingDraft.banner?.uri ? storeBrandingDraft.banner : storeBrandingDraft.bannerUrl ? { uri: storeBrandingDraft.bannerUrl } : null,
+    );
+    const [storeFront, setStoreFront] = useState<any>(
+        storeBrandingDraft.storeFrontImage?.uri
+            ? storeBrandingDraft.storeFrontImage
+            : storeBrandingDraft.storeFrontUrl
+              ? { uri: storeBrandingDraft.storeFrontUrl }
+              : null,
+    );
     const [description, setDescription] = useState(storeBrandingDraft.description);
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const scrollBottomPadding = useStickyFooterScrollPadding();
     const [openingHours, setOpeningHours] = useState<ShopOpeningHours>(DEFAULT_OPENING_HOURS);
     const [loadingHours, setLoadingHours] = useState(false);
     const [isEditingHours, setIsEditingHours] = useState(false);
     const [isSavingHours, setIsSavingHours] = useState(false);
+    const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+    const [showValidationBanner, setShowValidationBanner] = useState(false);
     const hasExistingLogo = Boolean(storeBrandingDraft.logoUploaded);
     const hasExistingBanner = Boolean(storeBrandingDraft.bannerUploaded);
+    const hasExistingStoreFront = Boolean(storeBrandingDraft.storeFrontUploaded);
+
+    useFocusEffect(
+        React.useCallback(() => {
+            if (storeBrandingDraft.logoUrl) {
+                setLogo({ uri: storeBrandingDraft.logoUrl });
+            } else if (storeBrandingDraft.logo?.uri) {
+                setLogo(storeBrandingDraft.logo);
+            }
+            if (storeBrandingDraft.bannerUrl) {
+                setBanner({ uri: storeBrandingDraft.bannerUrl });
+            } else if (storeBrandingDraft.banner?.uri) {
+                setBanner(storeBrandingDraft.banner);
+            }
+            const nextStoreFront =
+                storeBrandingDraft.storeFrontImage?.uri
+                    ? storeBrandingDraft.storeFrontImage
+                    : storeBrandingDraft.storeFrontUrl
+                      ? { uri: storeBrandingDraft.storeFrontUrl }
+                      : null;
+            if (nextStoreFront?.uri) {
+                setStoreFront(nextStoreFront);
+            }
+            if (storeBrandingDraft.description) {
+                setDescription(storeBrandingDraft.description);
+            }
+        }, [
+            storeBrandingDraft.logo,
+            storeBrandingDraft.logoUrl,
+            storeBrandingDraft.banner,
+            storeBrandingDraft.bannerUrl,
+            storeBrandingDraft.storeFrontImage,
+            storeBrandingDraft.storeFrontUrl,
+            storeBrandingDraft.description,
+        ]),
+    );
 
     useEffect(() => {
         const loadHours = async () => {
@@ -163,6 +239,7 @@ const FinalizingDetailsView = () => {
             }
             setLogo(normalizedFile);
             saveStoreBrandingDraft({ logo: normalizedFile });
+            setFieldErrors((prev) => clearFieldError(prev, 'logo'));
         } catch (err) {
             if (isErrorWithCode(err) && err.code === errorCodes.OPERATION_CANCELED) {
                 // Cancelled
@@ -184,6 +261,7 @@ const FinalizingDetailsView = () => {
             }
             setBanner(normalizedFile);
             saveStoreBrandingDraft({ banner: normalizedFile });
+            setFieldErrors((prev) => clearFieldError(prev, 'banner'));
         } catch (err) {
             if (isErrorWithCode(err) && err.code === errorCodes.OPERATION_CANCELED) {
                 // Cancelled
@@ -202,27 +280,47 @@ const FinalizingDetailsView = () => {
         const normalizedDescription = description.trim();
         const logoUri = (logo as any)?.uri;
         const bannerUri = (banner as any)?.uri;
+        const storeFrontUri = (storeFront as any)?.uri;
         const fallbackPhone = shopDraft.phone || merchant?.phone || '';
         const hasLogo = Boolean(logoUri) || hasExistingLogo;
         const hasBanner = Boolean(bannerUri) || hasExistingBanner;
+        const hasStoreFront = Boolean(storeFrontUri) || hasExistingStoreFront;
 
-        if (
-            !shopDraft.shopName ||
-            !shopDraft.categoryId ||
-            !shopDraft.address ||
-            !shopDraft.city ||
-            !fallbackPhone ||
-            !normalizedDescription ||
-            !hasLogo ||
-            !hasBanner
-        ) {
-            appAlert('Incomplete details', 'Please complete shop details, description, logo image and banner image.');
+        const normalizedPhone = String(fallbackPhone).replace(/\D/g, '').slice(-10);
+        const validation = validateFieldChecks([
+            { key: 'shopName', label: 'Shop name', valid: Boolean(shopDraft.shopName?.trim()) },
+            { key: 'categoryId', label: 'Category', valid: Boolean(shopDraft.categoryId) },
+            {
+                key: 'businessAddress',
+                label: 'Business address',
+                valid: isShopBusinessAddressComplete(shopDraft),
+            },
+            { key: 'city', label: 'City', valid: Boolean(shopDraft.city?.trim()) },
+            {
+                key: 'phone',
+                label: 'Phone number',
+                valid: normalizedPhone.length === 10,
+                message: 'Phone number must be 10 digits',
+            },
+            { key: 'description', label: 'Store description', valid: Boolean(normalizedDescription) },
+            { key: 'logo', label: 'Shop logo', valid: hasLogo },
+            { key: 'banner', label: 'Shop banner', valid: hasBanner },
+            { key: 'storeFront', label: 'Business premise photo', valid: hasStoreFront },
+        ]);
+
+        if (!validation.isValid) {
+            setFieldErrors(validation.errors);
+            setShowValidationBanner(true);
+            appAlert('Incomplete details', formatMissingFieldsAlert(validation.missingLabels));
             return;
         }
 
+        setFieldErrors({});
+        setShowValidationBanner(false);
+
         try {
             setIsSubmitting(true);
-            await saveStoreBrandingDraft({ logo, banner, description: normalizedDescription });
+            await saveStoreBrandingDraft({ logo, banner, storeFrontImage: storeFront, description: normalizedDescription });
 
             const response = await updateMerchantShopRequest({
                 token: authToken,
@@ -235,8 +333,9 @@ const FinalizingDetailsView = () => {
                 description: normalizedDescription,
                 latitude: shopDraft.latitude,
                 longitude: shopDraft.longitude,
-                logoImage: logo,
-                shopBannerImage: banner,
+                logoImage: asLocalUploadImageFile(logo),
+                shopBannerImage: asLocalUploadImageFile(banner),
+                storeFrontImage: asLocalUploadImageFile(storeFront),
             });
 
             const isHoursSaved = await saveOpeningHours();
@@ -286,7 +385,7 @@ const FinalizingDetailsView = () => {
                     }));
                 }}
             >
-                <Text style={[styles.statusText, { color: openingHours[dayKey].isClosed ? colors.lightGray : colors.orange }]}>
+                <Text style={[styles.statusText, { color: openingHours[dayKey].isClosed ? colors.lightGray : colors.primary }]}>
                     {openingHours[dayKey].isClosed ? 'Closed' : 'Open'}
                 </Text>
             </TouchableOpacity>
@@ -332,11 +431,14 @@ const FinalizingDetailsView = () => {
     );
 
     return (
-        <ScreenSafeArea style={styles.container}>
+        <ScreenSafeArea style={styles.container} edges={['top']}>
             {/* Header */}
             <ScreenHeader title="Store Setup" />
 
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+            <ScrollView
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}
+            >
                 {/* Progress Bar Section */}
                 <View style={styles.progressContainer}>
                     <View style={styles.progressTextRow}>
@@ -355,13 +457,48 @@ const FinalizingDetailsView = () => {
                         Help customers recognize your brand by uploading your visual identity and setting your availability.
                     </Text>
 
+                    {showValidationBanner && Object.keys(fieldErrors).length > 0 ? (
+                        <View style={styles.validationBanner}>
+                            <MaterialCommunityIcons name="alert-circle-outline" size={20} color={FORM_VALIDATION_COLORS.errorText} />
+                            <Text style={styles.validationBannerText}>
+                                {formatMissingFieldsAlert(
+                                    Object.keys(fieldErrors).map((key) => FINALIZE_FIELD_LABELS[key] || key),
+                                )}
+                            </Text>
+                        </View>
+                    ) : null}
+
+                    {(fieldErrors.shopName ||
+                        fieldErrors.categoryId ||
+                        fieldErrors.businessAddress ||
+                        fieldErrors.city ||
+                        fieldErrors.phone) ? (
+                        <View style={[styles.sectionCard, styles.shopDraftErrorCard]}>
+                            <Text style={styles.shopDraftErrorTitle}>Shop details incomplete</Text>
+                            <Text style={styles.shopDraftErrorSub}>
+                                Go back to Shop Details and fill in the highlighted items.
+                            </Text>
+                            {fieldErrors.shopName ? <Text style={styles.fieldErrorText}>• Shop name</Text> : null}
+                            {fieldErrors.categoryId ? <Text style={styles.fieldErrorText}>• Category</Text> : null}
+                            {fieldErrors.businessAddress ? <Text style={styles.fieldErrorText}>• Business address</Text> : null}
+                            {fieldErrors.city ? <Text style={styles.fieldErrorText}>• City</Text> : null}
+                            {fieldErrors.phone ? <Text style={styles.fieldErrorText}>• Phone number</Text> : null}
+                            <TouchableOpacity
+                                style={styles.fixShopBtn}
+                                onPress={() => navigation.navigate('ShopDetails')}
+                            >
+                                <Text style={styles.fixShopBtnText}>Edit shop details</Text>
+                            </TouchableOpacity>
+                        </View>
+                    ) : null}
+
                     {/* Logo Upload Section */}
-                    <View style={styles.sectionCard}>
+                    <View style={[styles.sectionCard, fieldErrors.logo && styles.sectionCardError]}>
                         <Text style={styles.sectionLabel}>Upload Shop Logo</Text>
                         <View style={styles.logoContainer}>
                             <View style={styles.logoCircle}>
-                                {logo ? (
-                                    <Image source={{ uri: logo.uri }} style={styles.logoImage} />
+                                {logo?.uri ? (
+                                    <DisplayableImage uri={toAbsoluteMediaUrl(logo.uri)} style={styles.logoImage} resizeMode="cover" />
                                 ) : (
                                     <Image 
                                         source={{ uri: 'https://cdn-icons-png.flaticon.com/512/3135/3135715.png' }} 
@@ -378,22 +515,81 @@ const FinalizingDetailsView = () => {
                                 <Text style={styles.uploadButtonText}>{hasExistingLogo ? 'Change logo' : 'Upload logo here'}</Text>
                             </TouchableOpacity>
                         </View>
+                        {fieldErrors.logo ? <Text style={styles.fieldErrorText}>{fieldErrors.logo}</Text> : null}
                     </View>
 
+                    {!hasExistingStoreFront ? (
+                        <View style={[styles.sectionCard, { marginTop: 20 }, fieldErrors.storeFront && styles.sectionCardError]}>
+                            <Text style={styles.sectionLabel}>Business Premise Photo</Text>
+                            <TouchableOpacity
+                                style={[styles.bannerUploadBox, fieldErrors.storeFront && styles.uploadBoxError]}
+                                onPress={() => navigation.navigate('StoreFrontPhoto')}
+                            >
+                                {storeFront?.uri ? (
+                                    <BrandingMediaPreview
+                                        uri={storeFront.uri}
+                                        demoSource={DEMO_PREMISE_PHOTO}
+                                        imageStyle={styles.bannerImage}
+                                        containerStyle={styles.bannerImage}
+                                        demoCaption="Sample shop front"
+                                    />
+                                ) : (
+                                    <BrandingMediaPreview
+                                        demoSource={DEMO_PREMISE_PHOTO}
+                                        imageStyle={styles.bannerImage}
+                                        containerStyle={styles.bannerImage}
+                                        demoCaption="Tap to capture your shop front"
+                                    />
+                                )}
+                            </TouchableOpacity>
+                            <Text style={[styles.uploadHint, { textAlign: 'center', marginTop: 10 }]}>
+                                Captured with GPS location from your shop front
+                            </Text>
+                            {fieldErrors.storeFront ? <Text style={styles.fieldErrorText}>{fieldErrors.storeFront}</Text> : null}
+                        </View>
+                    ) : hasExistingStoreFront ? (
+                        <View style={[styles.sectionCard, { marginTop: 20 }]}>
+                            <Text style={styles.sectionLabel}>Business Premise Photo</Text>
+                            <View style={styles.bannerUploadBox}>
+                                <BrandingMediaPreview
+                                    uri={storeFront?.uri}
+                                    demoSource={DEMO_PREMISE_PHOTO}
+                                    imageStyle={styles.bannerImage}
+                                    containerStyle={styles.bannerImage}
+                                    demoCaption={
+                                        storeFront?.uri ? 'Premise photo on profile' : 'Sample preview — photo saved on server'
+                                    }
+                                />
+                            </View>
+                            <Text style={[styles.uploadHint, { textAlign: 'center', marginTop: 10, color: '#15803d' }]}>
+                                Premise photo already on your profile
+                            </Text>
+                        </View>
+                    ) : null}
+
                     {/* Banner Upload Section */}
-                    <View style={[styles.sectionCard, { marginTop: 20 }]}>
+                    <View style={[styles.sectionCard, { marginTop: 20 }, fieldErrors.banner && styles.sectionCardError]}>
                         <Text style={styles.sectionLabel}>Upload Shop Banner</Text>
-                        <TouchableOpacity style={styles.bannerUploadBox} onPress={pickBanner}>
-                            {banner ? (
-                                <Image source={{ uri: banner.uri }} style={styles.bannerImage} />
+                        <TouchableOpacity style={[styles.bannerUploadBox, fieldErrors.banner && styles.uploadBoxError]} onPress={pickBanner}>
+                            {banner?.uri ? (
+                                <BrandingMediaPreview
+                                    uri={banner.uri}
+                                    demoSource={DEMO_SHOP_BANNER}
+                                    imageStyle={styles.bannerImage}
+                                    containerStyle={styles.bannerImage}
+                                    demoCaption="Sample banner"
+                                />
                             ) : (
-                                <View style={styles.bannerPlaceholder}>
-                                    <MaterialCommunityIcons name="image-outline" size={32} color={colors.orange} />
-                                    <Text style={styles.bannerPlaceholderText}>{hasExistingBanner ? 'BANNER ALREADY UPLOADED' : 'ADD BANNER'}</Text>
-                                </View>
+                                <BrandingMediaPreview
+                                    demoSource={DEMO_SHOP_BANNER}
+                                    imageStyle={styles.bannerImage}
+                                    containerStyle={styles.bannerImage}
+                                    demoCaption={hasExistingBanner ? 'Banner on profile' : 'Tap to add banner'}
+                                />
                             )}
                         </TouchableOpacity>
                         <Text style={[styles.uploadHint, { textAlign: 'center', marginTop: 10 }]}>Recommended: 1200×400px</Text>
+                        {fieldErrors.banner ? <Text style={styles.fieldErrorText}>{fieldErrors.banner}</Text> : null}
 
                         <View style={styles.divider} />
 
@@ -461,9 +657,9 @@ const FinalizingDetailsView = () => {
                     </View>
 
                     {/* Store Description Section */}
-                    <View style={styles.descriptionCard}>
+                    <View style={[styles.descriptionCard, fieldErrors.description && styles.sectionCardError]}>
                         <Text style={styles.sectionLabel}>Store Description</Text>
-                        <View style={styles.descInputBox}>
+                        <View style={[styles.descInputBox, fieldErrors.description && styles.descInputBoxError]}>
                             <TextInput 
                                 style={styles.descInput} 
                                 placeholder="Tell your customers about your shop, the products you sell, and your brand story..."
@@ -472,14 +668,18 @@ const FinalizingDetailsView = () => {
                                 onChangeText={(value) => {
                                     setDescription(value);
                                     saveStoreBrandingDraft({ description: value });
+                                    if (value.trim()) {
+                                        setFieldErrors((prev) => clearFieldError(prev, 'description'));
+                                    }
                                 }}
                             />
                         </View>
+                        {fieldErrors.description ? <Text style={styles.fieldErrorText}>{fieldErrors.description}</Text> : null}
                     </View>
 
                     {/* Opening Hours Section */}
                     <View style={styles.hoursHeader}>
-                        <Feather name="clock" size={18} color={colors.orange} />
+                        <Feather name="clock" size={18} color={colors.primary} />
                         <Text style={styles.hoursHeaderText}>Opening Hours</Text>
                     </View>
                     <View style={styles.hoursTable}>
@@ -491,7 +691,7 @@ const FinalizingDetailsView = () => {
                         </View>
                         {loadingHours ? (
                             <View style={styles.hoursLoading}>
-                                <ActivityIndicator color={colors.orange} />
+                                <ActivityIndicator color={colors.primary} />
                             </View>
                         ) : (
                             DAY_ORDER.map((item) => <OpeningHoursRow key={item.key} dayKey={item.key} day={item.label} />)
@@ -511,7 +711,7 @@ const FinalizingDetailsView = () => {
                             }}
                             disabled={isSavingHours || loadingHours}
                         >
-                            <MaterialCommunityIcons name="calendar-edit" size={16} color={colors.orange} />
+                            <MaterialCommunityIcons name="calendar-edit" size={16} color={colors.primary} />
                             <Text style={styles.editHoursText}>
                                 {isSavingHours ? 'Saving...' : isEditingHours ? 'Save Opening Hours' : 'Edit Opening Hours'}
                             </Text>
@@ -525,19 +725,17 @@ const FinalizingDetailsView = () => {
                             <Text style={styles.supportSub}>Connect with our merchant support team to understand the verification process better.</Text>
                             <TouchableOpacity style={styles.contactBtn}>
                                 <Text style={styles.contactBtnText}>Contact Support</Text>
-                                <Feather name="external-link" size={14} color={colors.orange} />
+                                <Feather name="external-link" size={14} color={colors.primary} />
                             </TouchableOpacity>
                         </View>
                         <View style={styles.supportMascot}>
-                             <MaterialCommunityIcons name="headset" size={40} color={colors.orange} style={{ opacity: 0.2 }} />
+                             <MaterialCommunityIcons name="headset" size={40} color={colors.primary} style={{ opacity: 0.2 }} />
                         </View>
                     </View>
-
-                    <View style={{ height: 120 }} />
                 </View>
             </ScrollView>
 
-            <View style={styles.footer}>
+            <ScreenFooter>
                 <TouchableOpacity 
                     style={styles.finishBtn}
                     onPress={handleFinishSetup}
@@ -550,7 +748,7 @@ const FinalizingDetailsView = () => {
                     )}
                 </TouchableOpacity>
                 <Text style={styles.termsText}>By finishing, you agree to our Merchant Terms of Service</Text>
-            </View>
+            </ScreenFooter>
         </ScreenSafeArea>
     );
 };
@@ -576,7 +774,7 @@ const styles = StyleSheet.create({
     },
     progressLabel: {
         fontSize: 14,
-        color: colors.orange,
+        color: colors.primary,
         fontWeight: '600',
     },
     stepLabel: {
@@ -590,7 +788,7 @@ const styles = StyleSheet.create({
     },
     progressBarFill: {
         height: 6,
-        backgroundColor: colors.orange,
+        backgroundColor: colors.primary,
         borderRadius: 3,
     },
     content: {
@@ -781,6 +979,72 @@ const styles = StyleSheet.create({
         marginTop: 25,
         marginBottom: 25,
     },
+    validationBanner: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 8,
+        backgroundColor: FORM_VALIDATION_COLORS.errorBannerBg,
+        borderWidth: 1,
+        borderColor: FORM_VALIDATION_COLORS.errorBannerBorder,
+        borderRadius: 12,
+        padding: 12,
+        marginBottom: 16,
+    },
+    validationBannerText: {
+        flex: 1,
+        fontSize: 13,
+        color: FORM_VALIDATION_COLORS.errorText,
+        lineHeight: 18,
+        fontWeight: '600',
+    },
+    shopDraftErrorCard: {
+        borderColor: FORM_VALIDATION_COLORS.errorBorder,
+        borderWidth: 1,
+        backgroundColor: '#FFF7F7',
+        marginBottom: 16,
+    },
+    shopDraftErrorTitle: {
+        fontSize: 15,
+        fontWeight: '700',
+        color: FORM_VALIDATION_COLORS.errorText,
+        marginBottom: 4,
+    },
+    shopDraftErrorSub: {
+        fontSize: 13,
+        color: '#64748B',
+        marginBottom: 8,
+    },
+    fixShopBtn: {
+        alignSelf: 'flex-start',
+        marginTop: 8,
+        paddingVertical: 8,
+        paddingHorizontal: 12,
+        borderRadius: 8,
+        backgroundColor: '#EFF6FF',
+    },
+    fixShopBtnText: {
+        color: colors.primary,
+        fontWeight: '700',
+        fontSize: 13,
+    },
+    sectionCardError: {
+        borderWidth: 1,
+        borderColor: FORM_VALIDATION_COLORS.errorBorder,
+    },
+    uploadBoxError: {
+        borderWidth: 2,
+        borderColor: FORM_VALIDATION_COLORS.errorBorder,
+    },
+    descInputBoxError: {
+        borderWidth: 1,
+        borderColor: FORM_VALIDATION_COLORS.errorBorder,
+    },
+    fieldErrorText: {
+        color: FORM_VALIDATION_COLORS.errorText,
+        fontSize: 12,
+        marginTop: 6,
+        fontWeight: '600',
+    },
     descInputBox: {
         backgroundColor: '#E5E7EB60',
         borderRadius: 12,
@@ -880,7 +1144,7 @@ const styles = StyleSheet.create({
     editHoursText: {
         fontSize: 13,
         fontWeight: '700',
-        color: colors.orange,
+        color: colors.primary,
     },
     docsSummaryHeader: {
         flexDirection: 'row',
@@ -941,7 +1205,7 @@ const styles = StyleSheet.create({
     supportTitle: {
         fontSize: 15,
         fontWeight: 'bold',
-        color: colors.orange,
+        color: colors.primary,
         marginBottom: 6,
     },
     supportSub: {
@@ -958,31 +1222,19 @@ const styles = StyleSheet.create({
     contactBtnText: {
         fontSize: 13,
         fontWeight: 'bold',
-        color: colors.orange,
+        color: colors.primary,
     },
     supportMascot: {
         justifyContent: 'center',
         marginLeft: 10,
     },
-    footer: {
-        position: 'absolute',
-        bottom: 0,
-        left: 0,
-        right: 0,
-        backgroundColor: colors.white,
-        paddingHorizontal: 25,
-        paddingBottom: 25,
-        paddingTop: 15,
-        borderTopWidth: 1,
-        borderTopColor: '#F1F5F9',
-    },
     finishBtn: {
-        backgroundColor: colors.orange,
+        backgroundColor: colors.primary,
         height: 56,
         borderRadius: 28,
         alignItems: 'center',
         justifyContent: 'center',
-        shadowColor: colors.orange,
+        shadowColor: colors.primary,
         shadowOffset: { width: 0, height: 4 },
         shadowOpacity: 0.3,
         shadowRadius: 8,

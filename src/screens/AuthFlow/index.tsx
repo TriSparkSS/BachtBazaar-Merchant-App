@@ -10,6 +10,8 @@ import BusinessDocumentation from './MerchantOnBoarding/BusinessDocumentationVie
 import ShopDetails from './MerchantOnBoarding/ShopDetailsView';
 import FinalizingDetails from './MerchantOnBoarding/FinalizingDetailsView';
 import MapPicker from './MerchantOnBoarding/MapPickerView';
+import BusinessAddress from './MerchantOnBoarding/BusinessAddressScreen';
+import StoreFrontPhoto from './MerchantOnBoarding/StoreFrontPhotoScreen';
 
 export default {
 	Splash,
@@ -24,4 +26,6 @@ export default {
 	ShopDetails,
 	FinalizingDetails,
 	MapPicker,
+	BusinessAddress,
+	StoreFrontPhoto,
 };

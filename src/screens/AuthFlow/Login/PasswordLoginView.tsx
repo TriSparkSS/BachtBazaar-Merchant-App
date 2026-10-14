@@ -7,6 +7,7 @@ import { useNavigation, useRoute, CommonActions } from '@react-navigation/native
 import SuccessModal from '../../../components/SuccessModal';
 import { navigationRef } from '../../../navigation';
 import ScreenSafeArea from '../../../components/ScreenSafeArea';
+import { useSafeBottomPadding } from '../../../helpers/safeArea';
 
 /** Defer navigation until after Modal close / layout (avoids failed transitions). */
 const afterModalNavigate = (go: () => void) => {
@@ -19,16 +20,16 @@ const afterModalNavigate = (go: () => void) => {
 import CallIcon from '../../../assets/icons/call.svg';
 import DownArrowIcon from '../../../assets/icons/down-arrow.svg';
 import { ScreenBackButton } from '../../../components/ScreenHeader';
-import { loginWithPasswordRequest, requestLoginOtp } from '../../../services/authApi';
+import { formatPhoneForDisplay, loginWithPasswordRequest, requestLoginOtp } from '../../../services/authApi';
 import { useAppContext } from '../../../context/AppContext';
-import { sendPhoneOtp } from '../../../services/firebasePhoneAuth';
 import { appAlert } from '../../../services/dialogService';
+import { handleMerchantLoginSession } from '../../../helpers/authLoginNavigation';
 
 const PasswordLoginView = () => {
     const navigation = useNavigation<any>();
     const route = useRoute<any>();
     const { phoneNumber } = route.params || {};
-    const { setSession } = useAppContext();
+    const { setSession, clearSession } = useAppContext();
 
     const phoneDisplay = phoneNumber || '••••• •••••';
 
@@ -36,6 +37,7 @@ const PasswordLoginView = () => {
     const [showPassword, setShowPassword] = useState(false);
     const [showSuccess, setShowSuccess] = useState(false);
     const [isLoggingIn, setIsLoggingIn] = useState(false);
+    const scrollBottomPadding = useSafeBottomPadding(40);
     const [isSendingForgotOtp, setIsSendingForgotOtp] = useState(false);
 
     // Requirement checks (Simulated)
@@ -58,19 +60,11 @@ const PasswordLoginView = () => {
             setIsLoggingIn(true);
             const response = await loginWithPasswordRequest(phoneNumber, password);
             const sessionStatus = await setSession(response.token, response.merchant);
-            if (sessionStatus.isComplete) {
-                if (!navigationRef.isReady()) {
-                    return;
-                }
-                navigationRef.dispatch(
-                    CommonActions.reset({
-                        index: 0,
-                        routes: [{ name: 'MainStack' }],
-                    })
-                );
-                return;
-            }
-            setShowSuccess(true);
+            await handleMerchantLoginSession({
+                sessionStatus,
+                clearSession,
+                onIncompleteSetup: () => setShowSuccess(true),
+            });
         } catch (error: any) {
             appAlert('Login failed', error?.message || 'Unable to log in with password.');
         } finally {
@@ -92,9 +86,8 @@ const PasswordLoginView = () => {
                 return;
             }
 
-            const formattedPhoneNumber = await sendPhoneOtp(phoneNumber);
             navigation.navigate('VerifyOTP', {
-                phoneNumber: formattedPhoneNumber,
+                phoneNumber: formatPhoneForDisplay(phoneNumber),
                 rawPhoneNumber: phoneNumber,
                 flow: 'forgot',
             });
@@ -106,8 +99,8 @@ const PasswordLoginView = () => {
     };
 
     return (
-        <ScreenSafeArea style={styles.container}>
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+        <ScreenSafeArea style={styles.container} edges={['top']}>
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}>
                 {/* Back Button */}
                 <ScreenBackButton style={styles.backButton} />
 
@@ -250,7 +243,6 @@ const styles = StyleSheet.create({
         backgroundColor: '#F9FAFB',
     },
     scrollContent: {
-        paddingBottom: 40,
         alignItems: 'center',
     },
     backButton: {
@@ -271,7 +263,7 @@ const styles = StyleSheet.create({
     brandName: {
         fontSize: 24,
         fontWeight: 'bold',
-        color: colors.orange,
+        color: colors.primary,
     },
     tagline: {
         fontSize: 14,
@@ -394,7 +386,7 @@ const styles = StyleSheet.create({
         fontWeight: '700',
     },
     primaryButton: {
-        backgroundColor: colors.orange,
+        backgroundColor: colors.primary,
         borderRadius: 30,
         height: 56,
         width: screenWidth * 0.9,
@@ -418,6 +410,6 @@ const styles = StyleSheet.create({
     forgotPasswordText: {
         fontSize: 14,
         fontWeight: '700',
-        color: colors.orange,
+        color: colors.primary,
     },
 });

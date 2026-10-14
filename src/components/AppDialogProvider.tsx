@@ -1,5 +1,5 @@
 import React, { PropsWithChildren, useEffect, useMemo, useState } from 'react';
-import { Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { InteractionManager, Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { colors } from '../helpers/styles';
 import { AppDialogPayload, setAppDialogHandler } from '../services/dialogService';
@@ -13,7 +13,7 @@ const getDialogTone = (title: string) => {
     return { icon: 'alert-circle', accent: '#DC2626', bg: '#FEF2F2' };
   }
   if (value.includes('logout') || value.includes('hold on') || value.includes('confirm')) {
-    return { icon: 'help-circle', accent: colors.orange, bg: '#EFF6FF' };
+    return { icon: 'help-circle', accent: colors.primary, bg: '#EFF6FF' };
   }
   return { icon: 'information', accent: '#0EA5E9', bg: '#EFF6FF' };
 };
@@ -31,8 +31,11 @@ const AppDialogProvider = ({ children }: PropsWithChildren) => {
 
   const closeAndRun = (onPress?: () => void) => {
     setDialog(null);
-    requestAnimationFrame(() => {
-      onPress?.();
+    if (!onPress) {
+      return;
+    }
+    InteractionManager.runAfterInteractions(() => {
+      onPress();
     });
   };
 
@@ -130,7 +133,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   primaryBtn: {
-    backgroundColor: colors.orange,
+    backgroundColor: colors.primary,
   },
   cancelBtn: {
     backgroundColor: '#F8FAFC',

@@ -1,5 +1,6 @@
-import React, { useRef, useState, useCallback } from 'react';
+import React, { useRef, useState, useCallback, useEffect } from 'react';
 import {
+  Alert,
   Dimensions,
   Image,
   Modal,
@@ -19,20 +20,33 @@ import Slider from '@react-native-community/slider';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { ScreenBackButton } from '../../../../components/ScreenHeader';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import { launchImageLibrary } from 'react-native-image-picker';
+import { pickOfferSquareImageOrNull } from '../../../../helpers/pickOfferSquareImage';
 import { validateImageUnderOneMb } from '../../../../helpers/fileValidation';
 import { appAlert } from '../../../../services/dialogService';
+import { resolveDisplayableImageUri } from '../../../../helpers/resolveDisplayableImageUri';
+import { computeCanvasSize, getImageDimensions } from '../../../../helpers/templateCanvasUtils';
+import { QR_BACKGROUND_PRESETS, isQrBackgroundTransparent, resolveQrSvgBackground } from '../../../../helpers/qrDesign';
+import {
+  computeQrRenderSize,
+  computeQrSliderMax,
+  computeRecommendedQrSize,
+  QR_DISPLAY_ERROR_CORRECTION,
+  QR_EXPORT_CAPTURE_SCALE,
+  QR_SCAN_QUIET_ZONE,
+} from '../../../../helpers/qrScanUtils';
 import ViewShot from 'react-native-view-shot';
+import QRCode from 'react-native-qrcode-svg';
 
-const { width } = Dimensions.get('window');
+const { width, height: screenHeight } = Dimensions.get('window');
 
-const CANVAS_W = width - 32;
-const CANVAS_H = Math.round(CANVAS_W * 0.56);
+const MAX_CANVAS_W = width - 32;
+const MAX_CANVAS_H = Math.round(screenHeight * 0.42);
+const FALLBACK_CANVAS_H = Math.round(MAX_CANVAS_W * 0.56);
 
 const clamp = (n: number, min: number, max: number) =>
   Math.max(min, Math.min(max, n));
 
-type LayerType = 'text' | 'image' | 'shape' | 'sticker';
+type LayerType = 'text' | 'image' | 'shape' | 'sticker' | 'qr';
 
 type EditorLayer = {
   id: string;
@@ -41,6 +55,7 @@ type EditorLayer = {
   uri?: string;
   icon?: string;
   shape?: 'rect' | 'circle';
+  qrValue?: string;
   x: number;
   y: number;
   size: number;
@@ -96,6 +111,8 @@ type PanelTab = 'add' | 'layer' | 'style';
 type DraggableLayerProps = {
   layer: EditorLayer;
   isActive: boolean;
+  canvasWidth: number;
+  canvasHeight: number;
   onSelect: (id: string) => void;
   onMove: (id: string, x: number, y: number) => void;
   onMoveEnd: (id: string, x: number, y: number) => void;
@@ -107,6 +124,8 @@ type DraggableLayerProps = {
 const DraggableLayer = ({
   layer,
   isActive,
+  canvasWidth,
+  canvasHeight,
   onSelect,
   onMove,
   onMoveEnd,
@@ -116,6 +135,8 @@ const DraggableLayer = ({
 }: DraggableLayerProps) => {
   const startPos = useRef({ x: layer.x, y: layer.y });
   const isDragging = useRef(false);
+  const canvasSizeRef = useRef({ w: canvasWidth, h: canvasHeight });
+  canvasSizeRef.current = { w: canvasWidth, h: canvasHeight };
 
   const panResponder = useRef(
     PanResponder.create({
@@ -132,8 +153,9 @@ const DraggableLayer = ({
       onPanResponderMove: (_, g) => {
         if (layer.locked) return;
         isDragging.current = true;
-        const dxPct = (g.dx / CANVAS_W) * 100;
-        const dyPct = (g.dy / CANVAS_H) * 100;
+        const { w, h } = canvasSizeRef.current;
+        const dxPct = (g.dx / w) * 100;
+        const dyPct = (g.dy / h) * 100;
         onMove(
           layer.id,
           clamp(startPos.current.x + dxPct, 0, 88),
@@ -143,8 +165,9 @@ const DraggableLayer = ({
 
       onPanResponderRelease: (_, g) => {
         if (!isDragging.current) return;
-        const dxPct = (g.dx / CANVAS_W) * 100;
-        const dyPct = (g.dy / CANVAS_H) * 100;
+        const { w, h } = canvasSizeRef.current;
+        const dxPct = (g.dx / w) * 100;
+        const dyPct = (g.dy / h) * 100;
         onMoveEnd(
           layer.id,
           clamp(startPos.current.x + dxPct, 0, 88),
@@ -176,12 +199,24 @@ const OfferTemplateEditorScreen = () => {
 
   const initial = route?.params?.template || {};
   const onApply = route?.params?.onApply as undefined | ((v: any) => void);
+  const isQrMode = route?.params?.mode === 'qr';
+  const routeQrValue = String(route?.params?.qrValue || '');
+  const routeQrColor = String(route?.params?.qrColor || '#0F172A');
 
   const canvasRef = useRef<any>(null);
 
-  const [templateUri] = useState(initial.templateUri || '');
+  const [canvasSize, setCanvasSize] = useState({
+    width: typeof initial.canvasWidth === 'number' ? initial.canvasWidth : MAX_CANVAS_W,
+    height: typeof initial.canvasHeight === 'number' ? initial.canvasHeight : FALLBACK_CANVAS_H,
+  });
+
+  const [templateUri, setTemplateUri] = useState(initial.templateUri || '');
   const [selectedId, setSelectedId] = useState(
-    Array.isArray(initial.layers) && initial.layers[0]?.id ? initial.layers[0].id : 'title-layer',
+    isQrMode
+      ? 'qr-layer'
+      : Array.isArray(initial.layers) && initial.layers[0]?.id
+        ? initial.layers[0].id
+        : 'title-layer',
   );
   const [activeTab, setActiveTab] = useState<PanelTab>('add');
 
@@ -191,61 +226,163 @@ const OfferTemplateEditorScreen = () => {
   const [isSavingBanner, setIsSavingBanner] = useState(false);
 
   const [overlayOpacity, setOverlayOpacity] = useState(
-    typeof initial.overlayOpacity === 'number' ? initial.overlayOpacity : 0.08,
+    typeof initial.overlayOpacity === 'number' ? initial.overlayOpacity : isQrMode ? 0 : 0.08,
   );
+
+  const buildDefaultLayers = (): EditorLayer[] => {
+    if (isQrMode && routeQrValue) {
+      const defaultQrSize =
+        initial.qrSize ??
+        computeRecommendedQrSize(
+          typeof initial.canvasWidth === 'number' ? initial.canvasWidth : MAX_CANVAS_W,
+          typeof initial.canvasHeight === 'number' ? initial.canvasHeight : FALLBACK_CANVAS_H,
+        );
+
+      return [
+        {
+          id: 'qr-layer',
+          type: 'qr',
+          qrValue: routeQrValue,
+          x: initial.qrX ?? 25,
+          y: initial.qrY ?? 28,
+          size: defaultQrSize,
+          color: routeQrColor,
+          backgroundColor: initial.qrBackgroundColor ?? 'transparent',
+          opacity: 1,
+          shadow: false,
+        },
+        {
+          id: 'title-layer',
+          type: 'text',
+          text: initial.bannerTitleText || 'Offer QR',
+          x: initial.titleX ?? 8,
+          y: initial.titleY ?? 8,
+          size: initial.titleSize ?? 24,
+          color: '#FFFFFF',
+          fontWeight: initial.fontWeight || '800',
+          fontStyle: initial.fontStyle === 'italic' ? 'italic' : 'normal',
+          opacity: 1,
+          shadow: true,
+          align: 'left',
+        },
+        {
+          id: 'sub-layer',
+          type: 'text',
+          text: initial.bannerSubText || 'Scan to view offer',
+          x: initial.subX ?? 8,
+          y: initial.subY ?? 78,
+          size: initial.subSize ?? 12,
+          color: '#FFFFFF',
+          fontWeight: '600',
+          fontStyle: 'normal',
+          opacity: 1,
+          shadow: true,
+          align: 'left',
+        },
+      ];
+    }
+
+    return [
+      {
+        id: 'title-layer',
+        type: 'text',
+        text: initial.bannerTitleText || '60% OFF',
+        x: initial.titleX ?? 12,
+        y: initial.titleY ?? 20,
+        size: initial.titleSize ?? 36,
+        color: '#FDE68A',
+        fontWeight: initial.fontWeight || '800',
+        fontStyle: initial.fontStyle === 'italic' ? 'italic' : 'normal',
+        opacity: 1,
+        shadow: true,
+        align: 'left',
+      },
+      {
+        id: 'sub-layer',
+        type: 'text',
+        text: initial.bannerSubText || 'Scratch to reveal',
+        x: initial.subX ?? 12,
+        y: initial.subY ?? 60,
+        size: initial.subSize ?? 14,
+        color: '#FFFFFF',
+        fontWeight: '600',
+        fontStyle: 'normal',
+        opacity: 1,
+        shadow: true,
+        align: 'left',
+      },
+      ...(initial.customImageUri
+        ? [{
+            id: 'image-layer',
+            type: 'image' as LayerType,
+            uri: initial.customImageUri,
+            x: initial.imageX ?? 55,
+            y: initial.imageY ?? 15,
+            size: initial.imageSize ?? 80,
+            opacity: 1,
+            radius: 12,
+            shadow: false,
+          }]
+        : []),
+    ];
+  };
+
+  const [layers, setLayers] = useState<EditorLayer[]>(() => {
+    const canvasW = typeof initial.canvasWidth === 'number' ? initial.canvasWidth : MAX_CANVAS_W;
+    const canvasH = typeof initial.canvasHeight === 'number' ? initial.canvasHeight : FALLBACK_CANVAS_H;
+    const recommendedQr = computeRecommendedQrSize(canvasW, canvasH);
+
+    const source =
+      Array.isArray(initial.layers) && initial.layers.length > 0
+        ? initial.layers
+        : buildDefaultLayers();
+
+    if (!isQrMode) return source;
+
+    return source.map(item => {
+      if (item.type !== 'qr') return item;
+      return {
+        ...item,
+        qrValue: routeQrValue || item.qrValue,
+        size: Math.max(item.size || 0, initial.qrSize ?? recommendedQr),
+      };
+    });
+  });
 
   const [history, setHistory] = useState<EditorLayer[][]>([]);
   const [redoStack, setRedoStack] = useState<EditorLayer[][]>([]);
 
-  const [layers, setLayers] = useState<EditorLayer[]>(
-    Array.isArray(initial.layers) && initial.layers.length > 0
-      ? initial.layers
-      : [
-          {
-            id: 'title-layer',
-            type: 'text',
-            text: initial.bannerTitleText || '60% OFF',
-            x: initial.titleX ?? 12,
-            y: initial.titleY ?? 20,
-            size: initial.titleSize ?? 36,
-            color: '#FDE68A',
-            fontWeight: initial.fontWeight || '800',
-            fontStyle: initial.fontStyle === 'italic' ? 'italic' : 'normal',
-            opacity: 1,
-            shadow: true,
-            align: 'left',
-          },
-          {
-            id: 'sub-layer',
-            type: 'text',
-            text: initial.bannerSubText || 'Scratch to reveal',
-            x: initial.subX ?? 12,
-            y: initial.subY ?? 60,
-            size: initial.subSize ?? 14,
-            color: '#FFFFFF',
-            fontWeight: '600',
-            fontStyle: 'normal',
-            opacity: 1,
-            shadow: true,
-            align: 'left',
-          },
-          ...(initial.customImageUri
-            ? [{
-                id: 'image-layer',
-                type: 'image' as LayerType,
-                uri: initial.customImageUri,
-                x: initial.imageX ?? 55,
-                y: initial.imageY ?? 15,
-                size: initial.imageSize ?? 80,
-                opacity: 1,
-                radius: 12,
-                shadow: false,
-              }]
-            : []),
-        ],
-  );
-
   const selectedLayer = layers.find(item => item.id === selectedId);
+
+  useEffect(() => {
+    let cancelled = false;
+    const resolveTemplate = async () => {
+      if (!initial.templateUri) return;
+      const resolved = await resolveDisplayableImageUri(initial.templateUri);
+      if (!cancelled) {
+        setTemplateUri(resolved);
+      }
+    };
+    resolveTemplate();
+    return () => {
+      cancelled = true;
+    };
+  }, [initial.templateUri]);
+
+  useEffect(() => {
+    if (!templateUri) return;
+    let cancelled = false;
+
+    getImageDimensions(templateUri).then(({ width: imageWidth, height: imageHeight }) => {
+      if (cancelled || !imageWidth || !imageHeight) return;
+      const next = computeCanvasSize(imageWidth, imageHeight, MAX_CANVAS_W, MAX_CANVAS_H);
+      setCanvasSize({ width: next.width, height: next.height });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [templateUri]);
 
   // ── History ────────────────────────────────────────────────────────────────
   const saveHistory = useCallback((currentLayers: EditorLayer[]) => {
@@ -397,42 +534,64 @@ const OfferTemplateEditorScreen = () => {
   }, [editingText, editingLayerId, updateLayer, saveHistory]);
 
   // ── Image picker ───────────────────────────────────────────────────────────
-  const pickImage = useCallback(async (replace = false) => {
-    const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1, quality: 0.9 });
-    const asset = result.assets?.[0];
-    if (!asset?.uri) return;
+  const applyPickedEditorImage = useCallback(
+    (uri: string, replace: boolean) => {
+      const valid = validateImageUnderOneMb({
+        uri,
+        type: 'image/jpeg',
+        name: `offer-image-${Date.now()}.jpg`,
+      });
+      if (!valid.valid) {
+        appAlert('Image too large', valid.message || 'Please choose image below 1MB.');
+        return;
+      }
 
-    const valid = validateImageUnderOneMb({
-      uri: asset.uri,
-      type: asset.type || 'image/jpeg',
-      name: asset.fileName || `offer-image-${Date.now()}.jpg`,
-      fileSize: asset.fileSize,
-    });
-    if (!valid.valid) {
-      appAlert('Image too large', valid.message || 'Please choose image below 1MB.');
-      return;
-    }
+      if (replace && selectedLayer?.type === 'image') {
+        updateLayer(selectedLayer.id, { uri });
+        return;
+      }
 
-    if (replace && selectedLayer?.type === 'image') {
-      updateLayer(selectedLayer.id, { uri: asset.uri });
-      return;
-    }
+      const newLayer: EditorLayer = {
+        id: `image-${Date.now()}`,
+        type: 'image',
+        uri,
+        x: 55,
+        y: 15,
+        size: 80,
+        opacity: 1,
+        radius: 12,
+        shadow: false,
+      };
+      setLayers(prev => { saveHistory(prev); return [...prev, newLayer]; });
+      setSelectedId(newLayer.id);
+      setActiveTab('layer');
+    },
+    [selectedLayer, updateLayer, saveHistory],
+  );
 
-    const newLayer: EditorLayer = {
-      id: `image-${Date.now()}`,
-      type: 'image',
-      uri: asset.uri,
-      x: 55,
-      y: 15,
-      size: 80,
-      opacity: 1,
-      radius: 12,
-      shadow: false,
-    };
-    setLayers(prev => { saveHistory(prev); return [...prev, newLayer]; });
-    setSelectedId(newLayer.id);
-    setActiveTab('layer');
-  }, [selectedLayer, updateLayer, saveHistory]);
+  const pickImageFromSource = useCallback(
+    async (source: 'camera' | 'gallery', replace: boolean) => {
+      try {
+        const cropped = await pickOfferSquareImageOrNull(source, `offer-image-${Date.now()}.jpg`);
+        if (!cropped?.uri) return;
+        applyPickedEditorImage(cropped.uri, replace);
+      } catch (error: any) {
+        appAlert('Image crop failed', error?.message || 'Unable to prepare image.');
+      }
+    },
+    [applyPickedEditorImage],
+  );
+
+  const pickImage = useCallback(
+    (replace = false) => {
+      Alert.alert('Offer image', 'Choose image source', [
+        { text: 'Camera', onPress: () => pickImageFromSource('camera', replace) },
+        { text: 'Gallery', onPress: () => pickImageFromSource('gallery', replace) },
+        { text: 'Cancel', style: 'cancel' },
+      ]);
+    },
+    [pickImageFromSource],
+  );
 
   // ── Add shape / sticker ────────────────────────────────────────────────────
   const addShape = useCallback((shape: 'rect' | 'circle') => {
@@ -475,11 +634,25 @@ const OfferTemplateEditorScreen = () => {
     const titleLayer = layers.find(x => x.id === 'title-layer');
     const subLayer = layers.find(x => x.id === 'sub-layer');
     const imageLayer = layers.find(x => x.type === 'image');
+    const qrLayer = layers.find(x => x.type === 'qr');
     let editedBannerUri = '';
     try {
       setIsSavingBanner(true);
       await new Promise<void>(resolve => setTimeout(resolve, 50));
-      if (canvasRef.current?.capture) editedBannerUri = await canvasRef.current.capture();
+      if (canvasRef.current?.capture) {
+        const captureOptions = isQrMode
+          ? {
+              format: 'png' as const,
+              quality: 1,
+              result: 'tmpfile' as const,
+              width: Math.round(canvasSize.width * QR_EXPORT_CAPTURE_SCALE),
+              height: Math.round(canvasSize.height * QR_EXPORT_CAPTURE_SCALE),
+            }
+          : undefined;
+        editedBannerUri = captureOptions
+          ? await canvasRef.current.capture(captureOptions)
+          : await canvasRef.current.capture();
+      }
     } catch { editedBannerUri = ''; }
     finally { setIsSavingBanner(false); }
 
@@ -495,11 +668,18 @@ const OfferTemplateEditorScreen = () => {
       customImageUri: imageLayer?.uri || '',
       imageX: imageLayer?.x ?? 55, imageY: imageLayer?.y ?? 15,
       imageSize: imageLayer?.size ?? 80,
+      qrX: qrLayer?.x ?? initial.qrX ?? 25,
+      qrY: qrLayer?.y ?? initial.qrY ?? 28,
+      qrSize: qrLayer?.size ?? initial.qrSize ?? 120,
+      qrColor: qrLayer?.color || routeQrColor,
+      qrBackgroundColor: qrLayer?.backgroundColor ?? 'transparent',
+      canvasWidth: canvasSize.width,
+      canvasHeight: canvasSize.height,
       editedBannerUri, layers,
     };
     if (onApply) onApply(payload);
     navigation.goBack();
-  }, [layers, templateUri, overlayOpacity, onApply, navigation]);
+  }, [layers, templateUri, overlayOpacity, canvasSize, onApply, navigation, initial.qrX, initial.qrY, initial.qrSize, routeQrColor]);
 
   // ── Layer icon helper ──────────────────────────────────────────────────────
   const getLayerIcon = (layer: EditorLayer) => {
@@ -508,6 +688,7 @@ const OfferTemplateEditorScreen = () => {
       case 'image': return 'image';
       case 'shape': return 'shape-outline';
       case 'sticker': return 'emoticon-outline';
+      case 'qr': return 'qrcode';
       default: return 'layers';
     }
   };
@@ -541,6 +722,8 @@ const OfferTemplateEditorScreen = () => {
           key={layer.id}
           layer={layer}
           isActive={active}
+          canvasWidth={canvasSize.width}
+          canvasHeight={canvasSize.height}
           onSelect={id => { setSelectedId(id); setActiveTab('layer'); }}
           onMove={handleLayerMove}
           onMoveEnd={handleLayerMoveEnd}
@@ -584,6 +767,8 @@ const OfferTemplateEditorScreen = () => {
           key={layer.id}
           layer={layer}
           isActive={active}
+          canvasWidth={canvasSize.width}
+          canvasHeight={canvasSize.height}
           onSelect={id => { setSelectedId(id); setActiveTab('layer'); }}
           onMove={handleLayerMove}
           onMoveEnd={handleLayerMoveEnd}
@@ -615,6 +800,56 @@ const OfferTemplateEditorScreen = () => {
       );
     }
 
+    if (layer.type === 'qr') {
+      const qrRenderSize = computeQrRenderSize(layer.size);
+      const isTransparentBg = isQrBackgroundTransparent(layer.backgroundColor);
+      const qrBg = isTransparentBg ? undefined : layer.backgroundColor;
+      const svgBg = resolveQrSvgBackground(layer.backgroundColor);
+
+      return (
+        <DraggableLayer
+          key={layer.id}
+          layer={layer}
+          isActive={active}
+          canvasWidth={canvasSize.width}
+          canvasHeight={canvasSize.height}
+          onSelect={id => { setSelectedId(id); setActiveTab('layer'); }}
+          onMove={handleLayerMove}
+          onMoveEnd={handleLayerMoveEnd}
+        >
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => { setSelectedId(layer.id); setActiveTab('layer'); }}
+          >
+            <View
+              style={[
+                selectionStyle,
+                {
+                  padding: active && !isTransparentBg ? 4 : 0,
+                  borderRadius: isTransparentBg ? 0 : 12,
+                  backgroundColor: isTransparentBg ? 'transparent' : qrBg,
+                  overflow: 'visible',
+                },
+              ]}
+            >
+              {layer.qrValue ? (
+                <QRCode
+                  value={layer.qrValue}
+                  size={qrRenderSize}
+                  color={layer.color || routeQrColor}
+                  backgroundColor={svgBg}
+                  quietZone={QR_SCAN_QUIET_ZONE}
+                  ecl={QR_DISPLAY_ERROR_CORRECTION}
+                />
+              ) : null}
+              {active && !isSavingBanner && <ResizeDot />}
+            </View>
+          </TouchableOpacity>
+          {layer.locked && !isSavingBanner && <LockBadge />}
+        </DraggableLayer>
+      );
+    }
+
     if (layer.type === 'shape') {
       const isCircle = layer.shape === 'circle';
       return (
@@ -622,6 +857,8 @@ const OfferTemplateEditorScreen = () => {
           key={layer.id}
           layer={layer}
           isActive={active}
+          canvasWidth={canvasSize.width}
+          canvasHeight={canvasSize.height}
           onSelect={id => { setSelectedId(id); setActiveTab('layer'); }}
           onMove={handleLayerMove}
           onMoveEnd={handleLayerMoveEnd}
@@ -655,6 +892,8 @@ const OfferTemplateEditorScreen = () => {
           key={layer.id}
           layer={layer}
           isActive={active}
+          canvasWidth={canvasSize.width}
+          canvasHeight={canvasSize.height}
           onSelect={id => { setSelectedId(id); setActiveTab('layer'); }}
           onMove={handleLayerMove}
           onMoveEnd={handleLayerMoveEnd}
@@ -691,7 +930,7 @@ const OfferTemplateEditorScreen = () => {
         <ScreenBackButton />
 
         <View style={styles.headerCenter}>
-          <Text style={styles.headerTitle}>Banner Editor</Text>
+          <Text style={styles.headerTitle}>{isQrMode ? 'QR Template Editor' : 'Banner Editor'}</Text>
           <Text style={styles.headerSub}>{layers.length} layer{layers.length !== 1 ? 's' : ''}</Text>
         </View>
 
@@ -719,13 +958,21 @@ const OfferTemplateEditorScreen = () => {
       <View style={styles.canvasSection}>
         <ViewShot
           ref={canvasRef}
-          options={{ format: 'jpg', quality: 0.93, result: 'tmpfile' }}
-          style={styles.canvasWrap}
+          options={
+            isQrMode
+              ? { format: 'png', quality: 1, result: 'tmpfile' }
+              : { format: 'jpg', quality: 0.93, result: 'tmpfile' }
+          }
+          style={[
+            styles.canvasWrap,
+            { width: canvasSize.width, height: canvasSize.height },
+          ]}
+          collapsable={false}
         >
           <Image
             source={{ uri: templateUri }}
             style={StyleSheet.absoluteFillObject}
-            resizeMode="cover"
+            resizeMode={isQrMode ? 'contain' : 'cover'}
           />
           <View
             style={[
@@ -892,12 +1139,24 @@ const OfferTemplateEditorScreen = () => {
                     <SliderRow
                       icon="resize"
                       value={selectedLayer.size}
-                      min={selectedLayer.type === 'text' ? 8 : 20}
-                      max={selectedLayer.type === 'text' ? 90 : 200}
+                      min={selectedLayer.type === 'text' ? 8 : selectedLayer.type === 'qr' ? 100 : 20}
+                      max={
+                        selectedLayer.type === 'text'
+                          ? 90
+                          : selectedLayer.type === 'qr'
+                            ? computeQrSliderMax(canvasSize.width, canvasSize.height)
+                            : 200
+                      }
                       displayValue={`${Math.round(selectedLayer.size)}${selectedLayer.type === 'text' ? 'pt' : 'px'}`}
                       onValueChange={(v: number) => updateLayerLive(selectedLayer.id, { size: v })}
                       onSlidingComplete={(v: number) => updateLayer(selectedLayer.id, { size: v })}
                     />
+                    {selectedLayer.type === 'qr' ? (
+                      <Text style={styles.qrScanHint}>
+                        Use a large QR for reliable scanning. Recommended:{' '}
+                        {computeRecommendedQrSize(canvasSize.width, canvasSize.height)}px or more.
+                      </Text>
+                    ) : null}
                   </PanelSection>
 
                   <PanelSection title="Position">
@@ -1081,6 +1340,61 @@ const OfferTemplateEditorScreen = () => {
                         onSelect={(color: string) => updateLayer(selectedLayer.id, { backgroundColor: color })}
                       />
                     </PanelSection>
+                  )}
+
+                  {selectedLayer.type === 'qr' && (
+                    <>
+                      <PanelSection title="QR Code Color">
+                        <ColorPicker
+                          selected={selectedLayer.color || routeQrColor}
+                          onSelect={(color: string) => updateLayer(selectedLayer.id, { color })}
+                        />
+                      </PanelSection>
+
+                      <PanelSection title="QR Background">
+                        <View style={styles.qrBgGrid}>
+                          {QR_BACKGROUND_PRESETS.map(preset => {
+                            const isSelected = isQrBackgroundTransparent(selectedLayer.backgroundColor)
+                              ? preset.value === 'transparent'
+                              : selectedLayer.backgroundColor === preset.value;
+                            const isTransparent = preset.value === 'transparent';
+                            return (
+                              <TouchableOpacity
+                                key={preset.id}
+                                style={[
+                                  styles.qrBgSwatch,
+                                  isTransparent && styles.qrBgSwatchTransparent,
+                                  !isTransparent && { backgroundColor: preset.value },
+                                  isSelected && styles.qrBgSwatchSelected,
+                                ]}
+                                onPress={() =>
+                                  updateLayer(selectedLayer.id, { backgroundColor: preset.value })
+                                }
+                              >
+                                {isTransparent ? (
+                                  <MaterialCommunityIcons
+                                    name="format-color-marker-cancel"
+                                    size={16}
+                                    color={isSelected ? T.accent : T.textMuted}
+                                  />
+                                ) : isSelected ? (
+                                  <MaterialCommunityIcons name="check" size={14} color="#0F172A" />
+                                ) : null}
+                                <Text
+                                  style={[
+                                    styles.qrBgLabel,
+                                    isSelected && { color: T.accent },
+                                  ]}
+                                  numberOfLines={1}
+                                >
+                                  {preset.label}
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                      </PanelSection>
+                    </>
                   )}
 
                   {selectedLayer.type === 'sticker' && (
@@ -1339,10 +1653,10 @@ const styles = StyleSheet.create({
   // Canvas
   canvasSection: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4 },
   canvasWrap: {
-    width: CANVAS_W, height: CANVAS_H,
     borderRadius: 16, overflow: 'hidden',
     backgroundColor: '#0F172A',
     borderWidth: 1, borderColor: T.border,
+    alignSelf: 'center',
   },
   canvasHint: {
     position: 'absolute', bottom: 6, right: 8,
@@ -1408,7 +1722,7 @@ const styles = StyleSheet.create({
   // Add tab
   addGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   addCard: {
-    width: (CANVAS_W - 32) / 2 - 4,
+    width: (MAX_CANVAS_W - 32) / 2 - 4,
     height: 72, borderRadius: 12,
     backgroundColor: T.surface,
     alignItems: 'center', justifyContent: 'center',
@@ -1526,6 +1840,38 @@ const styles = StyleSheet.create({
   emptyBody: {
     color: T.textMuted, fontSize: 12,
     textAlign: 'center', maxWidth: 220, lineHeight: 18,
+  },
+
+  qrBgGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  qrBgSwatch: {
+    width: '30%',
+    minWidth: 88,
+    height: 52,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: T.border,
+    gap: 2,
+    paddingHorizontal: 4,
+  },
+  qrBgSwatchTransparent: {
+    backgroundColor: T.surface,
+  },
+  qrBgSwatchSelected: {
+    borderColor: T.accent,
+    borderWidth: 2,
+  },
+  qrBgLabel: {
+    color: T.textMuted,
+    fontSize: 9,
+    fontWeight: '700',
+  },
+  qrScanHint: {
+    color: T.textMuted,
+    fontSize: 11,
+    lineHeight: 16,
+    marginTop: 8,
   },
 
   // Modal

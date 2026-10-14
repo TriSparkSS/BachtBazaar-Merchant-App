@@ -1,6 +1,7 @@
 import { ActivityIndicator, StyleSheet, Text, View, Image, TextInput, TouchableOpacity, ScrollView } from 'react-native'
 import React, { useState } from 'react'
 import ScreenSafeArea from '../../../components/ScreenSafeArea';
+import { useSafeBottomPadding } from '../../../helpers/safeArea';
 // import Feather from 'react-native-vector-icons/Feather';
 // import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import { colors, screenWidth } from '../../../helpers/styles';
@@ -8,8 +9,7 @@ import { useNavigation } from '@react-navigation/native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import CallIcon from '../../../assets/icons/call.svg';
 import DownArrowIcon from '../../../assets/icons/down-arrow.svg';
-import { sendPhoneOtp } from '../../../services/firebasePhoneAuth';
-import { requestLoginOtp, sendOtpRequest } from '../../../services/authApi';
+import { formatPhoneForDisplay, requestLoginOtp, sendOtpRequest } from '../../../services/authApi';
 import { appAlert } from '../../../services/dialogService';
 
 
@@ -18,6 +18,7 @@ const LoginView = () => {
     const [activeTab, setActiveTab] = useState<'Login' | 'Sign-up'>('Login');
     const [phoneNumber, setPhoneNumber] = useState('');
     const [isSendingOtp, setIsSendingOtp] = useState(false);
+    const scrollBottomPadding = useSafeBottomPadding(40);
 
     const normalizedPhone = phoneNumber.replace(/\D/g, '').slice(-10);
 
@@ -44,11 +45,10 @@ const LoginView = () => {
                 return;
             }
 
-            const formattedPhoneNumber = await sendPhoneOtp(phoneNumber);
             navigation.navigate('VerifyOTP', {
-                phoneNumber: formattedPhoneNumber,
+                phoneNumber: formatPhoneForDisplay(normalizedPhone),
                 rawPhoneNumber: normalizedPhone,
-                flow: activeTab === 'Sign-up' ? 'signup' : 'login'
+                flow: activeTab === 'Sign-up' ? 'signup' : 'login',
             });
         } catch (error: any) {
             appAlert('OTP failed', error?.message || 'Unable to send OTP right now. Please try again.');
@@ -67,8 +67,8 @@ const LoginView = () => {
     };
 
     return (
-        <ScreenSafeArea style={styles.container}>
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+        <ScreenSafeArea style={styles.container} edges={['top']}>
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}>
                 {/* Logo & Brand Section */}
                 <View style={styles.brandContainer}>
                     <Image
@@ -163,7 +163,19 @@ const LoginView = () => {
                         <View style={styles.footer}>
                             <Text style={styles.footerText}>
                                 By continuing, you agree to our{' '}
-                                <Text style={styles.linkText}>Terms of Service</Text> & <Text style={styles.linkText}>Privacy Policy</Text>
+                                <Text
+                                    style={styles.linkText}
+                                    onPress={() => navigation.navigate('LegalDocumentScreen', { slug: 'terms-and-condition', title: 'Terms & Conditions' })}
+                                >
+                                    Terms of Service
+                                </Text>
+                                {' '}&{' '}
+                                <Text
+                                    style={styles.linkText}
+                                    onPress={() => navigation.navigate('LegalDocumentScreen', { slug: 'privacy-policy', title: 'Privacy Policy' })}
+                                >
+                                    Privacy Policy
+                                </Text>
                             </Text>
                         </View>
                     </View>
@@ -181,7 +193,6 @@ const styles = StyleSheet.create({
         backgroundColor: '#F9FAFB',
     },
     scrollContent: {
-        paddingBottom: 40,
         alignItems: 'center',
     },
     brandContainer: {
@@ -197,7 +208,7 @@ const styles = StyleSheet.create({
     brandName: {
         fontSize: 24,
         fontWeight: 'bold',
-        color: colors.orange,
+        color: colors.primary,
     },
     tagline: {
         fontSize: 14,
@@ -258,7 +269,7 @@ const styles = StyleSheet.create({
         color: colors.lighterGray,
     },
     activeTabText: {
-        color: colors.orange,
+        color: colors.primary,
     },
     formSection: {
         width: '100%',
@@ -315,7 +326,7 @@ const styles = StyleSheet.create({
         color: colors.black,
     },
     primaryButton: {
-        backgroundColor: colors.orange,
+        backgroundColor: colors.primary,
         borderRadius: 30,
         height: 56,
         justifyContent: 'center',
@@ -342,13 +353,13 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         alignItems: 'center',
         borderWidth: 1.5,
-        borderColor: colors.orange,
+        borderColor: colors.primary,
         marginBottom: 30,
     },
     secondaryButtonText: {
         fontSize: 18,
         fontWeight: '600',
-        color: colors.orange,
+        color: colors.primary,
     },
     footer: {
         alignItems: 'center',
@@ -360,7 +371,7 @@ const styles = StyleSheet.create({
         lineHeight: 20,
     },
     linkText: {
-        color: colors.orange,
+        color: colors.primary,
         fontWeight: 'bold',
     },
 });

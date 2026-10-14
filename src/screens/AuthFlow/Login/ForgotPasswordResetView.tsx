@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import ScreenSafeArea from '../../../components/ScreenSafeArea';
+import { useSafeBottomPadding } from '../../../helpers/safeArea';
 import Feather from 'react-native-vector-icons/Feather';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import { useNavigation, useRoute } from '@react-navigation/native';
@@ -28,6 +29,7 @@ const ForgotPasswordResetView = () => {
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const scrollBottomPadding = useSafeBottomPadding(40);
 
   const hasMinLength = newPassword.length >= 8;
   const hasUpperCase = /[A-Z]/.test(newPassword);
@@ -64,8 +66,8 @@ const ForgotPasswordResetView = () => {
   };
 
   return (
-    <ScreenSafeArea style={styles.container}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+    <ScreenSafeArea style={styles.container} edges={['top']}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}>
         <ScreenBackButton style={styles.backButton} />
 
         <View style={styles.brandContainer}>
@@ -169,7 +171,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#F9FAFB',
   },
   scrollContent: {
-    paddingBottom: 40,
     alignItems: 'center',
   },
   backButton: {
@@ -190,7 +191,7 @@ const styles = StyleSheet.create({
   brandName: {
     fontSize: 22,
     fontWeight: 'bold',
-    color: colors.orange,
+    color: colors.primary,
   },
   header: {
     alignItems: 'center',
@@ -270,7 +271,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   primaryButton: {
-    backgroundColor: colors.orange,
+    backgroundColor: colors.primary,
     borderRadius: 30,
     height: 56,
     width: screenWidth * 0.85,

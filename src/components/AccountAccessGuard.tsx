@@ -3,26 +3,17 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppContext } from '../context/AppContext';
-import { navigationRef } from '../navigation';
-import { CommonActions } from '@react-navigation/native';
+import { performMerchantLogout } from '../helpers/merchantLogout';
 
 const AccountAccessGuard = ({ children }: { children: React.ReactNode }) => {
   const insets = useSafeAreaInsets();
-  const { accountAccess, clearSession } = useAppContext();
+  const { accountAccess, clearSession, authToken } = useAppContext();
 
   const handleLogout = async () => {
-    await clearSession();
-    if (navigationRef.isReady()) {
-      navigationRef.dispatch(
-        CommonActions.reset({
-          index: 0,
-          routes: [{ name: 'AuthFlow' }],
-        }),
-      );
-    }
+    await performMerchantLogout(clearSession);
   };
 
-  const blocked = !accountAccess.isActive;
+  const blocked = Boolean(authToken) && !accountAccess.isActive;
   const bannerTitle =
     accountAccess.statusLabel === 'Rejected'
       ? 'Account rejected'
@@ -46,8 +37,15 @@ const AccountAccessGuard = ({ children }: { children: React.ReactNode }) => {
                 {bannerTitle} · {accountAccess.message}
               </Text>
             </View>
-            <Pressable style={styles.logoutBtn} onPress={handleLogout} hitSlop={8}>
-              <Text style={styles.logoutBtnText}>Logout</Text>
+            <Pressable
+              style={styles.logoutBtn}
+              onPress={handleLogout}
+              hitSlop={12}
+              accessibilityRole="button"
+              accessibilityLabel="Log out"
+            >
+              <MaterialCommunityIcons name="logout" size={14} color="#FFFFFF" />
+              <Text style={styles.logoutBtnText}>Log out</Text>
             </Pressable>
           </View>
         </View>
@@ -92,14 +90,17 @@ const styles = StyleSheet.create({
     lineHeight: 15,
   },
   logoutBtn: {
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    borderRadius: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(255,255,255,0.28)',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
   },
   logoutBtnText: {
     color: '#FFFFFF',
-    fontSize: 10,
-    fontWeight: '700',
+    fontSize: 11,
+    fontWeight: '800',
   },
 });

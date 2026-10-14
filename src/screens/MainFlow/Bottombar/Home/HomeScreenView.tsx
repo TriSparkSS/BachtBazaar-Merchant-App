@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     StyleSheet,
     Text,
@@ -8,37 +8,58 @@ import {
     Dimensions,
     FlatList,
     Platform,
+    RefreshControl,
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import LinearGradient from 'react-native-linear-gradient';
 import { colors } from '../../../../helpers/styles';
-import { useBottomTabScrollPadding } from '../../../../helpers/safeArea';
+import { useBottomTabScrollPadding, useTabBarHeight } from '../../../../helpers/safeArea';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import HomeFeatureTour, { TourTargetRect } from '../../../../components/HomeFeatureTour';
+import { isHomeTourCompleted, markHomeTourCompleted } from '../../../../helpers/homeTourStorage';
+import type { HomeTourStepId } from '../../../../config/homeTourConfig';
+import { useBottomTabActive } from '../../../../navigation/MainStack/BottomStack/BottomTabContext';
+import { useHomeIncomingRequests } from '../../../../hooks/useHomeIncomingRequests';
+import { HOME_REQUEST_WIDGET_HEIGHT } from '../../../../helpers/homeRequestUtils';
+import HomeIncomingRequestsWidget from './components/HomeIncomingRequestsWidget';
 import { appAlert } from '../../../../services/dialogService';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { useAppContext } from '../../../../context/AppContext';
 import { runIfAccountActive } from '../../../../helpers/accountNavigationGuard';
-import { fetchCalendarAvailableDatesRequest, fetchCategoriesRequest, fetchMerchantOffersRequest } from '../../../../services/merchantApi';
+import { navigateMainScreen } from '../../../../navigation';
+import { fetchCoinHistorySummaryRequest } from '../../../../services/coinApi';
+import { formatCoins } from '../../../../helpers/coinUtils';
+import { fetchQuestDashboardRequest, QuestDashboardItem } from '../../../../services/questApi';
+import { fetchMerchantGoalsRequest, MerchantGoal } from '../../../../services/goalApi';
+import { fetchCalendarAvailableDatesRequest, fetchCategoriesRequest, fetchMerchantAnalyticsRequest, fetchMerchantOffersRequest, fetchMerchantSlotStatusRequest, MerchantAnalyticsSummary, MerchantSlotStatusResponse } from '../../../../services/merchantApi';
+import { ANALYTICS_PERIOD_DAYS, formatMetricCount } from '../../../../helpers/analytics';
 import {
     buildCalendarOfferMaps,
     getCalendarSlotAlertMessage,
+    getMerchantLocationSlotMessage,
+    isMerchantLocationSlotAvailable,
     resolveCalendarSlotStatus,
     toLocalYmd,
 } from '../../../../helpers/offerCalendarRules';
+import { resolveOfferSlotCoordinates } from '../../../../helpers/deviceLocation';
 import { normalizeItemMode, resolveMerchantItemModeFromDraft } from './offerFlow/merchantItemMode';
 import ProgressRewards from './components/ProgressRewards';
 import HomeTasks from './components/HomeTasks';
 import HomeWidgets from './components/HomeWidgets';
 import QuickActionsBar from './components/QuickActionsBar';
 import type { QuickActionId } from '../../../../helpers/quickActionsStorage';
+import { loadHomeDashboardCache, mergeHomeDashboardCache } from '../../../../helpers/homeDataCache';
+import { MetricsGridSkeleton, ProgressRewardsSkeleton, WalletChipSkeleton } from './components/HomeSkeletons';
+import StoreStatusBar from './components/StoreStatusBar';
 
-const { width } = Dimensions.get('window');
+const { width, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const CARD_WIDTH = (width - 48) / 2;
 const CALENDAR_CARD_WIDTH = 65;
 const CALENDAR_CARD_HEIGHT = 80;
 const CALENDAR_CARD_GAP = 8;
 const CALENDAR_SNAP_INTERVAL = CALENDAR_CARD_WIDTH + CALENDAR_CARD_GAP;
 const CALENDAR_SCROLL_FADE_WIDTH = 32;
-const CALENDAR_ORANGE = '#FF6B00';
+const CALENDAR_ORANGE = colors.orange;
 
 type MetricsPeriod = 'Today' | 'Weekly' | 'Monthly' | 'Yearly';
 
@@ -46,47 +67,44 @@ const METRICS_PERIODS: MetricsPeriod[] = ['Today', 'Weekly', 'Monthly', 'Yearly'
 
 const METRIC_ITEMS = [
     {
+        key: 'totalViewers' as const,
         name: 'Total Views',
-        values: { Today: '2,456', Weekly: '14,230', Monthly: '58,400', Yearly: '6.8L' },
-        trends: { Today: '+12%', Weekly: '+9%', Monthly: '+18%', Yearly: '+24%' },
         bg: '#DDF5E8',
         icon: 'eye-outline',
         iconBg: '#FFFFFF',
         iconColor: '#16A34A',
     },
     {
+        key: 'offerClicks' as const,
         name: 'Offer Clicks',
-        values: { Today: '987', Weekly: '5,640', Monthly: '21,300', Yearly: '2.4L' },
-        trends: { Today: '+8%', Weekly: '+6%', Monthly: '+11%', Yearly: '+15%' },
         bg: '#EAE4FF',
         icon: 'cursor-default-click-outline',
         iconBg: '#FFFFFF',
         iconColor: '#7C3AED',
+        trendKey: 'clickToRedeem' as const,
     },
     {
+        key: 'redeems' as const,
         name: 'Redeems',
-        values: { Today: '342', Weekly: '1,980', Monthly: '7,450', Yearly: '89K' },
-        trends: { Today: '+5%', Weekly: '+4%', Monthly: '+7%', Yearly: '+10%' },
         bg: '#DCEEFF',
         icon: 'ticket-confirmation-outline',
         iconBg: '#FFFFFF',
         iconColor: '#2563EB',
     },
     {
+        key: 'footfall' as const,
         name: 'Store Footfall',
-        values: { Today: '156', Weekly: '890', Monthly: '3,420', Yearly: '41K' },
-        trends: { Today: '+3%', Weekly: '+2%', Monthly: '+5%', Yearly: '+8%' },
         bg: '#FFE8D6',
         icon: 'store-check-outline',
         iconBg: '#FFFFFF',
         iconColor: '#EA580C',
+        trendKey: 'redeemToClaimFootfall' as const,
     },
 ] as const;
 
 type CalendarSlotTone = 'grey' | 'green' | 'red';
 
 type CalendarItem = {
-      backgroundColor: 'transparent',
     id: string;
     date: Date;
     dayLabel: string;
@@ -111,9 +129,83 @@ const shouldShowCalendarLock = (item: CalendarItem) =>
 
 const HomeScreenView = () => {
     const navigation = useNavigation<any>();
-    const { shopDraft, authToken, saveShopDraft, accountAccess } = useAppContext();
+    const { shopDraft, authToken, merchant, saveShopDraft, accountAccess } = useAppContext();
     const calendarRef = useRef<FlatList<CalendarItem>>(null);
+    const homeScrollRef = useRef<ScrollView>(null);
+    const tabBarHeight = useTabBarHeight();
+    const insets = useSafeAreaInsets();
+    const tourWalletRef = useRef<View>(null);
+    const tourCalendarRef = useRef<View>(null);
+    const tourQuickActionsRef = useRef<View>(null);
+    const tourMetricsRef = useRef<View>(null);
+    const tourRewardsRef = useRef<View>(null);
+    const tourOffersRef = useRef<View>(null);
+    const tourTargetRefs = useMemo(
+        () => ({
+            wallet: tourWalletRef,
+            calendar: tourCalendarRef,
+            quickActions: tourQuickActionsRef,
+            metrics: tourMetricsRef,
+            rewards: tourRewardsRef,
+            offers: tourOffersRef,
+        }),
+        [],
+    );
     const bottomScrollPadding = useBottomTabScrollPadding();
+    const isHomeTabActive = useBottomTabActive('HomeScreen');
+    const [isTourVisible, setIsTourVisible] = useState(false);
+    const [tourStepIndex, setTourStepIndex] = useState(0);
+    const merchantUserId = String(merchant?._id || '');
+    const {
+        requests: incomingRequests,
+        refresh: refreshIncomingRequests,
+        dismissRequest,
+        hasRequests: hasIncomingRequests,
+    } = useHomeIncomingRequests(authToken, isHomeTabActive);
+    const homeScrollPadding = bottomScrollPadding + (hasIncomingRequests ? HOME_REQUEST_WIDGET_HEIGHT + 8 : 0);
+
+    const tourReservedBottom = tabBarHeight + 12;
+
+    const tourFixedTargets = useMemo<Partial<Record<HomeTourStepId, TourTargetRect>>>(
+        () => ({
+            bottomNav: {
+                x: 8,
+                y: SCREEN_HEIGHT - tabBarHeight,
+                width: width - 16,
+                height: tabBarHeight,
+            },
+        }),
+        [tabBarHeight],
+    );
+
+    useEffect(() => {
+        if (!authToken || !merchantUserId || !isHomeTabActive) {
+            return;
+        }
+
+        let cancelled = false;
+        const timer = setTimeout(async () => {
+            const completed = await isHomeTourCompleted(merchantUserId);
+            if (!cancelled && !completed) {
+                setTourStepIndex(0);
+                setIsTourVisible(true);
+            }
+        }, 900);
+
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [authToken, merchantUserId, isHomeTabActive]);
+
+    const finishTour = useCallback(async () => {
+        setIsTourVisible(false);
+        await markHomeTourCompleted(merchantUserId);
+    }, [merchantUserId]);
+
+    const skipTour = useCallback(async () => {
+        await finishTour();
+    }, [finishTour]);
 
     const today = useMemo(() => {
         const now = new Date();
@@ -131,11 +223,33 @@ const HomeScreenView = () => {
     const [metricsPeriod, setMetricsPeriod] = useState<MetricsPeriod>('Today');
     const [showMetricsPeriodMenu, setShowMetricsPeriodMenu] = useState(false);
     const [metricsMenuAnchor, setMetricsMenuAnchor] = useState(0);
+    const [analyticsSummary, setAnalyticsSummary] = useState<MerchantAnalyticsSummary | null>(null);
+    const [isAnalyticsLoading, setIsAnalyticsLoading] = useState(false);
+    const [rewardQuests, setRewardQuests] = useState<QuestDashboardItem[]>([]);
+    const [isRewardQuestsLoading, setIsRewardQuestsLoading] = useState(false);
+    const [merchantGoals, setMerchantGoals] = useState<MerchantGoal[]>([]);
+    const [isMerchantGoalsLoading, setIsMerchantGoalsLoading] = useState(false);
+    const [walletBalance, setWalletBalance] = useState(0);
+    const [isWalletReady, setIsWalletReady] = useState(false);
+    const [isHomeRefreshing, setIsHomeRefreshing] = useState(false);
+    const [homeRefreshToken, setHomeRefreshToken] = useState(0);
+    const [selectedSlotStatus, setSelectedSlotStatus] = useState<{
+        dateKey: string;
+        response: MerchantSlotStatusResponse;
+    } | null>(null);
+    const cacheHydratedRef = useRef(false);
+    const analyticsSummaryRef = useRef<MerchantAnalyticsSummary | null>(null);
+    const rewardQuestsRef = useRef<QuestDashboardItem[]>([]);
+    const merchantGoalsRef = useRef<MerchantGoal[]>([]);
+    const slotCheckRequestRef = useRef(0);
+    analyticsSummaryRef.current = analyticsSummary;
+    rewardQuestsRef.current = rewardQuests;
+    merchantGoalsRef.current = merchantGoals;
 
     const fallbackCalendarDays = useMemo(() => {
         const days: CalendarItem[] = [];
 
-        for (let offset = -2; offset <= 30; offset += 1) {
+        for (let offset = -1; offset <= 30; offset += 1) {
             const d = new Date(today);
             d.setDate(today.getDate() + offset);
             const id = toLocalYmd(d);
@@ -181,11 +295,23 @@ const HomeScreenView = () => {
             }
 
             try {
+                const coords = await resolveOfferSlotCoordinates({
+                    latitude: shopDraft.latitude,
+                    longitude: shopDraft.longitude,
+                });
+
+                if (!coords) {
+                    setCalendarDays(fallbackCalendarDays);
+                    return;
+                }
+
                 const [calendarRes, offersRes] = await Promise.all([
                     fetchCalendarAvailableDatesRequest(
                         authToken,
                         toLocalYmd(start),
                         toLocalYmd(end),
+                        coords.latitude,
+                        coords.longitude,
                     ),
                     fetchMerchantOffersRequest(authToken),
                 ]);
@@ -234,7 +360,7 @@ const HomeScreenView = () => {
         };
 
         loadCalendarConfig();
-    }, [authToken, today, todayKey, tomorrowKey, fallbackCalendarDays]);
+    }, [authToken, shopDraft.latitude, shopDraft.longitude, today, todayKey, tomorrowKey, fallbackCalendarDays]);
 
     useEffect(() => {
         const timer = setTimeout(() => {
@@ -260,6 +386,313 @@ const HomeScreenView = () => {
         return `${day} ${month}, ${year}`;
     }, [selectedDate]);
 
+    const selectedSlotUnavailableMessage = useMemo(() => {
+        if (!selectedSlotStatus || selectedSlotStatus.dateKey !== selectedDateKey) {
+            return '';
+        }
+
+        if (isMerchantLocationSlotAvailable(selectedSlotStatus.response)) {
+            return '';
+        }
+
+        return getMerchantLocationSlotMessage(selectedSlotStatus.response, selectedDateKey);
+    }, [selectedDateKey, selectedSlotStatus]);
+
+    const checkDateSlotStatus = useCallback(
+        async (dateKey: string): Promise<MerchantSlotStatusResponse | null> => {
+            if (!authToken) {
+                return null;
+            }
+
+            const requestId = slotCheckRequestRef.current + 1;
+            slotCheckRequestRef.current = requestId;
+
+            try {
+                const coords = await resolveOfferSlotCoordinates({
+                    latitude: shopDraft.latitude,
+                    longitude: shopDraft.longitude,
+                });
+
+                if (!coords) {
+                    appAlert(
+                        'Location required',
+                        'Enable location access or update your shop address to check slot availability.',
+                    );
+                    return null;
+                }
+
+                const response = await fetchMerchantSlotStatusRequest(
+                    authToken,
+                    dateKey,
+                    coords.latitude,
+                    coords.longitude,
+                );
+
+                if (slotCheckRequestRef.current !== requestId) {
+                    return response;
+                }
+
+                setSelectedSlotStatus({ dateKey, response });
+                return response;
+            } catch (error: any) {
+                if (slotCheckRequestRef.current === requestId) {
+                    appAlert('Unable to check slots', error?.message || 'Please try again.');
+                }
+                return null;
+            }
+        },
+        [authToken, shopDraft.latitude, shopDraft.longitude],
+    );
+
+    useEffect(() => {
+        if (!authToken) {
+            return;
+        }
+        checkDateSlotStatus(todayKey);
+    }, [authToken, todayKey, checkDateSlotStatus]);
+
+    const metrics = useMemo(
+        () =>
+            METRIC_ITEMS.map((item) => {
+                const value = formatMetricCount(analyticsSummary?.[item.key] ?? 0);
+                let trend: string | null = null;
+                if (item.trendKey === 'clickToRedeem') {
+                    trend = analyticsSummary?.conversionRates?.clickToRedeem || null;
+                }
+                if (item.trendKey === 'redeemToClaimFootfall') {
+                    trend = analyticsSummary?.conversionRates?.redeemToClaimFootfall || null;
+                }
+
+                return {
+                    name: item.name,
+                    value,
+                    trend,
+                    bg: item.bg,
+                    icon: item.icon,
+                    iconBg: item.iconBg,
+                    iconColor: item.iconColor,
+                };
+            }),
+        [analyticsSummary],
+    );
+
+    const loadAnalytics = useCallback(async (silent = false) => {
+        if (!authToken) {
+            setAnalyticsSummary(null);
+            return;
+        }
+
+        const shouldShowLoading = !silent && analyticsSummaryRef.current === null;
+        try {
+            if (shouldShowLoading) setIsAnalyticsLoading(true);
+            const days = ANALYTICS_PERIOD_DAYS[metricsPeriod];
+            const response = await fetchMerchantAnalyticsRequest(authToken, days);
+            const summary = response.summary || null;
+            setAnalyticsSummary(summary);
+            if (merchantUserId) {
+                await mergeHomeDashboardCache(merchantUserId, {
+                    analyticsSummary: summary,
+                    metricsPeriod,
+                });
+            }
+        } catch {
+            if (analyticsSummaryRef.current === null) {
+                setAnalyticsSummary({
+                    totalViewers: 0,
+                    offerClicks: 0,
+                    redeems: 0,
+                    footfall: 0,
+                    conversionRates: { clickToRedeem: '0%', redeemToClaimFootfall: '0%' },
+                });
+            }
+        } finally {
+            if (shouldShowLoading) setIsAnalyticsLoading(false);
+        }
+    }, [authToken, metricsPeriod, merchantUserId]);
+
+    useEffect(() => {
+        if (!authToken || !cacheHydratedRef.current) return;
+        loadAnalytics(true);
+    }, [authToken, loadAnalytics, metricsPeriod]);
+
+    const loadRewardQuests = useCallback(async (silent = false) => {
+        if (!authToken) {
+            setRewardQuests([]);
+            return;
+        }
+
+        const shouldShowLoading = !silent && rewardQuestsRef.current.length === 0;
+        try {
+            if (shouldShowLoading) setIsRewardQuestsLoading(true);
+            const response = await fetchQuestDashboardRequest(authToken);
+            const quests = response.data || [];
+            setRewardQuests(quests);
+            if (merchantUserId) {
+                await mergeHomeDashboardCache(merchantUserId, { rewardQuests: quests });
+            }
+        } catch {
+            if (rewardQuestsRef.current.length === 0) setRewardQuests([]);
+        } finally {
+            if (shouldShowLoading) setIsRewardQuestsLoading(false);
+        }
+    }, [authToken, merchantUserId]);
+
+    const loadMerchantGoals = useCallback(async (silent = false) => {
+        if (!authToken) {
+            setMerchantGoals([]);
+            return;
+        }
+
+        const shouldShowLoading = !silent && merchantGoalsRef.current.length === 0;
+        try {
+            if (shouldShowLoading) setIsMerchantGoalsLoading(true);
+            const response = await fetchMerchantGoalsRequest(authToken);
+            const goals = response.data || [];
+            setMerchantGoals(goals);
+            if (merchantUserId) {
+                await mergeHomeDashboardCache(merchantUserId, { merchantGoals: goals });
+            }
+        } catch {
+            if (merchantGoalsRef.current.length === 0) setMerchantGoals([]);
+        } finally {
+            if (shouldShowLoading) setIsMerchantGoalsLoading(false);
+        }
+    }, [authToken, merchantUserId]);
+
+    const loadWalletBalance = useCallback(async (silent = false) => {
+        if (!authToken) {
+            setWalletBalance(0);
+            setIsWalletReady(true);
+            return;
+        }
+        try {
+            const response = await fetchCoinHistorySummaryRequest(authToken);
+            const balance = Number(response.data?.currentBalance ?? 0);
+            setWalletBalance(balance);
+            setIsWalletReady(true);
+            if (merchantUserId) {
+                await mergeHomeDashboardCache(merchantUserId, { walletBalance: balance });
+            }
+        } catch {
+            if (!silent && !isWalletReady) {
+                setWalletBalance(0);
+                setIsWalletReady(true);
+            }
+        }
+    }, [authToken, isWalletReady, merchantUserId]);
+
+    const refreshHomeData = useCallback(
+        async (silent = true) => {
+            await Promise.all([
+                loadAnalytics(silent),
+                loadRewardQuests(silent),
+                loadMerchantGoals(silent),
+                loadWalletBalance(silent),
+                refreshIncomingRequests(silent),
+            ]);
+            setHomeRefreshToken((prev) => prev + 1);
+        },
+        [loadAnalytics, loadRewardQuests, loadMerchantGoals, loadWalletBalance, refreshIncomingRequests],
+    );
+
+    const handleHomeRefresh = useCallback(async () => {
+        setIsHomeRefreshing(true);
+        try {
+            await refreshHomeData(true);
+        } finally {
+            setIsHomeRefreshing(false);
+        }
+    }, [refreshHomeData]);
+
+    useEffect(() => {
+        if (!merchantUserId) return;
+
+        let cancelled = false;
+        const hydrateCache = async () => {
+            const cached = await loadHomeDashboardCache(merchantUserId);
+            if (cancelled || !cached) {
+                cacheHydratedRef.current = true;
+                if (authToken && isHomeTabActive) {
+                    await refreshHomeData(false);
+                }
+                return;
+            }
+
+            if (cached.analyticsSummary) setAnalyticsSummary(cached.analyticsSummary);
+            if (cached.rewardQuests?.length) setRewardQuests(cached.rewardQuests);
+            if (cached.merchantGoals?.length) setMerchantGoals(cached.merchantGoals);
+            if (typeof cached.walletBalance === 'number') {
+                setWalletBalance(cached.walletBalance);
+                setIsWalletReady(true);
+            }
+            cacheHydratedRef.current = true;
+
+            if (authToken && isHomeTabActive) {
+                await refreshHomeData(true);
+            }
+        };
+
+        hydrateCache();
+        return () => {
+            cancelled = true;
+        };
+    }, [authToken, isHomeTabActive, merchantUserId, refreshHomeData]);
+
+    useFocusEffect(
+        useCallback(() => {
+            if (!authToken || !cacheHydratedRef.current) return;
+            refreshHomeData(true);
+        }, [authToken, refreshHomeData]),
+    );
+
+    const handleCalendarDatePress = async (item: CalendarItem) => {
+        setSelectedDateKey(item.id);
+
+        if (item.hasCalendarOffer || item.blockReason === 'has_offer') {
+            return;
+        }
+
+        const slotResponse = await checkDateSlotStatus(item.id);
+        if (!slotResponse) {
+            return;
+        }
+
+        if (!isMerchantLocationSlotAvailable(slotResponse)) {
+            appAlert('Slots unavailable', getMerchantLocationSlotMessage(slotResponse, item.id));
+            return;
+        }
+
+        if (item.canCreate) {
+            runIfAccountActive(accountAccess.isActive, () =>
+                navigation.navigate('CreateCalendarOfferScreen', {
+                    selectedDate: item.id,
+                }),
+            );
+            return;
+        }
+
+        if (item.blockReason) {
+            appAlert(
+                'Date unavailable',
+                getCalendarSlotAlertMessage(
+                    {
+                        bookedCount: item.bookedCount,
+                        maxAllowed: item.maxAllowed,
+                        isFull: item.isFull,
+                        isGapBlocked: item.blockReason === 'gap',
+                        hasOffer: item.hasCalendarOffer,
+                        hasCalendarOffer: item.hasCalendarOffer,
+                        offers: [],
+                        canCreate: item.canCreate,
+                        isLocked: item.isLocked,
+                        blockReason: item.blockReason,
+                    },
+                    item.id,
+                ),
+            );
+        }
+    };
+
     const handleQuickActionPress = (id: QuickActionId) => {
         switch (id) {
             case 'add_offer':
@@ -272,36 +705,39 @@ const HomeScreenView = () => {
                 break;
             case 'add_banner':
                 runIfAccountActive(accountAccess.isActive, () =>
-                    navigation.navigate('AddOfferScreen', { entryType: 'banner' }),
+                    navigation.navigate('CreateBannerScreen'),
                 );
                 break;
             case 'bulk_upload':
-                appAlert('Coming soon', 'Bulk Upload will be connected here.');
+                runIfAccountActive(accountAccess.isActive, () =>
+                    navigation.navigate('BulkOffersScreen'),
+                );
+                break;
+            case 'home_delivery':
+                runIfAccountActive(accountAccess.isActive, () =>
+                    navigation.navigate('HomeDeliverySettingsScreen'),
+                );
+                break;
+            case 'user_requests':
+                runIfAccountActive(accountAccess.isActive, () =>
+                    navigation.navigate('UserRequestsListScreen'),
+                );
                 break;
             case 'customer_journal':
-                appAlert('Coming soon', 'Customer Journal will be connected here.');
+                runIfAccountActive(accountAccess.isActive, () =>
+                    navigation.navigate('CustomerJournalListScreen'),
+                );
                 break;
             case 'my_unlocks':
-                appAlert('Coming soon', 'My Unlocks will be connected here.');
+                navigation.navigate('CoinWalletScreen');
                 break;
             default:
                 break;
         }
     };
 
-    const metrics = useMemo(
-        () =>
-            METRIC_ITEMS.map((item) => ({
-                name: item.name,
-                value: item.values[metricsPeriod],
-                trend: item.trends[metricsPeriod],
-                bg: item.bg,
-                icon: item.icon,
-                iconBg: item.iconBg,
-                iconColor: item.iconColor,
-            })),
-        [metricsPeriod],
-    );
+    const showMetricsShimmer = isAnalyticsLoading && analyticsSummary === null;
+    const showRewardsShimmer = isRewardQuestsLoading && rewardQuests.length === 0;
 
     const handleMetricsPeriodSelect = (period: MetricsPeriod) => {
         setMetricsPeriod(period);
@@ -485,6 +921,8 @@ const HomeScreenView = () => {
         return (
             <View style={styles.calCardWrap}>
                 <TouchableOpacity
+                    ref={isActive ? tourCalendarRef : undefined}
+                    collapsable={false}
                     activeOpacity={0.75}
                     style={[
                         styles.calCard,
@@ -492,38 +930,7 @@ const HomeScreenView = () => {
                         isActive && styles.calCardSelected,
                     ]}
                     onPress={() => {
-                        setSelectedDateKey(item.id);
-
-                        if (item.canCreate) {
-                            runIfAccountActive(accountAccess.isActive, () =>
-                                navigation.navigate('AddOfferScreen', {
-                                    entryType: 'calendar',
-                                    selectedDate: item.id,
-                                }),
-                            );
-                            return;
-                        }
-
-                        if (item.blockReason) {
-                            appAlert(
-                                'Date unavailable',
-                                getCalendarSlotAlertMessage(
-                                    {
-                                        bookedCount: item.bookedCount,
-                                        maxAllowed: item.maxAllowed,
-                                        isFull: item.isFull,
-                                        isGapBlocked: item.blockReason === 'gap',
-                                        hasOffer: item.blockReason === 'has_offer',
-                                        hasCalendarOffer: item.blockReason === 'has_offer',
-                                        offers: [],
-                                        canCreate: item.canCreate,
-                                        isLocked: item.isLocked,
-                                        blockReason: item.blockReason,
-                                    },
-                                    item.id,
-                                ),
-                            );
-                        }
+                        handleCalendarDatePress(item);
                     }}
                 >
                     {shouldShowCalendarLock(item) && (
@@ -549,10 +956,6 @@ const HomeScreenView = () => {
     return (
         <View style={styles.container}>
             <View style={styles.header}>
-                <TouchableOpacity style={styles.hdrIconBtn}>
-                    <MaterialCommunityIcons name="menu" size={22} color="#475569" />
-                </TouchableOpacity>
-
                 <View style={styles.logoRow}>
                     <Text style={styles.logoText}>BachatBazaar</Text>
                     <View style={styles.proBadge}>
@@ -561,11 +964,44 @@ const HomeScreenView = () => {
                 </View>
 
                 <View style={styles.hdrRight}>
-                    <TouchableOpacity style={styles.hdrIconBtn}>
-                        <MaterialCommunityIcons name="chart-bar" size={20} color="#475569" />
+                    <TouchableOpacity
+                        ref={tourWalletRef}
+                        style={styles.walletChip}
+                        activeOpacity={0.85}
+                        collapsable={false}
+                        onPress={() => navigation.navigate('CoinWalletScreen')}
+                    >
+                        <View style={styles.walletChipIcon}>
+                            <MaterialCommunityIcons name="circle-multiple" size={15} color="#CA8A04" />
+                        </View>
+                        {!isWalletReady ? (
+                            <WalletChipSkeleton />
+                        ) : (
+                            <Text style={styles.walletChipText}>{formatCoins(walletBalance)}</Text>
+                        )}
                     </TouchableOpacity>
 
-                    <TouchableOpacity style={styles.hdrIconBtn}>
+                    <TouchableOpacity
+                        style={styles.hdrIconBtn}
+                        activeOpacity={0.7}
+                        onPress={() =>
+                            runIfAccountActive(accountAccess.isActive, () =>
+                                navigation.navigate('OfferQrScanScreen'),
+                            )
+                        }
+                    >
+                        <MaterialCommunityIcons name="qrcode-scan" size={20} color={colors.primaryDark} />
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        style={styles.hdrIconBtn}
+                        activeOpacity={0.7}
+                        onPress={() =>
+                            runIfAccountActive(accountAccess.isActive, () =>
+                                navigateMainScreen('MerchantNotificationsScreen'),
+                            )
+                        }
+                    >
                         <MaterialCommunityIcons name="bell-outline" size={20} color="#475569" />
                         <View style={styles.notifDot} />
                     </TouchableOpacity>
@@ -573,10 +1009,21 @@ const HomeScreenView = () => {
             </View>
 
             <ScrollView
+                ref={homeScrollRef}
                 showsVerticalScrollIndicator={false}
-                scrollEnabled={!isQuickActionsEditing}
-                contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomScrollPadding }]}
+                scrollEnabled={!isQuickActionsEditing && !isTourVisible}
+                contentContainerStyle={[styles.scrollContent, { paddingBottom: homeScrollPadding }]}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={isHomeRefreshing}
+                        onRefresh={handleHomeRefresh}
+                        colors={[colors.primary]}
+                        tintColor={colors.primary}
+                    />
+                }
             >
+               <StoreStatusBar />
+
                <View>
                    <View style={styles.calPanelTop}>
                        <Text style={styles.calPanelDate}>{selectedDateText}</Text>
@@ -620,6 +1067,21 @@ const HomeScreenView = () => {
                            renderItem={renderCalendarItem}
                        />
                    </View>
+
+                   {selectedSlotUnavailableMessage ? (
+                       <View style={[styles.slotStatusBanner, styles.slotStatusBannerUnavailable]}>
+                           <View style={styles.slotStatusMessageRow}>
+                               <MaterialCommunityIcons
+                                   name="alert-circle-outline"
+                                   size={18}
+                                   color="#DC2626"
+                               />
+                               <Text style={[styles.slotStatusText, styles.slotStatusTextUnavailable]}>
+                                   {selectedSlotUnavailableMessage}
+                               </Text>
+                           </View>
+                       </View>
+                   ) : null}
                </View>
   <View style={styles.secHeader}>
                     <Text style={styles.secTitle}>Quick Action</Text>
@@ -627,13 +1089,19 @@ const HomeScreenView = () => {
                 <QuickActionsBar
                     onActionPress={handleQuickActionPress}
                     onInteractionChange={setIsQuickActionsEditing}
+                    tourAnchorRef={tourQuickActionsRef}
                 />
 
                 <View style={styles.metricsSection}>
+                    {showMetricsShimmer ? (
+                        <View ref={tourMetricsRef} collapsable={false}>
+                            <MetricsGridSkeleton />
+                        </View>
+                    ) : (
                     <View style={styles.metricsGrid}>
                         {metrics.map((m, i) => (
                             <View
-                                key={i}
+                                key={m.name}
                                 style={[
                                     styles.metCardWrap,
                                     showMetricsPeriodMenu &&
@@ -643,7 +1111,11 @@ const HomeScreenView = () => {
                             >
                                 <View style={[styles.metCard, { backgroundColor: m.bg }]}>
                                     <View style={styles.metTop}>
-                                        <View style={[styles.metIcon, { backgroundColor: m.iconBg }]}>
+                                        <View
+                                            ref={i === 0 ? tourMetricsRef : undefined}
+                                            collapsable={false}
+                                            style={[styles.metIcon, { backgroundColor: m.iconBg }]}
+                                        >
                                             <MaterialCommunityIcons
                                                 name={m.icon as any}
                                                 size={18}
@@ -651,31 +1123,69 @@ const HomeScreenView = () => {
                                             />
                                         </View>
 
-                                        <View style={styles.metTrend}>
-                                            <MaterialCommunityIcons
-                                                name="trending-up"
-                                                size={13}
-                                                color="#10B981"
-                                            />
-                                            <Text style={styles.metTrendText}>{m.trend}</Text>
-                                        </View>
+                                        {!!m.trend && (
+                                            <View style={styles.metTrend}>
+                                                <Text style={styles.metTrendText}>{m.trend}</Text>
+                                            </View>
+                                        )}
                                     </View>
 
-                                    <Text style={styles.metVal}>{m.value}</Text>
+                                    {isAnalyticsLoading && analyticsSummary !== null ? (
+                                        <Text style={[styles.metVal, styles.metValRefreshing]}>{m.value}</Text>
+                                    ) : (
+                                        <Text style={styles.metVal}>{m.value}</Text>
+                                    )}
                                     {renderMetricLabel(m.name, i)}
                                 </View>
                                 {renderMetricPeriodMenu(i)}
                             </View>
                         ))}
                     </View>
+                    )}
                 </View>
 
                 <View style={styles.bottomWidgets}>
-                    <ProgressRewards />
-                    <HomeTasks />
+                    {showRewardsShimmer ? (
+                        <ProgressRewardsSkeleton />
+                    ) : (
+                    <ProgressRewards
+                        quests={rewardQuests}
+                        isLoading={showRewardsShimmer}
+                        tourAnchorRef={tourRewardsRef}
+                    />
+                    )}
+                    <HomeTasks
+                        tourAnchorRef={tourOffersRef}
+                        refreshToken={homeRefreshToken}
+                        merchantUserId={merchantUserId}
+                        personalGoals={merchantGoals}
+                        personalGoalsLoading={isMerchantGoalsLoading && merchantGoals.length === 0}
+                        onRefreshPersonalGoals={() => loadMerchantGoals(true)}
+                        onCreatePersonalGoal={() => navigation.navigate('CreateMerchantGoalScreen')}
+                    />
                     <HomeWidgets />
                 </View>
             </ScrollView>
+
+            <HomeFeatureTour
+                visible={isTourVisible}
+                stepIndex={tourStepIndex}
+                scrollRef={homeScrollRef}
+                targetRefs={tourTargetRefs}
+                fixedTargets={tourFixedTargets}
+                headerHeight={56 + insets.top}
+                reservedBottomHeight={tourReservedBottom}
+                onStepChange={setTourStepIndex}
+                onComplete={finishTour}
+                onSkip={skipTour}
+            />
+
+            {hasIncomingRequests && !isTourVisible ? (
+                <HomeIncomingRequestsWidget
+                    requests={incomingRequests}
+                    onDismiss={dismissRequest}
+                />
+            ) : null}
         </View>
     );
 };
@@ -719,7 +1229,7 @@ const styles = StyleSheet.create({
     logoText: {
         fontSize: 19,
         fontWeight: '700',
-        color: colors.orange,
+        color: colors.primary,
         letterSpacing: -0.3,
     },
 
@@ -743,6 +1253,33 @@ const styles = StyleSheet.create({
         gap: 8,
     },
 
+    walletChip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        height: 36,
+        paddingHorizontal: 10,
+        borderRadius: 10,
+        backgroundColor: '#FFFBEB',
+        borderWidth: 0.5,
+        borderColor: '#FDE68A',
+    },
+
+    walletChipIcon: {
+        width: 22,
+        height: 22,
+        borderRadius: 7,
+        backgroundColor: '#FEF3C7',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+
+    walletChipText: {
+        fontSize: 13,
+        fontWeight: '800',
+        color: '#92400E',
+    },
+
     notifDot: {
         position: 'absolute',
         top: 7,
@@ -750,7 +1287,7 @@ const styles = StyleSheet.create({
         width: 7,
         height: 7,
         borderRadius: 3.5,
-        backgroundColor: colors.orange,
+        backgroundColor: colors.primary,
         borderWidth: 1.5,
         borderColor: '#fff',
     },
@@ -760,12 +1297,6 @@ const styles = StyleSheet.create({
     },
 
     calPanel: {
-          backgroundColor: 'transparent',
-          padding: 0,
-          margin: 0,
-          borderRadius: 0,
-          elevation: 0,
-          shadowOpacity: 0,
         marginHorizontal: 16,
         marginTop: 14,
         backgroundColor: '#fff',
@@ -826,6 +1357,40 @@ const styles = StyleSheet.create({
         paddingHorizontal: 18,
         paddingTop: 4,
         paddingBottom: 4,
+    },
+
+    slotStatusBanner: {
+        marginHorizontal: 18,
+        marginTop: 12,
+        borderRadius: 14,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        backgroundColor: '#F8FAFC',
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
+    },
+
+    slotStatusBannerUnavailable: {
+        backgroundColor: '#FEF2F2',
+        borderColor: '#FECACA',
+    },
+
+    slotStatusMessageRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 8,
+    },
+
+    slotStatusText: {
+        flex: 1,
+        fontSize: 12,
+        lineHeight: 18,
+        color: '#475569',
+        fontWeight: '600',
+    },
+
+    slotStatusTextUnavailable: {
+        color: '#B91C1C',
     },
 
     calScrollFadeLeft: {
@@ -1121,6 +1686,14 @@ const styles = StyleSheet.create({
         fontWeight: '700',
         color: '#1E293B',
         lineHeight: 26,
+    },
+    metValRefreshing: {
+        opacity: 0.72,
+    },
+
+    metLoader: {
+        alignSelf: 'flex-start',
+        marginVertical: 4,
     },
 
     metLblTouchable: {

@@ -13,6 +13,7 @@ import {
     InteractionManager,
 } from 'react-native';
 import ScreenSafeArea from '../../../components/ScreenSafeArea';
+import { useSafeBottomPadding } from '../../../helpers/safeArea';
 import React, { useRef, useState, useEffect } from 'react';
 import Feather from 'react-native-vector-icons/Feather';
 import { ScreenBackButton } from '../../../components/ScreenHeader';
@@ -20,12 +21,16 @@ import { colors, screenWidth } from '../../../helpers/styles';
 import { useNavigation, useRoute, CommonActions } from '@react-navigation/native';
 import SuccessModal from '../../../components/SuccessModal';
 import { navigationRef } from '../../../navigation';
-import { resendPhoneOtp, verifyPhoneOtp } from '../../../services/firebasePhoneAuth';
-import { loginOtpRequest, verifySignupOtpRequest } from '../../../services/authApi';
+import {
+    resendOtpRequest,
+    verifyLoginOtpRequest,
+    verifyRegisterOtpRequest,
+} from '../../../services/authApi';
 import { useAppContext } from '../../../context/AppContext';
 import { appAlert } from '../../../services/dialogService';
+import { handleMerchantLoginSession } from '../../../helpers/authLoginNavigation';
 
-const OTP_LENGTH = 6;
+const OTP_LENGTH = 4;
 
 /** Defer navigation until after Modal close / layout (avoids failed transitions). */
 const afterModalNavigate = (go: () => void) => {
@@ -39,8 +44,9 @@ const afterModalNavigate = (go: () => void) => {
 const VerifyOTPView = () => {
     const navigation = useNavigation<any>();
     const route = useRoute<any>();
-    const { phoneNumber, flow } = route.params || {};
-    const { setSession } = useAppContext();
+    const { phoneNumber, rawPhoneNumber, flow } = route.params || {};
+    const phoneForApi = String(rawPhoneNumber || phoneNumber || '').replace(/\D/g, '').slice(-10);
+    const { setSession, clearSession } = useAppContext();
 
     const [otp, setOtp] = useState('');
     const [isFocused, setIsFocused] = useState(false);
@@ -50,6 +56,7 @@ const VerifyOTPView = () => {
     const [showSuccess, setShowSuccess] = useState(false);
     const [isVerifying, setIsVerifying] = useState(false);
     const [isResending, setIsResending] = useState(false);
+    const scrollBottomPadding = useSafeBottomPadding(32);
 
     const otpInputRef = useRef<TextInput | null>(null);
 
@@ -97,21 +104,19 @@ const VerifyOTPView = () => {
 
     const handleVerify = async () => {
         if (otp.length !== OTP_LENGTH) {
-            appAlert('Invalid OTP', 'Please enter the 6-digit code sent to your phone.');
+            appAlert('Invalid OTP', `Please enter the ${OTP_LENGTH}-digit code sent to your phone.`);
             focusOtpAt(otp.length);
             return;
         }
 
         try {
             setIsVerifying(true);
-            const credential = await verifyPhoneOtp(otp);
-            if (!credential) {
-                throw new Error('Unable to verify OTP right now. Please try again.');
+            if (phoneForApi.length !== 10) {
+                throw new Error('Invalid phone number. Please go back and enter your number again.');
             }
-            const firebaseIdToken = await credential.user.getIdToken(true);
 
             if (flow === 'signup') {
-                const response = await verifySignupOtpRequest(firebaseIdToken);
+                const response = await verifyRegisterOtpRequest(phoneForApi, otp);
                 await setSession(response.token, response.merchant);
                 navigation.navigate('SecureAccount', {
                     phoneNumber,
@@ -120,29 +125,21 @@ const VerifyOTPView = () => {
                 return;
             }
 
+            const response = await verifyLoginOtpRequest(phoneForApi, otp);
+
             if (flow === 'forgot') {
                 navigation.navigate('ForgotPasswordReset', {
-                    otpToken: firebaseIdToken,
+                    otpToken: response.token,
                     phoneNumber,
                 });
                 return;
             }
-
-            const response = await loginOtpRequest(firebaseIdToken);
             const sessionStatus = await setSession(response.token, response.merchant);
-            if (sessionStatus.isComplete) {
-                if (!navigationRef.isReady()) {
-                    return;
-                }
-                navigationRef.dispatch(
-                    CommonActions.reset({
-                        index: 0,
-                        routes: [{ name: 'MainStack' }],
-                    }),
-                );
-                return;
-            }
-            setShowSuccess(true);
+            await handleMerchantLoginSession({
+                sessionStatus,
+                clearSession,
+                onIncompleteSetup: () => setShowSuccess(true),
+            });
         } catch (error: any) {
             appAlert('Verification failed', error?.message || 'The OTP is incorrect or expired. Please try again.');
             setOtp('');
@@ -155,7 +152,10 @@ const VerifyOTPView = () => {
     const handleResend = async () => {
         try {
             setIsResending(true);
-            await resendPhoneOtp();
+            if (phoneForApi.length !== 10) {
+                throw new Error('Invalid phone number. Please go back and enter your number again.');
+            }
+            await resendOtpRequest(phoneForApi);
             setOtp('');
             setTimer(45);
             focusOtpAt(0);
@@ -176,7 +176,7 @@ const VerifyOTPView = () => {
     };
 
     return (
-        <ScreenSafeArea style={styles.container}>
+        <ScreenSafeArea style={styles.container} edges={['top']}>
             <KeyboardAvoidingView
                 style={styles.flex}
                 behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -185,7 +185,7 @@ const VerifyOTPView = () => {
                 <ScrollView
                     showsVerticalScrollIndicator={false}
                     keyboardShouldPersistTaps="handled"
-                    contentContainerStyle={styles.scrollContent}
+                    contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}
                 >
                     <ScreenBackButton style={styles.backButton} />
 
@@ -201,7 +201,7 @@ const VerifyOTPView = () => {
                     <View style={styles.card}>
                         <Text style={styles.title}>Verify your phone</Text>
                         <Text style={styles.subtitle}>
-                            Enter the 6-digit code sent to{' '}
+                            Enter the {OTP_LENGTH}-digit code sent to{' '}
                             <Text style={styles.boldText}>{phoneNumber || '+1 (555) 000-1234'}</Text>
                         </Text>
 
@@ -335,7 +335,6 @@ const styles = StyleSheet.create({
     scrollContent: {
         flexGrow: 1,
         paddingHorizontal: 20,
-        paddingBottom: 32,
     },
     backButton: {
         alignSelf: 'flex-start',

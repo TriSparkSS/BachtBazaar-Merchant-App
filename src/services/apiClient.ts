@@ -5,7 +5,10 @@ type RequestOptions = {
   body?: any;
   token?: string | null;
   isFormData?: boolean;
+  isUrlEncoded?: boolean;
   extraHeaders?: Record<string, string>;
+  /** When true, responses with `success: false` are returned instead of throwing (e.g. failed doc verification). */
+  allowSuccessFalse?: boolean;
 };
 
 const API_DEBUG = true;
@@ -44,15 +47,27 @@ const getDebugBody = (body: any, isFormData: boolean) => {
 };
 
 export const apiRequest = async <T>(path: string, options: RequestOptions = {}): Promise<T> => {
-  const { method = 'GET', body, token, isFormData = false, extraHeaders } = options;
+  const {
+    method = 'GET',
+    body,
+    token,
+    isFormData = false,
+    isUrlEncoded = false,
+    extraHeaders,
+    allowSuccessFalse = false,
+  } = options;
   const url = buildUrl(path);
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
   };
 
-  if (!isFormData) {
+  if (!isFormData && !isUrlEncoded) {
     headers['Content-Type'] = 'application/json';
+  }
+
+  if (isUrlEncoded) {
+    headers['Content-Type'] = 'application/x-www-form-urlencoded';
   }
 
   if (token) {
@@ -77,7 +92,13 @@ export const apiRequest = async <T>(path: string, options: RequestOptions = {}):
     const response = await fetch(url, {
       method,
       headers,
-      body: body ? (isFormData ? body : JSON.stringify(body)) : undefined,
+      body: body
+        ? isFormData
+          ? body
+          : isUrlEncoded
+            ? body
+            : JSON.stringify(body)
+        : undefined,
     });
 
     const rawText = await response.text();
@@ -86,6 +107,9 @@ export const apiRequest = async <T>(path: string, options: RequestOptions = {}):
     try {
       data = rawText ? JSON.parse(rawText) : {};
     } catch (parseError) {
+      if (rawText.trim().startsWith('<!')) {
+        throw new Error('Unexpected server response. Please try again later.');
+      }
       data = { rawText };
       if (API_DEBUG) {
         console.log('[API PARSE ERROR]', {
@@ -107,7 +131,7 @@ export const apiRequest = async <T>(path: string, options: RequestOptions = {}):
       });
     }
 
-    if (!response.ok || data?.success === false) {
+    if (!response.ok || (data?.success === false && !allowSuccessFalse)) {
       const errorMessage = data?.message || `Request failed with status ${response.status}`;
       if (API_DEBUG) {
         console.log('[API ERROR RESPONSE]', {
@@ -157,3 +181,26 @@ export const createFilePart = (file: any, fallbackName: string) => ({
   type: file?.type || 'application/octet-stream',
   name: file?.name || fallbackName,
 });
+
+/** True only for device-local files the user picked (not server URLs or base64 previews). */
+export const isLocalUploadableFileUri = (uri?: string | null): boolean => {
+  if (!uri?.trim()) {
+    return false;
+  }
+  const trimmed = uri.trim();
+  if (trimmed.startsWith('data:')) {
+    return false;
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    return false;
+  }
+  return trimmed.startsWith('file:') || trimmed.startsWith('content:') || trimmed.startsWith('/');
+};
+
+/** Returns the file object only when it is a new local pick suitable for multipart upload. */
+export const asLocalUploadImageFile = (file: any): any | undefined => {
+  if (!file?.uri || !isLocalUploadableFileUri(file.uri)) {
+    return undefined;
+  }
+  return file;
+};

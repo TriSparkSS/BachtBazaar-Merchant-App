@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Dimensions,
   Image,
   Modal,
   ScrollView,
@@ -12,18 +13,22 @@ import {
   View,
 } from 'react-native';
 import ScreenSafeArea from '../../../../components/ScreenSafeArea';
+import ScreenFooter from '../../../../components/ScreenFooter';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import { launchCamera, launchImageLibrary } from 'react-native-image-picker';
 import { colors } from '../../../../helpers/styles';
 import { ScreenBackButton } from '../../../../components/ScreenHeader';
 import { useAppContext } from '../../../../context/AppContext';
 import { appAlert } from '../../../../services/dialogService';
+import { CroppedImageFile } from '../../../../helpers/cropImageToAspectRatio';
+import { pickOfferSquareImageOrNull } from '../../../../helpers/pickOfferSquareImage';
+import { resolveStoreCoordinates } from '../../../../helpers/deviceLocation';
 import OfferRewardSetupStep, { getRewardCategory } from './offerFlow/OfferRewardSetupStep';
 import type { RewardSetupState } from './offerFlow/OfferRewardSetupStep';
 import OfferReviewStep from './offerFlow/OfferReviewStep';
 import {
   buildValidationMessage,
+  getMaximumDiscountCapError,
   getMissingFieldLabels,
   OfferFieldErrors,
   validateOfferStep,
@@ -34,12 +39,30 @@ import {
   resolveMerchantItemModeWithCategories,
 } from './offerFlow/merchantItemMode';
 import { toLocalYmd, validateCalendarOfferDate } from '../../../../helpers/offerCalendarRules';
+import { generateAutoOfferTitle } from './offerFlow/rewardTypeUtils';
+import {
+  getDefaultScratchOfferEndDate,
+  getMaxScratchOfferEndDate,
+  isFutureOfferStart,
+  MAX_SCRATCH_OFFER_VALIDITY_DAYS,
+  normalizeOfferDate,
+} from './offerFlow/offerDateRules';
+import OfferFeedbackModal from '../../../../components/OfferFeedbackModal';
+import DisplayableImage from '../../../../components/DisplayableImage';
+import { toAbsoluteMediaUrl } from '../../../../helpers/mediaUrl';
 import {
   Category,
   createMerchantOfferRequest,
+  saveOfferDraftRequest,
+  deleteOfferDraftRequest,
+  resolveOfferDraftId,
+  extractPublishedOfferId,
   fetchAiAutofillDescriptionRequest,
   createMerchantOfferTypeRequest,
+  deleteMerchantOfferTypeRequest,
   fetchDiscoverTemplatesRequest,
+  filterDiscoverTemplatesByAspectRatio,
+  MERCHANT_TEMPLATE_ASPECT_OFFER,
   fetchCategoriesRequest,
   fetchMerchantOfferTypesRequest,
   fetchMerchantSubOfferTypesRequest,
@@ -63,6 +86,9 @@ const slugifyValue = (value: string) =>
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '');
 
+const isMerchantCreatedOfferType = (item: MerchantOfferType) =>
+  String(item.created_by_type || '').toLowerCase() === 'merchant';
+
 const resolveRewardIcon = (value?: string) => {
   const v = String(value || '').toLowerCase();
   if (v.includes('percent')) return 'percent-outline';
@@ -83,17 +109,9 @@ const resolveId = (value: any): string => {
   return '';
 };
 
-const resolveTemplateUrl = (url?: string) => {
-  if (!url) return '';
-  if (/^https?:\/\//i.test(url)) return url;
-  return `http://bachatbazaar.tech${url.startsWith('/') ? '' : '/'}${url}`;
-};
+const resolveTemplateUrl = (url?: string) => toAbsoluteMediaUrl(url);
 
-const resolveAssetUrl = (url?: string) => {
-  if (!url) return '';
-  if (/^https?:\/\//i.test(url)) return url;
-  return `https://bachatbazaar.tech${url.startsWith('/') ? '' : '/'}${url}`;
-};
+const resolveAssetUrl = (url?: string) => toAbsoluteMediaUrl(url);
 
 const templateGallery = [
   { id: 'g1', uri: 'https://dummyimage.com/800x450/6b0000/f1d27a&text=60%25+OFF' },
@@ -101,6 +119,17 @@ const templateGallery = [
   { id: 'g3', uri: 'https://dummyimage.com/800x450/b45309/ffffff&text=80%25+OFF' },
   { id: 'g4', uri: 'https://dummyimage.com/800x450/14532d/ffffff&text=FESTIVE+DEAL' },
 ];
+
+const OFFER_FLOW_TOTAL_STEPS = 4;
+const REVIEW_STEP = 4;
+const OFFER_IMAGE_ASPECT_RATIO = 1;
+const PHONE_PREVIEW_WIDTH = Math.min(280, Dimensions.get('window').width - 72);
+const DEFAULT_WINNER_LIMIT = 25;
+const MIN_WINNER_LIMIT = 1;
+const MAX_WINNER_LIMIT = 9999;
+
+const normalizeWinnerLimit = (value: number) =>
+  Math.min(MAX_WINNER_LIMIT, Math.max(MIN_WINNER_LIMIT, Math.round(value)));
 
 const formatDateLabel = (date: Date) =>
   date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -125,9 +154,12 @@ const AddOfferScreen = () => {
   const { authToken, shopDraft } = useAppContext();
   const entryType = (route?.params?.entryType || 'offer') as 'offer' | 'banner' | 'calendar';
   const preselectedDate = String(route?.params?.selectedDate || '');
+  const routeDraftId = resolveOfferDraftId(route?.params?.draft);
   const isBannerMode = entryType === 'banner';
   const isCalendarMode = entryType === 'calendar';
+  const isScratchOfferMode = entryType === 'offer';
   const [step, setStep] = useState(1);
+  const contentScrollRef = useRef<ScrollView>(null);
   const [rewardType, setRewardType] = useState('');
   const [rewardTypes, setRewardTypes] = useState<MerchantOfferType[]>([]);
   const [isLoadingRewardTypes, setIsLoadingRewardTypes] = useState(false);
@@ -135,6 +167,7 @@ const AddOfferScreen = () => {
   const [customLabel, setCustomLabel] = useState('');
   const [customDescription, setCustomDescription] = useState('');
   const [isSubmittingCustomType, setIsSubmittingCustomType] = useState(false);
+  const [deletingRewardTypeId, setDeletingRewardTypeId] = useState('');
   const [subOfferTypes, setSubOfferTypes] = useState<MerchantSubOfferType[]>([]);
   const [selectedSubOfferTypeId, setSelectedSubOfferTypeId] = useState('');
   const [isLoadingSubOfferTypes, setIsLoadingSubOfferTypes] = useState(false);
@@ -150,6 +183,7 @@ const AddOfferScreen = () => {
   const [services, setServices] = useState<MerchantService[]>([]);
   const [isLoadingTargetData, setIsLoadingTargetData] = useState(false);
   const [title, setTitle] = useState('');
+  const [isTitleManuallyEdited, setIsTitleManuallyEdited] = useState(false);
   const [description, setDescription] = useState('');
   const [minimumPurchase, setMinimumPurchase] = useState('');
   const [discountPercent, setDiscountPercent] = useState('');
@@ -171,17 +205,20 @@ const AddOfferScreen = () => {
   const [endDate, setEndDate] = useState('');
   const [startDateValue, setStartDateValue] = useState<Date | null>(null);
   const [endDateValue, setEndDateValue] = useState<Date | null>(null);
-  const [winnerLimit, setWinnerLimit] = useState('');
+  const [winnerLimit, setWinnerLimit] = useState(DEFAULT_WINNER_LIMIT);
+  const [winnerLimitInput, setWinnerLimitInput] = useState(String(DEFAULT_WINNER_LIMIT));
+  const [isEditingWinnerLimit, setIsEditingWinnerLimit] = useState(false);
   const [isGeneratingDescription, setIsGeneratingDescription] = useState(false);
   const [dateTarget, setDateTarget] = useState<'start' | 'end'>('start');
   const [showDateModal, setShowDateModal] = useState(false);
   const [calendarMonth, setCalendarMonth] = useState(new Date());
+  const scratchDatesInitialized = useRef(false);
 
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const [templates, setTemplates] = useState<MerchantTemplate[]>([]);
   const [isLoadingTemplates, setIsLoadingTemplates] = useState(false);
   const [selectedGalleryTemplateId, setSelectedGalleryTemplateId] = useState(templateGallery[0].id);
-  const [templateSource, setTemplateSource] = useState<'dynamic' | 'gallery'>('gallery');
+  const [templateSource, setTemplateSource] = useState<'dynamic' | 'gallery' | 'upload'>('dynamic');
   const [bannerTitleText, setBannerTitleText] = useState('');
   const [bannerSubText, setBannerSubText] = useState('');
   const [titleX, setTitleX] = useState(12);
@@ -198,15 +235,23 @@ const AddOfferScreen = () => {
   const [imageSize, setImageSize] = useState(60);
   const [editedBannerUri, setEditedBannerUri] = useState('');
   const [pickedTemplateUri, setPickedTemplateUri] = useState('');
+  const [pickedTemplateFile, setPickedTemplateFile] = useState<CroppedImageFile | null>(null);
   const [editorLayers, setEditorLayers] = useState<any[]>([]);
   const [editorOverlayOpacity, setEditorOverlayOpacity] = useState(0.08);
 
   const [termsText, setTermsText] = useState('');
-  const [onlyWalkIn, setOnlyWalkIn] = useState(false);
+  const [attachTermsEnabled, setAttachTermsEnabled] = useState(false);
+  const [dateRangeHintExpanded, setDateRangeHintExpanded] = useState(false);
+  const [onlyWalkIn, setOnlyWalkIn] = useState(true);
   const [ruleOnePerUser, setRuleOnePerUser] = useState(true);
   const [qrRequired, setQrRequired] = useState(true);
-  const [nearbyOnly, setNearbyOnly] = useState(false);
+  const [nearbyOnly, setNearbyOnly] = useState(true);
   const [isPublishing, setIsPublishing] = useState(false);
+  const [feedbackOfferId, setFeedbackOfferId] = useState('');
+  const [feedbackOfferTitle, setFeedbackOfferTitle] = useState('');
+  const [isSavingDraft, setIsSavingDraft] = useState(false);
+  const [isRemovingDraft, setIsRemovingDraft] = useState(false);
+  const [activeDraftId, setActiveDraftId] = useState(routeDraftId);
   const [fieldErrors, setFieldErrors] = useState<OfferFieldErrors>({});
   const [merchantOffers, setMerchantOffers] = useState<MerchantOffer[]>([]);
   const [calendarOffersLoaded, setCalendarOffersLoaded] = useState(false);
@@ -243,6 +288,16 @@ const AddOfferScreen = () => {
   const selectedRewardType = useMemo(
     () => rewardTypes.find((r) => (r.value || r._id) === rewardType) || null,
     [rewardTypes, rewardType],
+  );
+
+  const adminRewardTypes = useMemo(
+    () => rewardTypes.filter((item) => !isMerchantCreatedOfferType(item)),
+    [rewardTypes],
+  );
+
+  const merchantRewardTypes = useMemo(
+    () => rewardTypes.filter((item) => isMerchantCreatedOfferType(item)),
+    [rewardTypes],
   );
 
   const rewardCategory = useMemo(() => getRewardCategory(selectedRewardType), [selectedRewardType]);
@@ -317,9 +372,7 @@ const AddOfferScreen = () => {
   const stepTitle = useMemo(() => {
     if (step === 1) return 'Select Discount Type';
     if (step === 2) return selectedRewardType?.label ? `${selectedRewardType.label} Setup` : 'Reward Setup';
-    if (step === 3) return isBannerMode ? 'Enter Banner Details' : 'Enter Offer Details';
-    if (step === 4) return 'Customize Banner Template';
-    if (step === 5) return 'Set Offer Rules';
+    if (step === 3) return isBannerMode ? 'Banner Details & Customize' : 'Offer Details & Customize';
     return 'Review & Preview';
   }, [step, isBannerMode, selectedRewardType?.label]);
 
@@ -331,7 +384,7 @@ const AddOfferScreen = () => {
       month: 'short',
       year: 'numeric',
     });
-    return `Step ${step} of 6 · ${dateLabel}`;
+    return `Step ${step} of ${OFFER_FLOW_TOTAL_STEPS} · ${dateLabel}`;
   }, [step]);
 
   const buildValidationContext = (targetStep: number) => ({
@@ -346,10 +399,11 @@ const AddOfferScreen = () => {
     description,
     startDateValue,
     endDateValue,
-    winnerLimit,
+    winnerLimit: String(winnerLimit),
     editedBannerUri,
     customImageUri,
     selectedTemplateUri,
+    enforceScratchOfferDateRules: isScratchOfferMode,
   });
 
   const runStepValidation = (targetStep: number) => validateOfferStep(buildValidationContext(targetStep));
@@ -360,6 +414,23 @@ const AddOfferScreen = () => {
     if (message) appAlert('Missing fields', message);
   };
 
+  const applyMaximumDiscountCapValidation = (setupOverride: Partial<RewardSetupState> = {}) => {
+    const mergedSetup = { ...rewardSetupState, ...setupOverride };
+    const capError = getMaximumDiscountCapError({
+      rewardCategory,
+      subOfferTypes,
+      selectedSubOfferTypeId: setupOverride.selectedSubOfferTypeId ?? selectedSubOfferTypeId,
+      rewardSetup: mergedSetup,
+    });
+    setFieldErrors((prev) => {
+      if (capError) return { ...prev, maximumDiscountCap: capError };
+      if (!prev.maximumDiscountCap) return prev;
+      const next = { ...prev };
+      delete next.maximumDiscountCap;
+      return next;
+    });
+  };
+
   const clearFieldError = (key: string) => {
     setFieldErrors((prev) => {
       if (!prev[key]) return prev;
@@ -368,6 +439,40 @@ const AddOfferScreen = () => {
       return next;
     });
   };
+
+  const commitWinnerLimitInput = useCallback((raw = winnerLimitInput) => {
+    const parsed = Number.parseInt(String(raw).trim(), 10);
+    const nextValue = normalizeWinnerLimit(Number.isFinite(parsed) ? parsed : winnerLimit);
+    setWinnerLimit(nextValue);
+    setWinnerLimitInput(String(nextValue));
+    setIsEditingWinnerLimit(false);
+    clearFieldError('winnerLimit');
+  }, [winnerLimit, winnerLimitInput]);
+
+  const adjustWinnerLimit = useCallback((delta: number) => {
+    if (isEditingWinnerLimit) {
+      commitWinnerLimitInput();
+    }
+    setWinnerLimit((current) => {
+      const nextValue = normalizeWinnerLimit(current + delta);
+      setWinnerLimitInput(String(nextValue));
+      clearFieldError('winnerLimit');
+      return nextValue;
+    });
+  }, [commitWinnerLimitInput, isEditingWinnerLimit]);
+
+  const startEditingWinnerLimit = useCallback(() => {
+    setWinnerLimitInput(String(winnerLimit));
+    setIsEditingWinnerLimit(true);
+  }, [winnerLimit]);
+
+  const isScheduledScratchOffer = useMemo(
+    () =>
+      isScratchOfferMode &&
+      !!startDateValue &&
+      isFutureOfferStart(startDateValue),
+    [isScratchOfferMode, startDateValue],
+  );
 
   const autoVisibleHours = useMemo(() => {
     if (isBannerMode || isCalendarMode) return '24';
@@ -386,7 +491,7 @@ const AddOfferScreen = () => {
       return;
     }
     setFieldErrors({});
-    setStep((prev) => Math.min(prev + 1, 6));
+    setStep((prev) => Math.min(prev + 1, OFFER_FLOW_TOTAL_STEPS));
   };
 
   const back = () => {
@@ -406,17 +511,16 @@ const AddOfferScreen = () => {
     return `${y}-${m}-${d}`;
   };
 
-  const handlePublishOffer = async () => {
+  const collectOfferPayload = () => {
     if (!authToken) {
       appAlert('Session expired', 'Please login again.');
-      return;
+      return null;
     }
 
     const mergedErrors: OfferFieldErrors = {
       ...runStepValidation(1),
       ...runStepValidation(2),
       ...runStepValidation(3),
-      ...runStepValidation(4),
     };
     if (Object.keys(mergedErrors).length > 0) {
       showValidationErrors(mergedErrors);
@@ -424,39 +528,28 @@ const AddOfferScreen = () => {
         mergedErrors.rewardType ? 1 :
         mergedErrors.subOfferType || mergedErrors.discountPercent || mergedErrors.paidItem ||
         mergedErrors.freeItem || mergedErrors.rewardItem || mergedErrors.minimumPurchase ||
-        mergedErrors.customRewardName || mergedErrors.flatDiscountProduct || mergedErrors.shopCategory ? 2 :
-        mergedErrors.title || mergedErrors.description || mergedErrors.startDate ||
-        mergedErrors.endDate || mergedErrors.winnerLimit ? 3 : 4;
+        mergedErrors.customRewardName || mergedErrors.flatDiscountProduct || mergedErrors.shopCategory ||
+        mergedErrors.maximumDiscountCap ? 2 :
+        3;
       setStep(firstErrorStep);
-      return;
+      return null;
     }
 
     const selectedOfferTypeId = rewardTypes.find((r) => (r.value || r._id) === rewardType)?._id || '';
     if (!selectedOfferTypeId) {
       appAlert('Missing reward type', 'Please select reward type.');
       setStep(1);
-      return;
+      return null;
     }
     if (!startDateValue || !endDateValue) {
       setStep(3);
-      return;
+      return null;
     }
-    if (isCalendarMode) {
-      const playDateKey = getDateForApi(startDateValue);
-      const isOutsideActiveWindow =
-        playDateKey !== calendarTodayKey && playDateKey !== calendarTomorrowKey;
-      const validation = validateCalendarOfferDate(playDateKey, merchantOffers, {
-        isOutsideActiveWindow,
-        isPast: false,
-      });
-      if (!validation.ok) {
-        appAlert('Cannot publish', validation.message);
-        return;
-      }
-    }
+
+    const rewardCategory = getRewardCategory(rewardTypes.find((r) => (r.value || r._id) === rewardType) || null);
     const minPurchaseNo = Number(minimumPurchase) || 0;
     const discountNo = Number(discountPercent);
-    const winnersNo = Number(winnerLimit);
+    const winnersNo = winnerLimit;
     const needsDiscountValue =
       rewardCategory === 'percentage' ||
       rewardCategory === 'flat_discount' ||
@@ -464,47 +557,151 @@ const AddOfferScreen = () => {
     if (needsDiscountValue && (!Number.isFinite(discountNo) || discountNo <= 0)) {
       appAlert('Invalid discount', 'Please enter a valid discount value.');
       setStep(2);
-      return;
+      return null;
     }
     if (!Number.isFinite(winnersNo) || winnersNo <= 0) {
       appAlert('Invalid winners', 'Please enter a valid number of winners.');
       setStep(3);
-      return;
+      return null;
     }
 
     const thumbnailUri = editedBannerUri || customImageUri || selectedTemplateUri;
-    if (!thumbnailUri) {
-      appAlert('Missing thumbnail', 'Please select template or add image before publishing.');
-      setStep(4);
-      return;
+    const thumbnailPayload: CroppedImageFile | { uri: string; name: string; type: string } | null =
+      pickedTemplateFile ||
+      (thumbnailUri
+        ? {
+            uri: thumbnailUri,
+            name: 'offer-thumbnail.jpg',
+            type: 'image/jpeg',
+          }
+        : null);
+    if (!thumbnailPayload?.uri) {
+      appAlert('Missing offer image', 'Please select a template or add an offer image before continuing.');
+      setStep(3);
+      return null;
     }
 
+    const coords = resolveStoreCoordinates({
+      latitude: shopDraft.latitude,
+      longitude: shopDraft.longitude,
+    });
+
+    if (!coords) {
+      appAlert(
+        'Shop location required',
+        'Update your shop address and location in profile before saving this offer.',
+      );
+      return null;
+    }
+
+    const displayType = isCalendarMode ? 'calendar' : isBannerMode ? 'banner' : 'all';
+
+    return {
+      token: authToken,
+      thumbnail: thumbnailPayload,
+      displayType,
+      offerTypeId: selectedOfferTypeId,
+      subOfferTypeId: selectedSubOfferTypeId || undefined,
+      title: title.trim(),
+      description: description.trim(),
+      startDate: getDateForApi(startDateValue),
+      endDate: getDateForApi(endDateValue),
+      minimumPurchaseAmount: minPurchaseNo,
+      discountPercentage: needsDiscountValue ? discountNo : 1,
+      numberOfWinners: winnersNo,
+      onlyForWalkInCustomers: onlyWalkIn,
+      qrRedemptionRequired: qrRequired,
+      showToUsersNearbyOnly: nearbyOnly,
+      termsAndConditions: attachTermsEnabled ? termsText.trim() : undefined,
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+    };
+  };
+
+  const handleSaveDraft = async () => {
+    const payload = collectOfferPayload();
+    if (!payload) return;
+
+    try {
+      setIsSavingDraft(true);
+      setFieldErrors({});
+      const response = await saveOfferDraftRequest(payload);
+      const draftId = resolveOfferDraftId(response.data);
+      if (draftId) setActiveDraftId(draftId);
+      appAlert('Draft saved', 'Your offer has been saved as a draft. You can publish it anytime from Offer Manager.', [
+        { text: 'OK', onPress: () => navigation.navigate('BottomStack', { screen: 'BannerScreen', params: { initialTab: 'drafts' } }) },
+      ]);
+    } catch (error: any) {
+      appAlert('Save draft failed', error?.message || 'Unable to save offer draft right now.');
+    } finally {
+      setIsSavingDraft(false);
+    }
+  };
+
+  const handleRemoveDraft = () => {
+    if (!authToken || !activeDraftId || isRemovingDraft) return;
+
+    appAlert('Remove draft', 'Are you sure you want to remove this draft offer?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            setIsRemovingDraft(true);
+            await deleteOfferDraftRequest(authToken, activeDraftId);
+            setActiveDraftId('');
+            appAlert('Draft removed', 'The draft offer has been deleted.', [
+              { text: 'OK', onPress: () => navigation.navigate('BottomStack', { screen: 'BannerScreen', params: { initialTab: 'drafts' } }) },
+            ]);
+          } catch (error: any) {
+            appAlert('Remove failed', error?.message || 'Unable to remove this draft right now.');
+          } finally {
+            setIsRemovingDraft(false);
+          }
+        },
+      },
+    ]);
+  };
+
+  const handlePublishOffer = async () => {
     try {
       setIsPublishing(true);
       setFieldErrors({});
-      const displayType = isCalendarMode
-        ? 'calendar'
-        : isBannerMode
-          ? 'banner'
-          : 'all';
-      await createMerchantOfferRequest({
-        token: authToken,
-        thumbnail: {
-          uri: thumbnailUri,
-          name: 'offer-thumbnail.jpg',
-          type: 'image/jpeg',
-        },
-        displayType,
-        offerTypeId: selectedOfferTypeId,
-        subOfferTypeId: selectedSubOfferTypeId || undefined,
-        title: title.trim(),
-        description: description.trim(),
-        startDate: getDateForApi(startDateValue),
-        endDate: getDateForApi(endDateValue),
-        minimumPurchaseAmount: minPurchaseNo,
-        discountPercentage: needsDiscountValue ? discountNo : 1,
-        numberOfWinners: winnersNo,
-      });
+      const payload = collectOfferPayload();
+      if (!payload) {
+        return;
+      }
+      if (isCalendarMode) {
+        const playDateKey = payload.startDate;
+        const isOutsideActiveWindow =
+          playDateKey !== calendarTodayKey && playDateKey !== calendarTomorrowKey;
+        const validation = validateCalendarOfferDate(playDateKey, merchantOffers, {
+          isOutsideActiveWindow,
+          isPast: false,
+        });
+        if (!validation.ok) {
+          appAlert('Cannot publish', validation.message);
+          return;
+        }
+      }
+      const response = await createMerchantOfferRequest(payload);
+      if (isScheduledScratchOffer) {
+        appAlert(
+          'Success',
+          `Offer saved as draft. It will automatically go live on ${startDate} and stay active until ${endDate}.`,
+          [{ text: 'OK', onPress: () => navigation.navigate('BottomStack', { screen: 'BannerScreen' }) }],
+        );
+        return;
+      }
+
+      const offerId = extractPublishedOfferId(response);
+      if (offerId && authToken) {
+        setFeedbackOfferTitle(payload.title || title);
+        setFeedbackOfferId(offerId);
+        return;
+      }
+
       appAlert('Success', 'Offer campaign submitted and listed successfully.', [
         { text: 'OK', onPress: () => navigation.navigate('BottomStack', { screen: 'BannerScreen' }) },
       ]);
@@ -545,14 +742,23 @@ const AddOfferScreen = () => {
     }
   };
 
+  const normalizeDate = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+
   const openDatePicker = (target: 'start' | 'end') => {
     if (isCalendarMode) return;
     if (isBannerMode && target === 'end') return;
     setDateTarget(target);
+    const today = normalizeDate(new Date());
+    const anchorDate =
+      target === 'end' && startDateValue
+        ? normalizeDate(startDateValue)
+        : startDateValue
+          ? normalizeDate(startDateValue)
+          : today;
+    const monthAnchor = anchorDate >= today ? anchorDate : today;
+    setCalendarMonth(new Date(monthAnchor.getFullYear(), monthAnchor.getMonth(), 1));
     setShowDateModal(true);
   };
-
-  const normalizeDate = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 
   const selectDate = (date: Date) => {
     const picked = normalizeDate(date);
@@ -563,7 +769,20 @@ const AddOfferScreen = () => {
       return;
     }
 
-    if (!isBannerMode && dateTarget === 'end' && startDateValue && picked < startDateValue) {
+    if (isScratchOfferMode && dateTarget === 'end' && startDateValue) {
+      const maxEnd = getMaxScratchOfferEndDate(startDateValue);
+      if (picked < normalizeDate(startDateValue)) {
+        appAlert('Invalid end date', 'End date cannot be earlier than start date.');
+        return;
+      }
+      if (picked > maxEnd) {
+        appAlert(
+          'Invalid end date',
+          `Offer validity cannot exceed ${MAX_SCRATCH_OFFER_VALIDITY_DAYS} days from start date.`,
+        );
+        return;
+      }
+    } else if (!isBannerMode && !isScratchOfferMode && dateTarget === 'end' && startDateValue && picked < startDateValue) {
       appAlert('Invalid end date', 'End date cannot be earlier than start date.');
       return;
     }
@@ -577,7 +796,11 @@ const AddOfferScreen = () => {
     } else if (dateTarget === 'start') {
       setStartDate(formatted);
       setStartDateValue(picked);
-      if (endDateValue && endDateValue < picked) {
+      if (isScratchOfferMode) {
+        const defaultEnd = getDefaultScratchOfferEndDate(picked);
+        setEndDate(formatDateLabel(defaultEnd));
+        setEndDateValue(defaultEnd);
+      } else if (endDateValue && endDateValue < picked) {
         setEndDate('');
         setEndDateValue(null);
       }
@@ -591,12 +814,36 @@ const AddOfferScreen = () => {
     setShowDateModal(false);
   };
 
+  const calendarToday = useMemo(() => normalizeDate(new Date()), []);
   const calendarTodayKey = useMemo(() => toLocalYmd(new Date()), []);
+
+  const canGoToPreviousCalendarMonth = useMemo(() => {
+    return (
+      calendarMonth.getFullYear() > calendarToday.getFullYear() ||
+      (calendarMonth.getFullYear() === calendarToday.getFullYear() &&
+        calendarMonth.getMonth() > calendarToday.getMonth())
+    );
+  }, [calendarMonth, calendarToday]);
   const calendarTomorrowKey = useMemo(() => {
     const d = new Date();
     d.setDate(d.getDate() + 1);
     return toLocalYmd(d);
   }, []);
+
+  useEffect(() => {
+    contentScrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [step]);
+
+  useEffect(() => {
+    if (!isScratchOfferMode || scratchDatesInitialized.current) return;
+    scratchDatesInitialized.current = true;
+    const today = normalizeOfferDate(new Date());
+    const defaultEnd = getDefaultScratchOfferEndDate(today);
+    setStartDate(formatDateLabel(today));
+    setEndDate(formatDateLabel(defaultEnd));
+    setStartDateValue(today);
+    setEndDateValue(defaultEnd);
+  }, [isScratchOfferMode]);
 
   useEffect(() => {
     if (!isCalendarMode || !authToken) return;
@@ -690,35 +937,35 @@ const AddOfferScreen = () => {
     });
   };
 
-  const pickBannerImageFromGallery = async () => {
-    const result = await launchImageLibrary({
-      mediaType: 'photo',
-      selectionLimit: 1,
-      quality: 1,
-    });
-    const uri = result.assets?.[0]?.uri;
-    if (!uri) return;
-    setPickedTemplateUri(uri);
-    setCustomImageUri(uri);
+  const applyPickedOfferImage = (cropped: CroppedImageFile) => {
+    setPickedTemplateFile(cropped);
+    setPickedTemplateUri(cropped.uri);
+    setCustomImageUri('');
+    setTemplateSource('upload');
+    setSelectedTemplateId('');
     setEditedBannerUri('');
     setEditorLayers([]);
     clearFieldError('bannerImage');
   };
 
+  const pickBannerImageFromGallery = async () => {
+    try {
+      const cropped = await pickOfferSquareImageOrNull('gallery', 'offer-banner.jpg');
+      if (!cropped) return;
+      applyPickedOfferImage(cropped);
+    } catch (error: any) {
+      appAlert('Image crop failed', error?.message || 'Unable to prepare image. Try another photo.');
+    }
+  };
+
   const pickBannerImageFromCamera = async () => {
-    const result = await launchCamera({
-      mediaType: 'photo',
-      cameraType: 'back',
-      quality: 1,
-      saveToPhotos: true,
-    });
-    const uri = result.assets?.[0]?.uri;
-    if (!uri) return;
-    setPickedTemplateUri(uri);
-    setCustomImageUri(uri);
-    setEditedBannerUri('');
-    setEditorLayers([]);
-    clearFieldError('bannerImage');
+    try {
+      const cropped = await pickOfferSquareImageOrNull('camera', 'offer-banner.jpg');
+      if (!cropped) return;
+      applyPickedOfferImage(cropped);
+    } catch (error: any) {
+      appAlert('Image crop failed', error?.message || 'Unable to prepare image. Try again.');
+    }
   };
 
   const openBannerImagePicker = () => {
@@ -739,7 +986,12 @@ const AddOfferScreen = () => {
       if (list.length > 0) {
         const currentStillActive = list.some((item) => (item.value || item._id) === rewardType);
         if (!rewardType || !currentStillActive) {
-          setRewardType(list[0].value || list[0]._id);
+          const adminList = list.filter((item) => !isMerchantCreatedOfferType(item));
+          const merchantList = list.filter((item) => isMerchantCreatedOfferType(item));
+          const defaultItem = adminList[0] || merchantList[0];
+          if (defaultItem) {
+            setRewardType(defaultItem.value || defaultItem._id);
+          }
         }
       }
     } catch (error: any) {
@@ -764,6 +1016,8 @@ const AddOfferScreen = () => {
     setFreeProductId('');
     setFreeServiceId('');
     setCustomerOfferLabel('');
+    setTitle('');
+    setIsTitleManuallyEdited(false);
   }, [rewardType]);
 
   const loadTargetData = async () => {
@@ -871,6 +1125,54 @@ const AddOfferScreen = () => {
     () => subOfferTypes.find((item) => item._id === selectedSubOfferTypeId) || null,
     [subOfferTypes, selectedSubOfferTypeId],
   );
+
+  const autoTitlePaidItemName = useMemo(() => {
+    const product = products.find((item) => item._id === selectedProductId);
+    const service = services.find((item) => item._id === selectedServiceId);
+    return product?.name || service?.name || '';
+  }, [products, services, selectedProductId, selectedServiceId]);
+
+  const autoTitleFreeItemName = useMemo(() => {
+    const product = products.find((item) => item._id === freeProductId);
+    const service = services.find((item) => item._id === freeServiceId);
+    return product?.name || service?.name || '';
+  }, [products, services, freeProductId, freeServiceId]);
+
+  const autoGeneratedOfferTitle = useMemo(
+    () =>
+      generateAutoOfferTitle({
+        category: rewardCategory,
+        discountPercent,
+        percentageMode,
+        minimumPurchase,
+        flatDiscountScope,
+        customRewardName,
+        selectedSubOfferType,
+        bogoMode,
+        paidItemName: autoTitlePaidItemName,
+        freeItemName: bogoMode === 'same' ? autoTitlePaidItemName : autoTitleFreeItemName,
+        freeItemConditionMode,
+      }),
+    [
+      rewardCategory,
+      discountPercent,
+      percentageMode,
+      minimumPurchase,
+      flatDiscountScope,
+      customRewardName,
+      selectedSubOfferType,
+      bogoMode,
+      autoTitlePaidItemName,
+      autoTitleFreeItemName,
+      freeItemConditionMode,
+    ],
+  );
+
+  useEffect(() => {
+    if (isTitleManuallyEdited) return;
+    setTitle(autoGeneratedOfferTitle);
+  }, [autoGeneratedOfferTitle, isTitleManuallyEdited]);
+
   const autoOfferLabel = customerOfferLabel;
 
   useEffect(() => {
@@ -906,8 +1208,12 @@ const AddOfferScreen = () => {
         category_id: selectedCategoryId || undefined,
         subcategory_id: selectedSubcategoryId || undefined,
         offertype_id: selectedOfferTypeId || undefined,
+        ratio: MERCHANT_TEMPLATE_ASPECT_OFFER,
       });
-      const list = response?.data || [];
+      const list = filterDiscoverTemplatesByAspectRatio(
+        response?.data || [],
+        MERCHANT_TEMPLATE_ASPECT_OFFER,
+      );
       setTemplates(list);
       if (list.length > 0) {
         setSelectedTemplateId((prev) => (prev && list.find((t) => t._id === prev) ? prev : list[0]._id));
@@ -923,7 +1229,7 @@ const AddOfferScreen = () => {
   };
 
   useEffect(() => {
-    if (step === 4) {
+    if (step === 3) {
       loadTemplates();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -934,6 +1240,95 @@ const AddOfferScreen = () => {
     setEditorLayers([]);
     setEditorOverlayOpacity(0.08);
   }, [selectedTemplateId, selectedGalleryTemplateId, templateSource]);
+
+  const handleDeleteRewardType = (item: MerchantOfferType) => {
+    if (!authToken) {
+      appAlert('Session expired', 'Please login again.');
+      return;
+    }
+    Alert.alert(
+      'Delete reward type',
+      `Remove "${item.label}" from your list? This cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setDeletingRewardTypeId(item._id);
+              await deleteMerchantOfferTypeRequest(authToken, item._id);
+              const itemKey = item.value || item._id;
+              if (rewardType === itemKey) {
+                setRewardType('');
+              }
+              await loadRewardTypes();
+            } catch (error: any) {
+              appAlert('Delete failed', error?.message || 'Unable to delete reward type.');
+            } finally {
+              setDeletingRewardTypeId('');
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  const renderRewardTypeCard = (item: MerchantOfferType, showDelete: boolean) => {
+    const selected = rewardType === (item.value || item._id);
+    const iconUri = resolveAssetUrl((item as any).icon);
+    const isDeleting = deletingRewardTypeId === item._id;
+
+    return (
+      <View
+        key={item._id}
+        style={[
+          styles.rewardCard,
+          selected && styles.rewardCardActive,
+          fieldErrors.rewardType && !selected && styles.fieldErrorCard,
+        ]}
+      >
+        <TouchableOpacity
+          style={styles.rewardCardMain}
+          disabled={isDeleting}
+          onPress={() => {
+            setRewardType(item.value || item._id);
+            clearFieldError('rewardType');
+          }}
+        >
+          {iconUri ? (
+            <Image source={{ uri: iconUri }} style={styles.rewardIconImage} />
+          ) : (
+            <View style={[styles.rewardIcon, selected && styles.rewardIconActive]}>
+              <MaterialCommunityIcons
+                name={resolveRewardIcon(item.value) as any}
+                size={18}
+                color={selected ? colors.white : '#64748B'}
+              />
+            </View>
+          )}
+          <View style={{ flex: 1 }}>
+            <Text style={styles.rewardTitle}>{item.label}</Text>
+            <Text style={styles.rewardDesc}>{item.description || 'Custom reward type'}</Text>
+          </View>
+          {selected ? <MaterialCommunityIcons name="check-circle" size={18} color="#22C55E" /> : null}
+        </TouchableOpacity>
+        {showDelete ? (
+          <TouchableOpacity
+            style={styles.rewardDeleteBtn}
+            disabled={isDeleting}
+            onPress={() => handleDeleteRewardType(item)}
+          >
+            {isDeleting ? (
+              <ActivityIndicator size="small" color="#DC2626" />
+            ) : (
+              <MaterialCommunityIcons name="trash-can-outline" size={20} color="#DC2626" />
+            )}
+          </TouchableOpacity>
+        ) : null}
+      </View>
+    );
+  };
 
   const handleCreateCustomType = async () => {
     if (!authToken) {
@@ -969,59 +1364,89 @@ const AddOfferScreen = () => {
     }
   };
 
-  const BannerPreview = () => (
-    <View style={styles.bannerWrap}>
-      {editedBannerUri || selectedTemplateUri ? (
-        <Image source={{ uri: editedBannerUri || selectedTemplateUri }} style={styles.bannerImage} resizeMode="cover" />
-      ) : (
-        <View style={[styles.bannerImage, styles.bannerFallbackRed]} />
-      )}
-      {!editedBannerUri ? (
-        <>
-          <Text
-            style={[
-              styles.bannerTitle,
-              {
-                left: `${titleX}%`,
-                top: `${titleY}%`,
-                fontSize: titleSize,
-                fontWeight,
-                fontStyle: fontStyle === 'italic' ? 'italic' : 'normal',
-              },
-            ]}
-          >
-            {bannerTitleText || title.trim() || 'Offer Title'}
+  const showDynamicTemplateOverlays = templateSource === 'dynamic' && !editedBannerUri;
+
+  const OfferMobilePreview = () => (
+    <View style={styles.phonePreviewOuter}>
+      <View style={styles.phoneFrame}>
+        <View style={styles.phoneTopBar}>
+          <View style={styles.phoneSpeaker} />
+        </View>
+        <View style={styles.phoneScreen}>
+          <View style={styles.offerWidePreview}>
+            {editedBannerUri || selectedTemplateUri ? (
+              editedBannerUri ? (
+                <Image source={{ uri: editedBannerUri }} style={styles.offerWideImage} resizeMode="cover" />
+              ) : (
+                <DisplayableImage
+                  uri={selectedTemplateUri}
+                  style={styles.offerWideImage}
+                  containerStyle={styles.offerWideImage}
+                  resizeMode="cover"
+                />
+              )
+            ) : (
+              <View style={[styles.offerWideImage, styles.offerWideFallback]} />
+            )}
+            {showDynamicTemplateOverlays ? (
+              <>
+                <Text
+                  style={[
+                    styles.bannerTitle,
+                    {
+                      left: `${titleX}%`,
+                      top: `${titleY}%`,
+                      fontSize: Math.max(11, titleSize * 0.38),
+                      fontWeight,
+                      fontStyle: fontStyle === 'italic' ? 'italic' : 'normal',
+                    },
+                  ]}
+                >
+                  {bannerTitleText || title.trim() || 'Offer Title'}
+                </Text>
+                <Text
+                  style={[
+                    styles.bannerSub,
+                    {
+                      left: `${subX}%`,
+                      top: `${subY}%`,
+                      fontSize: Math.max(8, subSize * 0.75),
+                      fontWeight: fontWeight === '800' ? '700' : fontWeight === '600' ? '600' : '500',
+                      fontStyle: fontStyle === 'italic' ? 'italic' : 'normal',
+                    },
+                  ]}
+                >
+                  {bannerSubText || 'Custom text'}
+                </Text>
+                {customImageUri ? (
+                  <Image
+                    source={{ uri: customImageUri }}
+                    style={[
+                      styles.bannerCustomImage,
+                      {
+                        left: `${imageX}%`,
+                        top: `${imageY}%`,
+                        width: imageSize * 0.5,
+                        height: imageSize * 0.5,
+                      },
+                    ]}
+                  />
+                ) : null}
+              </>
+            ) : null}
+          </View>
+          <Text style={styles.phoneOfferTitle} numberOfLines={2}>
+            {title.trim() || 'Offer Title'}
           </Text>
-          <Text
-            style={[
-              styles.bannerSub,
-              {
-                left: `${subX}%`,
-                top: `${subY}%`,
-                fontSize: subSize,
-                fontWeight: fontWeight === '800' ? '700' : fontWeight === '600' ? '600' : '500',
-                fontStyle: fontStyle === 'italic' ? 'italic' : 'normal',
-              },
-            ]}
-          >
-            {bannerSubText || 'Custom text'}
+          <Text style={styles.phoneOfferMeta} numberOfLines={1}>
+            {selectedRewardType?.label || 'Discount'} · {winnerLimit} winners
           </Text>
-          {customImageUri ? (
-            <Image
-              source={{ uri: customImageUri }}
-              style={[
-                styles.bannerCustomImage,
-                {
-                  left: `${imageX}%`,
-                  top: `${imageY}%`,
-                  width: imageSize,
-                  height: imageSize,
-                },
-              ]}
-            />
-          ) : null}
-        </>
-      ) : null}
+        </View>
+        <View style={styles.phoneHomeBar} />
+      </View>
+      <Text style={styles.phonePreviewCaption}>
+        1:1 square preview — how customers see this offer
+      </Text>
     </View>
   );
 
@@ -1032,7 +1457,7 @@ const AddOfferScreen = () => {
   );
 
   return (
-    <ScreenSafeArea style={styles.container}> 
+    <ScreenSafeArea style={styles.container} edges={['top']}>
       <View style={styles.overlay} />
       <View style={styles.sheet}>
         <View style={styles.topRow}>
@@ -1042,17 +1467,17 @@ const AddOfferScreen = () => {
             <Text style={styles.headerDate}>{headerSubtitle}</Text>
           </View>
           <TouchableOpacity style={styles.helpBtn}>
-            <MaterialCommunityIcons name="help-circle-outline" size={16} color="#FF6B00" />
+            <MaterialCommunityIcons name="help-circle-outline" size={16} color={colors.primary} />
             <Text style={styles.helpBtnText}>Help</Text>
           </TouchableOpacity>
         </View>
 
         <View style={styles.stepperRow}>
-          {[1, 2, 3, 4, 5, 6].map((idx) => {
+          {[1, 2, 3, 4].map((idx, index) => {
             const done = idx < step;
             const active = idx === step;
             return (
-              <View style={styles.stepItem} key={idx}>
+              <React.Fragment key={idx}>
                 <View style={[styles.stepDot, done && styles.stepDotDone, active && styles.stepDotActive]}>
                   {done ? (
                     <MaterialCommunityIcons name="check" size={12} color={colors.white} />
@@ -1060,8 +1485,10 @@ const AddOfferScreen = () => {
                     <Text style={[styles.stepNo, active && styles.stepNoActive]}>{idx}</Text>
                   )}
                 </View>
-                {idx < 6 ? <View style={[styles.stepLine, done && styles.stepLineActive]} /> : null}
-              </View>
+                {index < OFFER_FLOW_TOTAL_STEPS - 1 ? (
+                  <View style={[styles.stepLine, step > idx && styles.stepLineActive]} />
+                ) : null}
+              </React.Fragment>
             );
           })}
         </View>
@@ -1080,7 +1507,11 @@ const AddOfferScreen = () => {
           </View>
         ) : null}
 
-        <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+        <ScrollView
+          ref={contentScrollRef}
+          style={styles.content}
+          showsVerticalScrollIndicator={false}
+        >
           {step === 1 ? (
             <View style={styles.gap10}>
               {fieldErrors.rewardType ? (
@@ -1088,57 +1519,35 @@ const AddOfferScreen = () => {
               ) : null}
               {isLoadingRewardTypes ? (
                 <View style={styles.rewardLoadingWrap}>
-                  <ActivityIndicator color={colors.orange} />
+                  <ActivityIndicator color={colors.primary} />
                   <Text style={styles.rewardLoadingText}>Loading reward types...</Text>
                 </View>
               ) : (
                 <>
-                  {rewardTypes.map((item) => {
-                    const selected = rewardType === (item.value || item._id);
-                    const iconUri = resolveAssetUrl((item as any).icon);
-                    return (
-                      <TouchableOpacity
-                        key={item._id}
-                        style={[
-                          styles.rewardCard,
-                          selected && styles.rewardCardActive,
-                          fieldErrors.rewardType && !selected && styles.fieldErrorCard,
-                        ]}
-                        onPress={() => {
-                          setRewardType(item.value || item._id);
-                          clearFieldError('rewardType');
-                        }}
-                      >
-                        {iconUri ? (
-                          <Image source={{ uri: iconUri }} style={styles.rewardIconImage} />
-                        ) : (
-                          <View style={[styles.rewardIcon, selected && styles.rewardIconActive]}>
-                            <MaterialCommunityIcons
-                              name={resolveRewardIcon(item.value) as any}
-                              size={18}
-                              color={selected ? colors.white : '#64748B'}
-                            />
-                          </View>
-                        )}
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.rewardTitle}>{item.label}</Text>
-                          <Text style={styles.rewardDesc}>{item.description || 'Custom reward type'}</Text>
-                        </View>
-                        {selected ? <MaterialCommunityIcons name="check-circle" size={18} color="#22C55E" /> : null}
-                      </TouchableOpacity>
-                    );
-                  })}
-
-                  <TouchableOpacity style={[styles.rewardCard, styles.customAddCard]} onPress={() => setShowAddCustomModal(true)}>
-                    <View style={[styles.rewardIcon, styles.customAddIcon]}>
-                      <MaterialCommunityIcons name="plus" size={18} color={colors.white} />
+                  {adminRewardTypes.length > 0 ? (
+                    <View style={styles.rewardSection}>
+                      <Text style={styles.rewardSectionTitle}>Discount types</Text>
+                      {adminRewardTypes.map((item) => renderRewardTypeCard(item, false))}
                     </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.rewardTitle}>Add custom item</Text>
-                      <Text style={styles.rewardDesc}>Create your custom reward type</Text>
-                    </View>
-                  </TouchableOpacity>
+                  ) : null}
 
+                  <View style={styles.rewardSection}>
+                    <Text style={styles.rewardSectionTitle}>Created by you</Text>
+                    {merchantRewardTypes.map((item) => renderRewardTypeCard(item, true))}
+
+                    <TouchableOpacity
+                      style={[styles.rewardCard, styles.customAddCard]}
+                      onPress={() => setShowAddCustomModal(true)}
+                    >
+                      <View style={[styles.rewardIcon, styles.customAddIcon]}>
+                        <MaterialCommunityIcons name="plus" size={18} color={colors.white} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.rewardTitle}>Add custom item</Text>
+                        <Text style={styles.rewardDesc}>Create your custom reward type</Text>
+                      </View>
+                    </TouchableOpacity>
+                  </View>
                 </>
               )}
             </View>
@@ -1152,6 +1561,16 @@ const AddOfferScreen = () => {
               state={rewardSetupState}
               onChange={(patch) => {
                 patchRewardSetup(patch);
+                const shouldValidateCap = [
+                  'maximumDiscountCap',
+                  'discountPercent',
+                  'minimumPurchase',
+                  'percentageMode',
+                  'selectedSubOfferTypeId',
+                ].some((key) => key in patch);
+                if (shouldValidateCap) {
+                  applyMaximumDiscountCapValidation(patch);
+                }
                 Object.keys(patch).forEach((key) => {
                   if (key === 'discountPercent') clearFieldError('discountPercent');
                   if (key === 'minimumPurchase') clearFieldError('minimumPurchase');
@@ -1193,9 +1612,10 @@ const AddOfferScreen = () => {
                 value={title}
                 onChangeText={(v) => {
                   setTitle(v);
+                  setIsTitleManuallyEdited(true);
                   clearFieldError('title');
                 }}
-                placeholder="e.g., Flat ₹50 Off Today!"
+                placeholder="e.g., Flat ₹200 OFF"
                 error={fieldErrors.title}
               />
               <Field
@@ -1232,6 +1652,36 @@ const AddOfferScreen = () => {
                   Banner allows only one day. End date is same as start date.
                 </Text>
               ) : null}
+              {isScratchOfferMode ? (
+                <View style={styles.collapsibleHintWrap}>
+                  {dateRangeHintExpanded ? (
+                    <>
+                      <Text style={styles.modeHintText}>
+                        Start date is set to today. End date is auto-filled 7 days later when you change start date.
+                      </Text>
+                      <Text style={styles.modeHintText}>
+                        You can adjust the end date, but offer validity cannot exceed 7 days from start.
+                      </Text>
+                      {isScheduledScratchOffer ? (
+                        <Text style={styles.modeHintText}>
+                          Future start date will save this offer as draft and it will go live automatically on that date.
+                        </Text>
+                      ) : null}
+                    </>
+                  ) : (
+                    <Text style={styles.modeHintText}>
+                      Start date defaults to today. End date auto-fills up to 7 days from start.
+                      {isScheduledScratchOffer ? ' Future dates save as draft until start.' : ''}
+                    </Text>
+                  )}
+                  <TouchableOpacity
+                    onPress={() => setDateRangeHintExpanded((prev) => !prev)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <Text style={styles.seeMoreText}>{dateRangeHintExpanded ? 'See less' : 'See more'}</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
               <View style={styles.row2}>
                 <TouchableOpacity
                   style={[
@@ -1265,37 +1715,91 @@ const AddOfferScreen = () => {
               </View>
               {fieldErrors.startDate ? <Text style={styles.inlineErrorText}>{fieldErrors.startDate}</Text> : null}
               {fieldErrors.endDate ? <Text style={styles.inlineErrorText}>{fieldErrors.endDate}</Text> : null}
-              <Field
-                label="Number of Winners (Limited Quantity)*"
-                value={winnerLimit}
-                onChangeText={(v) => {
-                  setWinnerLimit(v);
-                  clearFieldError('winnerLimit');
-                }}
-                placeholder="25"
-                keyboardType="numeric"
-                error={fieldErrors.winnerLimit}
-              />
-            </View>
-          ) : null}
+              <Text style={styles.fieldLabel}>Number of Winners (Limited Quantity)*</Text>
+              <View style={[styles.winnerStepperRow, fieldErrors.winnerLimit && styles.fieldErrorInput]}>
+                <TouchableOpacity
+                  style={styles.stepperBtn}
+                  onPress={() => adjustWinnerLimit(-1)}
+                  disabled={winnerLimit <= MIN_WINNER_LIMIT && !isEditingWinnerLimit}
+                >
+                  <MaterialCommunityIcons name="minus" size={18} color="#334155" />
+                </TouchableOpacity>
 
-          {step === 4 ? (
-            <View style={styles.gap12}>
+                {isEditingWinnerLimit ? (
+                  <TextInput
+                    style={[
+                      styles.winnerLimitInput,
+                      { width: Math.max(56, Math.min(96, winnerLimitInput.length * 14 + 28)) },
+                    ]}
+                    value={winnerLimitInput}
+                    onChangeText={(text) => setWinnerLimitInput(text.replace(/[^0-9]/g, ''))}
+                    keyboardType="number-pad"
+                    autoFocus
+                    maxLength={4}
+                    selectTextOnFocus
+                    onBlur={() => commitWinnerLimitInput()}
+                    onSubmitEditing={() => commitWinnerLimitInput()}
+                  />
+                ) : (
+                  <TouchableOpacity style={styles.winnerLimitValueBtn} onPress={startEditingWinnerLimit}>
+                    <Text style={styles.stepperValue}>{winnerLimit}</Text>
+                  </TouchableOpacity>
+                )}
+
+                <TouchableOpacity
+                  style={styles.stepperBtn}
+                  onPress={() => adjustWinnerLimit(1)}
+                  disabled={winnerLimit >= MAX_WINNER_LIMIT && !isEditingWinnerLimit}
+                >
+                  <MaterialCommunityIcons name="plus" size={18} color="#334155" />
+                </TouchableOpacity>
+              </View>
+              {fieldErrors.winnerLimit ? (
+                <Text style={styles.inlineErrorText}>{fieldErrors.winnerLimit}</Text>
+              ) : null}
+
+              <RuleRow
+                title="Attach Terms & Conditions"
+                toggle={
+                  <Toggle
+                    value={attachTermsEnabled}
+                    onToggle={() => setAttachTermsEnabled((prev) => !prev)}
+                  />
+                }
+              />
+              {attachTermsEnabled ? (
+                <View>
+                  <Text style={styles.fieldLabel}>Add Terms</Text>
+                  <TextInput
+                    style={[styles.input, styles.termsInput]}
+                    multiline
+                    value={termsText}
+                    onChangeText={setTermsText}
+                    placeholder="Write terms & conditions for this offer"
+                    placeholderTextColor="#9CA3AF"
+                  />
+                </View>
+              ) : null}
+
+              <View style={styles.sectionDivider} />
+              <Text style={styles.sectionHeading}>Customize Offer</Text>
+
               {fieldErrors.bannerImage ? (
                 <View style={styles.validationInlineCard}>
                   <MaterialCommunityIcons name="image-off-outline" size={18} color="#DC2626" />
                   <Text style={styles.validationInlineText}>{fieldErrors.bannerImage}</Text>
                 </View>
               ) : null}
+
               <View style={styles.optionalRow}>
-                <Text style={styles.fieldLabel}>Dynamic Templates</Text>
+                <Text style={styles.fieldLabel}>Suggested Templates</Text>
                 <TouchableOpacity style={styles.skipBtn} onPress={loadTemplates}>
                   <Text style={styles.skipBtnText}>Refresh</Text>
                 </TouchableOpacity>
               </View>
               {isLoadingTemplates ? (
                 <View style={styles.rewardLoadingWrap}>
-                  <ActivityIndicator color={colors.orange} />
+                  <ActivityIndicator color={colors.primary} />
                   <Text style={styles.rewardLoadingText}>Loading templates...</Text>
                 </View>
               ) : templates.length ? (
@@ -1307,6 +1811,7 @@ const AddOfferScreen = () => {
                         setSelectedTemplateId(tpl._id);
                         setTemplateSource('dynamic');
                         setPickedTemplateUri('');
+                        setPickedTemplateFile(null);
                         clearFieldError('bannerImage');
                       }}
                       style={[
@@ -1314,15 +1819,24 @@ const AddOfferScreen = () => {
                         templateSource === 'dynamic' && selectedTemplateId === tpl._id && styles.scratchOptionActive,
                       ]}
                     >
-                      <Image source={{ uri: resolveTemplateUrl(tpl.url) }} style={styles.scratchImage} />
+                      <DisplayableImage
+                        uri={resolveTemplateUrl(tpl.url)}
+                        style={styles.scratchImage}
+                        containerStyle={styles.scratchImage}
+                        resizeMode="cover"
+                      />
                     </TouchableOpacity>
                   ))}
                 </ScrollView>
               ) : (
-                <Text style={styles.emptyHint}>No dynamic templates found for selected filters.</Text>
+                <Text style={styles.emptyHint}>No suggested templates found for selected filters.</Text>
               )}
 
-              <Text style={styles.fieldLabel}>Pick Banner Image</Text>
+              <Text style={styles.fieldLabel}>Pick Offer Image</Text>
+              <View style={styles.bannerSizeCompact}>
+                <View style={styles.bannerSizeCompactPreview} />
+                <Text style={styles.bannerSizeCompactText}>1:1 square · best for offer cards</Text>
+              </View>
               <View style={styles.imageSourceRow}>
                 <TouchableOpacity style={styles.imageSourceBtn} onPress={pickBannerImageFromCamera}>
                   <MaterialCommunityIcons name="camera-outline" size={18} color={colors.white} />
@@ -1334,53 +1848,35 @@ const AddOfferScreen = () => {
                 </TouchableOpacity>
               </View>
 
-
-
               <TouchableOpacity style={styles.uploadBtn} onPress={openProfessionalEditor}>
                 <MaterialCommunityIcons name="pencil-ruler" size={16} color={colors.white} />
-                <Text style={styles.uploadBtnText}>Edit in Professional Editor</Text>
+                <Text style={styles.uploadBtnText}>Professional Editor</Text>
               </TouchableOpacity>
 
-              <Text style={[styles.fieldLabel, { marginTop: 8 }]}>Live Template Preview</Text>
-              <BannerPreview />
-            </View>
-          ) : null}
-
-          {step === 5 ? (
-            <View style={styles.gap12}>
-              <Text style={styles.fieldLabel}>Terms & Conditions</Text>
-              <TextInput
-                style={[styles.input, styles.termsInput]}
-                multiline
-                value={termsText}
-                onChangeText={setTermsText}
-                placeholder="Offer terms"
-                placeholderTextColor="#9CA3AF"
-              />
-
-              <RuleRow title="Only for Walk-in Customers" toggle={<Toggle value={onlyWalkIn} onToggle={() => setOnlyWalkIn((p) => !p)} />} />
-              <RuleRow title="Scratch Card Rules: 1 per user" toggle={<Toggle value={ruleOnePerUser} onToggle={() => setRuleOnePerUser((p) => !p)} />} />
-              <Text style={styles.fieldLabel}>Visible on app for (hours)</Text>
-              <View style={styles.autoInfoCard}>
-                <Text style={styles.autoInfoValue}>{autoVisibleHours} hrs</Text>
-                <Text style={styles.autoInfoSub}>
-                  {isBannerMode || isCalendarMode
-                    ? 'Auto-set by selected date (single day)'
-                    : 'Auto-set from selected start and end dates'}
+              <Text style={[styles.fieldLabel, { marginTop: 8 }]}>
+                {showDynamicTemplateOverlays ? 'Live Template Preview' : 'Live Offer Preview'}
+              </Text>
+              {templateSource === 'upload' && pickedTemplateUri ? (
+                <Text style={styles.previewHintText}>
+                  Gallery and camera photos are cropped to 1:1. Non-square images open the crop tool so you can adjust before saving.
                 </Text>
-              </View>
-              <RuleRow title="QR redemption required" toggle={<Toggle value={qrRequired} onToggle={() => setQrRequired((p) => !p)} />} />
-              <RuleRow title="Show to users nearby only" toggle={<Toggle value={nearbyOnly} onToggle={() => setNearbyOnly((p) => !p)} />} />
+              ) : null}
+              {showDynamicTemplateOverlays ? (
+                <Text style={styles.previewHintText}>
+                  Preview shows your offer title and custom text on the selected template.
+                </Text>
+              ) : null}
+              <OfferMobilePreview />
             </View>
           ) : null}
 
-          {step === 6 ? (
+          {step === REVIEW_STEP ? (
             <OfferReviewStep
               title={title}
               description={description}
               startDate={startDate}
               endDate={endDate}
-              winnerLimit={winnerLimit}
+              winnerLimit={String(winnerLimit)}
               selectedRewardType={selectedRewardType}
               selectedSubOfferType={selectedSubOfferType}
               discountPercent={discountPercent}
@@ -1388,7 +1884,7 @@ const AddOfferScreen = () => {
               maximumDiscountCap={maximumDiscountCap}
               autoOfferLabel={autoOfferLabel}
               autoVisibleHours={autoVisibleHours}
-              termsText={termsText}
+              termsText={attachTermsEnabled ? termsText : ''}
               onlyWalkIn={onlyWalkIn}
               ruleOnePerUser={ruleOnePerUser}
               qrRequired={qrRequired}
@@ -1407,28 +1903,62 @@ const AddOfferScreen = () => {
                 services.find((s) => s._id === (bogoMode === 'same' ? selectedServiceId : freeServiceId)) || null
               }
               merchantItemMode={merchantItemMode}
-              bannerPreview={<BannerPreview />}
+              bannerPreview={<OfferMobilePreview />}
               resolveAssetUrl={resolveAssetUrl}
             />
           ) : null}
         </ScrollView>
 
-        <View style={styles.footer}>
-          <TouchableOpacity style={styles.backBtn} onPress={back}>
+        <ScreenFooter absolute={false} row style={styles.footer}>
+          <TouchableOpacity style={styles.backBtn} onPress={back} disabled={isPublishing || isSavingDraft || isRemovingDraft}>
             <Text style={styles.backBtnText}>{step === 1 ? 'Close' : 'Back'}</Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.nextBtn, step === 6 && styles.publishBtn]}
-            onPress={step === 6 ? handlePublishOffer : next}
-            disabled={isPublishing}
-          >
-            {step === 6 && isPublishing ? (
-              <ActivityIndicator color={colors.white} />
-            ) : (
-              <Text style={styles.nextBtnText}>{step === 6 ? 'Publish Offer' : 'Next'}</Text>
-            )}
-          </TouchableOpacity>
-        </View>
+          {step === REVIEW_STEP ? (
+            <>
+              {activeDraftId ? (
+                <TouchableOpacity
+                  style={styles.removeDraftBtn}
+                  onPress={handleRemoveDraft}
+                  disabled={isPublishing || isSavingDraft || isRemovingDraft}
+                >
+                  {isRemovingDraft ? (
+                    <ActivityIndicator color="#DC2626" />
+                  ) : (
+                    <Text style={styles.removeDraftBtnText}>Remove Draft</Text>
+                  )}
+                </TouchableOpacity>
+              ) : null}
+              <TouchableOpacity
+                style={styles.draftBtn}
+                onPress={handleSaveDraft}
+                disabled={isPublishing || isSavingDraft || isRemovingDraft}
+              >
+                {isSavingDraft ? (
+                  <ActivityIndicator color={colors.primaryDark} />
+                ) : (
+                  <Text style={styles.draftBtnText}>{activeDraftId ? 'Update Draft' : 'Save Draft'}</Text>
+                )}
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.nextBtn, styles.publishBtn]}
+                onPress={handlePublishOffer}
+                disabled={isPublishing || isSavingDraft || isRemovingDraft}
+              >
+                {isPublishing ? (
+                  <ActivityIndicator color={colors.white} />
+                ) : (
+                  <Text style={styles.nextBtnText}>
+                    {isScheduledScratchOffer ? 'Schedule Offer' : 'Publish Offer'}
+                  </Text>
+                )}
+              </TouchableOpacity>
+            </>
+          ) : (
+            <TouchableOpacity style={styles.nextBtn} onPress={next}>
+              <Text style={styles.nextBtnText}>Next</Text>
+            </TouchableOpacity>
+          )}
+        </ScreenFooter>
       </View>
 
       <Modal
@@ -1486,48 +2016,87 @@ const AddOfferScreen = () => {
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <View style={styles.calendarHeader}>
-              <TouchableOpacity onPress={() => setCalendarMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1))}>
-                <MaterialCommunityIcons name="chevron-left" size={20} color="#334155" />
+              <TouchableOpacity
+                disabled={!canGoToPreviousCalendarMonth}
+                onPress={() => setCalendarMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1))}
+                style={[styles.calendarNavBtn, !canGoToPreviousCalendarMonth && styles.calendarNavBtnDisabled]}
+              >
+                <MaterialCommunityIcons
+                  name="chevron-left"
+                  size={20}
+                  color={canGoToPreviousCalendarMonth ? '#334155' : '#CBD5E1'}
+                />
               </TouchableOpacity>
               <Text style={styles.calendarTitle}>
                 {calendarMonth.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}
               </Text>
-              <TouchableOpacity onPress={() => setCalendarMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1))}>
+              <TouchableOpacity
+                style={styles.calendarNavBtn}
+                onPress={() => setCalendarMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1))}
+              >
                 <MaterialCommunityIcons name="chevron-right" size={20} color="#334155" />
               </TouchableOpacity>
             </View>
 
+            <Text style={styles.calendarHint}>
+              {isScratchOfferMode && dateTarget === 'end' && startDateValue
+                ? `End date must be within ${MAX_SCRATCH_OFFER_VALIDITY_DAYS} days from start. Gray dates cannot be selected.`
+                : 'Gray dates are in the past and cannot be selected.'}
+            </Text>
+
             <View style={styles.weekRow}>
-              {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => (
-                <Text key={d} style={styles.weekDay}>{d}</Text>
+              {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, dayIdx) => (
+                <Text key={`${d}-${dayIdx}`} style={styles.weekDay}>{d}</Text>
               ))}
             </View>
 
             <View style={styles.calendarGrid}>
               {getMonthGrid(calendarMonth).map((d, idx) => {
-                const today = normalizeDate(new Date());
-                const isPast = d ? normalizeDate(d) < today : false;
-                const isBeforeStart = d && dateTarget === 'end' && startDateValue
-                  ? normalizeDate(d) < startDateValue
-                  : false;
-                const isDisabled = !d || isPast || isBeforeStart;
+                const isBlank = !d;
+                const isPast = d ? normalizeDate(d) < calendarToday : false;
+                const isToday = d ? normalizeDate(d).getTime() === calendarToday.getTime() : false;
+                const isBeforeStart =
+                  d && dateTarget === 'end' && startDateValue
+                    ? normalizeDate(d) < normalizeDate(startDateValue)
+                    : false;
+                const maxEndDate =
+                  isScratchOfferMode && dateTarget === 'end' && startDateValue
+                    ? getMaxScratchOfferEndDate(startDateValue)
+                    : null;
+                const isAfterMax =
+                  d && maxEndDate ? normalizeDate(d) > normalizeDate(maxEndDate) : false;
+                const isUnavailable = isPast || isBeforeStart || isAfterMax;
+                const isDisabled = isBlank || isUnavailable;
+
                 return (
-                <TouchableOpacity
-                  key={`${idx}-${d ? d.toISOString() : 'blank'}`}
-                  disabled={isDisabled}
-                  style={styles.calendarCell}
-                  onPress={() => d && selectDate(d)}
-                >
-                  <Text
+                  <TouchableOpacity
+                    key={`${idx}-${d ? d.toISOString() : 'blank'}`}
+                    disabled={isDisabled}
                     style={[
-                      styles.calendarCellText,
-                      (!d || isDisabled) && styles.calendarCellTextDisabled,
+                      styles.calendarCell,
+                      isBlank && styles.calendarCellBlank,
+                      isPast && styles.calendarCellPast,
+                      isBeforeStart && !isPast && styles.calendarCellBlocked,
+                      isAfterMax && !isPast && styles.calendarCellBlocked,
+                      isToday && !isUnavailable && styles.calendarCellToday,
                     ]}
+                    onPress={() => d && selectDate(d)}
                   >
-                    {d ? d.getDate() : ''}
-                  </Text>
-                </TouchableOpacity>
-              )})}
+                    <Text
+                      style={[
+                        styles.calendarCellText,
+                        isBlank && styles.calendarCellTextBlank,
+                        isPast && styles.calendarCellTextPast,
+                        isBeforeStart && !isPast && styles.calendarCellTextBlocked,
+                        isAfterMax && !isPast && styles.calendarCellTextBlocked,
+                        isToday && !isUnavailable && styles.calendarCellTextToday,
+                      ]}
+                    >
+                      {d ? d.getDate() : ''}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
 
             <View style={styles.modalActionRow}>
@@ -1538,6 +2107,25 @@ const AddOfferScreen = () => {
           </View>
         </View>
       </Modal>
+
+      {authToken ? (
+        <OfferFeedbackModal
+          visible={Boolean(feedbackOfferId)}
+          offerId={feedbackOfferId}
+          offerTitle={feedbackOfferTitle}
+          authToken={authToken}
+          onClose={() => {
+            setFeedbackOfferId('');
+            setFeedbackOfferTitle('');
+            navigation.navigate('BottomStack', { screen: 'BannerScreen' });
+          }}
+          onComplete={() => {
+            setFeedbackOfferId('');
+            setFeedbackOfferTitle('');
+            navigation.navigate('BottomStack', { screen: 'BannerScreen' });
+          }}
+        />
+      ) : null}
     </ScreenSafeArea>
   );
 };
@@ -1621,9 +2209,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 4,
   },
-  helpBtnText: { color: '#FF6B00', fontSize: 12, fontWeight: '700' },
-  stepperRow: { marginTop: 14, flexDirection: 'row', alignItems: 'center' },
-  stepItem: { flexDirection: 'row', alignItems: 'center', flex: 1 },
+  helpBtnText: { color: colors.primary, fontSize: 12, fontWeight: '700' },
+  stepperRow: {
+    marginTop: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+  },
   stepDot: {
     width: 24,
     height: 24,
@@ -1633,10 +2225,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   stepDotDone: { backgroundColor: '#16A34A' },
-  stepDotActive: { backgroundColor: '#FF6B00' },
+  stepDotActive: { backgroundColor: colors.orange },
   stepNo: { fontSize: 11, color: '#64748B', fontWeight: '700' },
   stepNoActive: { color: colors.white },
-  stepLine: { flex: 1, height: 2, backgroundColor: '#E2E8F0', marginHorizontal: 2 },
+  stepLine: { flex: 1, height: 2, backgroundColor: '#E2E8F0', marginHorizontal: 8 },
   stepLineActive: { backgroundColor: '#16A34A' },
   sectionTitle: { marginTop: 16, fontSize: 20, fontWeight: '800', color: '#0F172A' },
   validationBanner: {
@@ -1695,6 +2287,16 @@ const styles = StyleSheet.create({
   content: { marginTop: 12 },
   gap10: { gap: 10 },
   gap12: { gap: 12, paddingBottom: 8 },
+  rewardSection: { gap: 10, marginBottom: 4 },
+  rewardSectionTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#64748B',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    marginTop: 4,
+    marginBottom: 2,
+  },
   rewardCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1705,7 +2307,21 @@ const styles = StyleSheet.create({
     padding: 14,
     backgroundColor: '#fff',
   },
-  rewardCardActive: { borderColor: '#FF6B00', backgroundColor: '#FFF4EC' },
+  rewardCardMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  rewardDeleteBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FEF2F2',
+  },
+  rewardCardActive: { borderColor: colors.primary, backgroundColor: '#EFF6FF' },
   rewardIcon: {
     width: 34,
     height: 34,
@@ -1720,7 +2336,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     backgroundColor: '#F8FAFC',
   },
-  rewardIconActive: { backgroundColor: colors.orange },
+  rewardIconActive: { backgroundColor: colors.primary },
   rewardTitle: { fontSize: 14, fontWeight: '700', color: '#111827' },
   rewardDesc: { fontSize: 12, color: '#64748B' },
   customAddCard: {
@@ -1729,7 +2345,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#EFF6FF',
   },
   customAddIcon: {
-    backgroundColor: colors.orange,
+    backgroundColor: colors.primary,
   },
   rewardLoadingWrap: {
     paddingVertical: 16,
@@ -2060,6 +2676,63 @@ const styles = StyleSheet.create({
     color: '#64748B',
     marginBottom: 6,
     marginTop: -2,
+    lineHeight: 16,
+  },
+  collapsibleHintWrap: {
+    marginBottom: 4,
+  },
+  seeMoreText: {
+    fontSize: 11,
+    color: colors.primary,
+    fontWeight: '700',
+    marginTop: -2,
+    marginBottom: 6,
+  },
+  winnerStepperRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: '#fff',
+  },
+  stepperBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  winnerLimitValueBtn: {
+    minWidth: 56,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+  },
+  winnerLimitInput: {
+    minWidth: 56,
+    height: 36,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0F172A',
+    textAlign: 'center',
+    paddingVertical: 0,
+  },
+  stepperValue: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#0F172A',
+    textAlign: 'center',
   },
   autoInfoCard: {
     borderWidth: 1,
@@ -2100,7 +2773,7 @@ const styles = StyleSheet.create({
   filterBtn: {
     height: 38,
     borderRadius: 19,
-    backgroundColor: colors.orange,
+    backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
     flexDirection: 'row',
@@ -2117,8 +2790,8 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
     overflow: 'hidden',
   },
-  scratchOptionActive: { borderColor: colors.orange, borderWidth: 2 },
-  scratchImage: { width: 102, height: 70, backgroundColor: '#E5E7EB' },
+  scratchOptionActive: { borderColor: colors.primary, borderWidth: 2 },
+  scratchImage: { width: 96, height: 96, backgroundColor: '#F1F5F9' },
   imageSourceRow: { flexDirection: 'row', gap: 10 },
   imageSourceBtn: {
     flex: 1,
@@ -2131,6 +2804,36 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   imageSourceBtnText: { color: colors.white, fontSize: 13, fontWeight: '700' },
+  bannerSizeCompact: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#F8FAFC',
+    alignSelf: 'flex-start',
+  },
+  bannerSizeCompactPreview: {
+    width: 28,
+    height: 28,
+    borderRadius: 3,
+    borderWidth: 1,
+    borderColor: '#93C5FD',
+    backgroundColor: '#DBEAFE',
+  },
+  bannerSizeCompactText: {
+    fontSize: 11,
+    color: '#64748B',
+    fontWeight: '600',
+  },
+  previewHintText: {
+    fontSize: 12,
+    color: '#64748B',
+    marginBottom: 4,
+    lineHeight: 17,
+  },
   pickBannerBtn: {
     height: 42,
     borderRadius: 12,
@@ -2160,6 +2863,90 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     backgroundColor: '#E5E7EB',
     position: 'relative',
+  },
+  phonePreviewOuter: {
+    alignItems: 'center',
+    paddingVertical: 8,
+  },
+  phoneFrame: {
+    width: PHONE_PREVIEW_WIDTH,
+    borderRadius: 28,
+    backgroundColor: '#111827',
+    padding: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.18,
+    shadowRadius: 16,
+    elevation: 8,
+  },
+  phoneTopBar: {
+    alignItems: 'center',
+    paddingBottom: 6,
+  },
+  phoneSpeaker: {
+    width: 56,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: '#374151',
+  },
+  phoneScreen: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 12,
+  },
+  offerWidePreview: {
+    width: '100%',
+    aspectRatio: OFFER_IMAGE_ASPECT_RATIO,
+    borderRadius: 10,
+    overflow: 'hidden',
+    backgroundColor: '#E5E7EB',
+    position: 'relative',
+  },
+  offerWideImage: {
+    width: '100%',
+    height: '100%',
+    position: 'absolute',
+  },
+  offerWideFallback: {
+    backgroundColor: '#B91C1C',
+  },
+  phoneOfferTitle: {
+    marginTop: 10,
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  phoneOfferMeta: {
+    marginTop: 4,
+    fontSize: 11,
+    color: '#64748B',
+    fontWeight: '600',
+  },
+  phoneHomeBar: {
+    alignSelf: 'center',
+    width: 96,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#4B5563',
+    marginTop: 8,
+  },
+  phonePreviewCaption: {
+    marginTop: 10,
+    fontSize: 11,
+    color: '#64748B',
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  sectionDivider: {
+    height: 1,
+    backgroundColor: '#E2E8F0',
+    marginVertical: 16,
+  },
+  sectionHeading: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#0F172A',
+    marginBottom: 4,
   },
   bannerImage: {
     width: '100%',
@@ -2225,7 +3012,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  fontBtnActive: { borderColor: colors.orange, backgroundColor: '#EFF6FF' },
+  fontBtnActive: { borderColor: colors.primary, backgroundColor: '#EFF6FF' },
   fontBtnText: { color: '#475569', fontWeight: '600', textTransform: 'capitalize' },
   fontBtnTextActive: { color: '#1D4ED8' },
   termsInput: { minHeight: 80, height: undefined, textAlignVertical: 'top', paddingTop: 10 },
@@ -2275,10 +3062,9 @@ const styles = StyleSheet.create({
   reviewTermsTitle: { fontSize: 12, fontWeight: '700', color: '#334155', marginBottom: 4 },
   reviewTermsText: { fontSize: 12, color: '#64748B', lineHeight: 18 },
   footer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+    marginHorizontal: -16,
+    paddingHorizontal: 16,
     gap: 12,
-    paddingVertical: 14,
     borderTopWidth: 1,
     borderTopColor: '#EEF2F7',
     backgroundColor: '#FFFFFF',
@@ -2294,16 +3080,38 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FAFC',
   },
   backBtnText: { color: '#334155', fontWeight: '700', fontSize: 15 },
+  draftBtn: {
+    flex: 1,
+    height: 50,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  draftBtnText: { color: colors.primaryDark, fontWeight: '800', fontSize: 14 },
+  removeDraftBtn: {
+    flex: 1,
+    height: 50,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    backgroundColor: '#FEF2F2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  removeDraftBtnText: { color: '#DC2626', fontWeight: '800', fontSize: 14 },
   nextBtn: {
     flex: 1,
     height: 50,
     borderRadius: 14,
-    backgroundColor: '#FF6B00',
+    backgroundColor: colors.orange,
     alignItems: 'center',
     justifyContent: 'center',
   },
   nextBtnText: { color: '#FFFFFF', fontWeight: '800', fontSize: 15 },
-  publishBtn: { backgroundColor: '#16A34A' },
+  publishBtn: { backgroundColor: colors.orange },
   aiSuggestBtn: {
     marginTop: -2,
     marginBottom: 4,
@@ -2356,10 +3164,27 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 8,
   },
+  calendarNavBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F8FAFC',
+  },
+  calendarNavBtnDisabled: {
+    backgroundColor: '#F1F5F9',
+  },
   calendarTitle: {
     fontSize: 15,
     fontWeight: '800',
     color: '#111827',
+  },
+  calendarHint: {
+    fontSize: 11,
+    color: '#94A3B8',
+    textAlign: 'center',
+    marginBottom: 8,
   },
   weekRow: {
     flexDirection: 'row',
@@ -2380,18 +3205,46 @@ const styles = StyleSheet.create({
   },
   calendarCell: {
     width: '14.2%',
-    height: 34,
+    height: 38,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 8,
+    borderRadius: 10,
+    marginBottom: 4,
+  },
+  calendarCellBlank: {
+    backgroundColor: 'transparent',
+  },
+  calendarCellPast: {
+    backgroundColor: '#F1F5F9',
+  },
+  calendarCellBlocked: {
+    backgroundColor: '#F8FAFC',
+  },
+  calendarCellToday: {
+    borderWidth: 1.5,
+    borderColor: colors.primary,
+    backgroundColor: '#FFF7ED',
   },
   calendarCellText: {
     fontSize: 13,
     color: '#111827',
-    fontWeight: '600',
+    fontWeight: '700',
   },
-  calendarCellTextDisabled: {
+  calendarCellTextBlank: {
     color: 'transparent',
+  },
+  calendarCellTextPast: {
+    color: '#94A3B8',
+    textDecorationLine: 'line-through',
+    fontWeight: '500',
+  },
+  calendarCellTextBlocked: {
+    color: '#CBD5E1',
+    fontWeight: '500',
+  },
+  calendarCellTextToday: {
+    color: colors.primary,
+    fontWeight: '800',
   },
   modalCancelBtn: {
     height: 38,
@@ -2411,7 +3264,7 @@ const styles = StyleSheet.create({
     height: 38,
     paddingHorizontal: 16,
     borderRadius: 10,
-    backgroundColor: colors.orange,
+    backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },

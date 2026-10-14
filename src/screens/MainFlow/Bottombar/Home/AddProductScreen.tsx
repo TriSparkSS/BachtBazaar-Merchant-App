@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
   KeyboardAvoidingView,
+  Modal,
   Platform,
+  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -13,10 +15,13 @@ import {
   View,
 } from 'react-native';
 import ScreenSafeArea from '../../../../components/ScreenSafeArea';
+import ScreenFooter from '../../../../components/ScreenFooter';
+import { useStickyFooterScrollPadding } from '../../../../helpers/safeArea';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { colors } from '../../../../helpers/styles';
 import ScreenHeader from '../../../../components/ScreenHeader';
+import TagSuggestionsEditor from '../../../../components/TagSuggestionsEditor';
 import ProductBoxIcon from '../../../../assets/icons/product-box.svg';
 import ProductPriceIcon from '../../../../assets/icons/product-price.svg';
 import ProductCameraIcon from '../../../../assets/icons/product-camera.svg';
@@ -27,7 +32,10 @@ import { useAppContext } from '../../../../context/AppContext';
 import { appAlert } from '../../../../services/dialogService';
 import {
   createMerchantProductRequest,
-  deleteMerchantProductRequest,
+  createMerchantProductFromSuggestionRequest,
+  deleteMerchantProductWithOfferCheckRequest,
+  fetchProductSuggestionsRequest,
+  ProductCatalogSuggestion,
   fetchCategoriesRequest,
   fetchSubcategoriesRequest,
   Category,
@@ -38,11 +46,31 @@ import {
 import { launchCamera, launchImageLibrary } from 'react-native-image-picker';
 import { validateImageUnderOneMb } from '../../../../helpers/fileValidation';
 import ImageResizer from 'react-native-image-resizer';
+import {
+  buildCategoryValidationMessage,
+  filterSubcategoriesForShop,
+  OBJECT_ID_REGEX,
+  resolveCategoryIdFromDraft,
+  resolveSubcategoryIdFromDraft,
+} from '../../../../helpers/shopCategoryUtils';
+import CatalogSpecificationsEditor from '../../../../components/CatalogSpecificationsEditor';
+import {
+  parseSpecificationsFromProduct,
+  resolveSpecificationsForSubmit,
+  type CatalogSpecification,
+} from '../../../../helpers/catalogSpecificationsUtils';
 
 type PickMode = 'camera' | 'gallery';
 
 const MAX_PRODUCT_IMAGES = 10;
-const OBJECT_ID_REGEX = /^[a-f\d]{24}$/i;
+const SUGGESTION_DEBOUNCE_MS = 350;
+const MEDIA_BASE = 'https://bachatbazaar.tech';
+
+const toAbsoluteMediaUrl = (value?: string) => {
+  if (!value) return '';
+  if (/^https?:\/\//i.test(value)) return value;
+  return `${MEDIA_BASE}${value.startsWith('/') ? value : `/${value}`}`;
+};
 
 const resolveIdValue = (value: any): string => {
   if (!value) return '';
@@ -109,28 +137,155 @@ const AddProductScreen = () => {
       : [],
   );
   const [tagsText, setTagsText] = useState(Array.isArray(editingProduct?.tags) ? editingProduct.tags.join(', ') : '');
+  const [specifications, setSpecifications] = useState<CatalogSpecification[]>(
+    parseSpecificationsFromProduct((editingProduct as any)?.specifications),
+  );
+  const [specDraftKey, setSpecDraftKey] = useState('');
+  const [specDraftValue, setSpecDraftValue] = useState('');
   const [isActive, setIsActive] = useState(editingProduct?.is_active ?? true);
   const [isFeatured, setIsFeatured] = useState(editingProduct?.is_featured ?? false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const scrollBottomPadding = useStickyFooterScrollPadding();
   const [refreshing, setRefreshing] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
   const [subcategories, setSubcategories] = useState<Subcategory[]>([]);
-  const allowedSubcategoryIds = useMemo(
-    () => (Array.isArray((shopDraft as any).subCategoryIds) ? (shopDraft as any).subCategoryIds.filter(Boolean) : []),
-    [shopDraft],
-  );
-  const allowedSubcategoryNames = useMemo(
-    () =>
-      Array.isArray((shopDraft as any).subCategories)
-        ? (shopDraft as any).subCategories.map((x: string) => String(x || '').trim().toLowerCase()).filter(Boolean)
-        : [],
-    [shopDraft],
-  );
+  const [selectedSuggestionId, setSelectedSuggestionId] = useState('');
+  const [nameSuggestions, setNameSuggestions] = useState<ProductCatalogSuggestion[]>([]);
+  const [isNameSuggestionsLoading, setIsNameSuggestionsLoading] = useState(false);
+  const [showNameSuggestions, setShowNameSuggestions] = useState(false);
+  const [suggestPanelOpen, setSuggestPanelOpen] = useState(false);
+  const [suggestSearch, setSuggestSearch] = useState('');
+  const [panelSuggestions, setPanelSuggestions] = useState<ProductCatalogSuggestion[]>([]);
+  const [isPanelSuggestionsLoading, setIsPanelSuggestionsLoading] = useState(false);
+  const nameSuggestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const panelSuggestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const parsedTags = useMemo(
     () => tagsText.split(',').map((item) => item.trim()).filter(Boolean),
     [tagsText],
   );
+
+  const clearSelectedSuggestion = useCallback(() => {
+    setSelectedSuggestionId('');
+  }, []);
+
+  const applyCatalogSuggestion = useCallback((suggestion: ProductCatalogSuggestion) => {
+    setSelectedSuggestionId(suggestion._id);
+    setName(suggestion.name || '');
+    setDescription(suggestion.description || '');
+
+    const nextCategoryId = resolveIdValue(suggestion.category_id);
+    const nextSubcategoryId = resolveIdValue(suggestion.subcategory_id);
+    if (nextCategoryId) setCategoryId(nextCategoryId);
+    if (nextSubcategoryId) setSubcategoryId(nextSubcategoryId);
+
+    if (suggestion.suggested_price != null && Number.isFinite(Number(suggestion.suggested_price))) {
+      const suggested = String(suggestion.suggested_price);
+      setPrice(suggested);
+      setDiscountedPrice(suggested);
+    }
+
+    const thumb = toAbsoluteMediaUrl(suggestion.thumbnail);
+    if (thumb) {
+      setThumbnail(thumb);
+    }
+
+    const gallery = (suggestion.images || []).map((item) => toAbsoluteMediaUrl(item)).filter(Boolean);
+    if (gallery.length) {
+      setImages(gallery.slice(0, MAX_PRODUCT_IMAGES));
+    } else if (thumb) {
+      setImages([thumb]);
+    }
+
+    if (Array.isArray(suggestion.tags) && suggestion.tags.length) {
+      setTagsText(suggestion.tags.join(', '));
+    }
+
+    setShowNameSuggestions(false);
+    setNameSuggestions([]);
+    setSuggestPanelOpen(false);
+    setSuggestSearch('');
+    setPanelSuggestions([]);
+  }, []);
+
+  const loadSuggestions = useCallback(
+    async (query: string, target: 'name' | 'panel') => {
+      if (!authToken || isEditMode) {
+        return;
+      }
+      const trimmed = query.trim();
+      if (trimmed.length < 1) {
+        if (target === 'name') {
+          setNameSuggestions([]);
+          setShowNameSuggestions(false);
+        } else {
+          setPanelSuggestions([]);
+        }
+        return;
+      }
+
+      try {
+        if (target === 'name') {
+          setIsNameSuggestionsLoading(true);
+        } else {
+          setIsPanelSuggestionsLoading(true);
+        }
+        const response = await fetchProductSuggestionsRequest(authToken, trimmed);
+        const list = response.data || [];
+        if (target === 'name') {
+          setNameSuggestions(list);
+          setShowNameSuggestions(list.length > 0);
+        } else {
+          setPanelSuggestions(list);
+        }
+      } catch {
+        if (target === 'name') {
+          setNameSuggestions([]);
+        } else {
+          setPanelSuggestions([]);
+        }
+      } finally {
+        if (target === 'name') {
+          setIsNameSuggestionsLoading(false);
+        } else {
+          setIsPanelSuggestionsLoading(false);
+        }
+      }
+    },
+    [authToken, isEditMode],
+  );
+
+  useEffect(() => {
+    if (isEditMode || !authToken) return undefined;
+    if (nameSuggestTimerRef.current) clearTimeout(nameSuggestTimerRef.current);
+    nameSuggestTimerRef.current = setTimeout(() => {
+      loadSuggestions(name, 'name');
+    }, SUGGESTION_DEBOUNCE_MS);
+    return () => {
+      if (nameSuggestTimerRef.current) clearTimeout(nameSuggestTimerRef.current);
+    };
+  }, [authToken, isEditMode, loadSuggestions, name]);
+
+  useEffect(() => {
+    if (!suggestPanelOpen || isEditMode || !authToken) return undefined;
+    if (panelSuggestTimerRef.current) clearTimeout(panelSuggestTimerRef.current);
+    panelSuggestTimerRef.current = setTimeout(() => {
+      loadSuggestions(suggestSearch, 'panel');
+    }, SUGGESTION_DEBOUNCE_MS);
+    return () => {
+      if (panelSuggestTimerRef.current) clearTimeout(panelSuggestTimerRef.current);
+    };
+  }, [authToken, isEditMode, loadSuggestions, suggestPanelOpen, suggestSearch]);
+
+  const handleNameChange = (text: string) => {
+    setName(text);
+    clearSelectedSuggestion();
+  };
+
+  const handleDescriptionChange = (text: string) => {
+    setDescription(text);
+    clearSelectedSuggestion();
+  };
 
   const selectedCategoryName = useMemo(() => {
     const matched = categories.find((cat) => cat._id === categoryId);
@@ -144,29 +299,15 @@ const AddProductScreen = () => {
     return matched?.label || matched?.name || matched?.value || resolveTextValue(editingProduct?.subcategory_id) || shopDraft.subCategory || 'Not selected';
   }, [subcategories, subcategoryId, editingProduct?.subcategory_id, shopDraft.subCategory]);
 
-  const resolvedCategoryId = useMemo(() => {
-    if (OBJECT_ID_REGEX.test(categoryId.trim())) {
-      return categoryId.trim();
-    }
-    const fromDraftName = (shopDraft.category || '').trim().toLowerCase();
-    const matched = categories.find((cat) => (cat.label || '').trim().toLowerCase() === fromDraftName);
-    return matched?._id || '';
-  }, [categoryId, categories, shopDraft.category]);
+  const resolvedCategoryId = useMemo(
+    () => resolveCategoryIdFromDraft(categoryId, categories, shopDraft),
+    [categoryId, categories, shopDraft],
+  );
 
-  const resolvedSubcategoryId = useMemo(() => {
-    if (OBJECT_ID_REGEX.test(subcategoryId.trim())) {
-      return subcategoryId.trim();
-    }
-    if (OBJECT_ID_REGEX.test((shopDraft.subCategoryId || '').trim())) {
-      return shopDraft.subCategoryId.trim();
-    }
-    const fromDraftName = (shopDraft.subCategory || '').trim().toLowerCase();
-    const matched = subcategories.find((sub) => {
-      const label = (sub.label || sub.name || sub.value || '').trim().toLowerCase();
-      return label === fromDraftName;
-    });
-    return matched?._id || '';
-  }, [subcategoryId, subcategories, shopDraft.subCategoryId, shopDraft.subCategory]);
+  const resolvedSubcategoryId = useMemo(
+    () => resolveSubcategoryIdFromDraft(subcategoryId, subcategories, shopDraft),
+    [subcategoryId, subcategories, shopDraft],
+  );
 
   const formProgress = useMemo(() => {
     const checks = [
@@ -234,26 +375,26 @@ const AddProductScreen = () => {
 
   useEffect(() => {
     const loadSubcategories = async () => {
-      if (!authToken || !categoryId) {
+      if (!authToken || !resolvedCategoryId) {
         setSubcategories([]);
         return;
       }
       try {
-        const response = await fetchSubcategoriesRequest(authToken, categoryId);
-        const list = (response?.subcategories || []).filter((sub) => {
-          const id = sub._id || '';
-          const label = (sub.label || sub.name || sub.value || '').trim().toLowerCase();
-          const idAllowed = allowedSubcategoryIds.length ? allowedSubcategoryIds.includes(id) : false;
-          const nameAllowed = allowedSubcategoryNames.length ? allowedSubcategoryNames.includes(label) : false;
-          if (!allowedSubcategoryIds.length && !allowedSubcategoryNames.length) return true;
-          return idAllowed || nameAllowed;
-        });
+        const response = await fetchSubcategoriesRequest(authToken, resolvedCategoryId);
+        const list = filterSubcategoriesForShop(response?.subcategories || [], shopDraft);
         setSubcategories(list);
 
-        if (!subcategoryId && list.length) {
+        const resolvedFromDraft = resolveSubcategoryIdFromDraft(subcategoryId, list, shopDraft);
+        if (resolvedFromDraft && resolvedFromDraft !== subcategoryId) {
+          setSubcategoryId(resolvedFromDraft);
+        } else if (!subcategoryId && list.length) {
           setSubcategoryId(list[0]._id || '');
-        } else if (subcategoryId && !list.some((sub) => (sub._id || '') === subcategoryId)) {
-          setSubcategoryId(list[0]?._id || '');
+        } else if (
+          subcategoryId &&
+          !OBJECT_ID_REGEX.test(subcategoryId) &&
+          !list.some((sub) => (sub._id || sub.value || sub.name || '') === subcategoryId)
+        ) {
+          setSubcategoryId(list[0]?._id || resolvedFromDraft || '');
         }
       } catch (error: any) {
         setSubcategories([]);
@@ -261,7 +402,7 @@ const AddProductScreen = () => {
     };
 
     loadSubcategories();
-  }, [authToken, categoryId, shopDraft.subCategoryId, shopDraft.subCategory, subcategoryId, allowedSubcategoryIds, allowedSubcategoryNames]);
+  }, [authToken, resolvedCategoryId, shopDraft, subcategoryId]);
 
   const pickSingleImage = async (mode: PickMode) => {
     const pickerFn = mode === 'camera' ? launchCamera : launchImageLibrary;
@@ -357,7 +498,7 @@ const AddProductScreen = () => {
         onPress: async () => {
           try {
             setIsSubmitting(true);
-            await deleteMerchantProductRequest(authToken, editingProduct._id as string);
+            await deleteMerchantProductWithOfferCheckRequest(authToken, editingProduct._id as string);
             appAlert('Deleted', 'Product deleted successfully.', [
               { text: 'OK', onPress: () => navigation.goBack() },
             ]);
@@ -378,7 +519,13 @@ const AddProductScreen = () => {
     }
 
     if (!name.trim() || !description.trim() || !resolvedCategoryId || !resolvedSubcategoryId) {
-      appAlert('Incomplete details', 'Please fill name and description. Category/Subcategory comes from your profile.');
+      const message = buildCategoryValidationMessage({
+        name,
+        description,
+        categoryId: resolvedCategoryId,
+        subcategoryId: resolvedSubcategoryId,
+      });
+      appAlert('Incomplete details', message || 'Please complete all required product details.');
       return;
     }
     if (!OBJECT_ID_REGEX.test(resolvedCategoryId) || !OBJECT_ID_REGEX.test(resolvedSubcategoryId)) {
@@ -410,13 +557,21 @@ const AddProductScreen = () => {
       return;
     }
 
-    if (!thumbnail.trim()) {
-      appAlert('Missing thumbnail', 'Please select thumbnail image.');
-      return;
+    if (!selectedSuggestionId) {
+      if (!thumbnail.trim()) {
+        appAlert('Missing thumbnail', 'Please select thumbnail image.');
+        return;
+      }
+
+      if (!images.length) {
+        appAlert('Missing images', 'Please add at least one product image.');
+        return;
+      }
     }
 
-    if (!images.length) {
-      appAlert('Missing images', 'Please add at least one product image.');
+    const specResult = resolveSpecificationsForSubmit(specifications, specDraftKey, specDraftValue);
+    if (specResult.error) {
+      appAlert('Specifications', specResult.error);
       return;
     }
 
@@ -434,12 +589,20 @@ const AddProductScreen = () => {
         thumbnail: thumbnail.trim(),
         images,
         tags: parsedTags,
+        specifications: specResult.specs,
         is_active: isActive,
         is_featured: isFeatured,
       };
 
       if (isEditMode && editingProduct?._id) {
         await updateMerchantProductRequest(authToken, editingProduct._id, payload);
+      } else if (selectedSuggestionId) {
+        await createMerchantProductFromSuggestionRequest(authToken, {
+          suggestion_id: selectedSuggestionId,
+          price: priceNumber,
+          stock: stockNumber,
+          sku: sku.trim(),
+        });
       } else {
         await createMerchantProductRequest(authToken, payload);
       }
@@ -474,13 +637,28 @@ const AddProductScreen = () => {
   };
 
   return (
-    <ScreenSafeArea style={styles.container}>
+    <ScreenSafeArea style={styles.container} edges={['top']}>
       <ScreenHeader
         title={isEditMode ? 'Edit Product' : 'Add Product'}
         subtitle={isEditMode ? 'Update your listing details' : 'Create a new product listing'}
         rightElement={
-          <View style={styles.progressBadge}>
-            <Text style={styles.progressBadgeText}>{formProgress}%</Text>
+          <View style={styles.headerActions}>
+            {!isEditMode ? (
+              <TouchableOpacity
+                style={styles.suggestHeaderBtn}
+                activeOpacity={0.85}
+                onPress={() => {
+                  setSuggestPanelOpen(true);
+                  setSuggestSearch(name.trim());
+                }}
+              >
+                <MaterialCommunityIcons name="lightbulb-on-outline" size={16} color={colors.primaryDark} />
+                <Text style={styles.suggestHeaderBtnText}>Suggest</Text>
+              </TouchableOpacity>
+            ) : null}
+            <View style={styles.progressBadge}>
+              <Text style={styles.progressBadgeText}>{formProgress}%</Text>
+            </View>
           </View>
         }
       />
@@ -495,7 +673,7 @@ const AddProductScreen = () => {
         keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}
       >
         <ScrollView
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
@@ -522,15 +700,59 @@ const AddProductScreen = () => {
               required
               icon="text-box-outline"
               value={name}
-              onChangeText={setName}
+              onChangeText={handleNameChange}
+              onFocus={() => {
+                if (nameSuggestions.length) setShowNameSuggestions(true);
+              }}
               placeholder="e.g. Organic Green Tea"
             />
+            {!isEditMode && (showNameSuggestions || isNameSuggestionsLoading) ? (
+              <View style={styles.suggestionList}>
+                {isNameSuggestionsLoading ? (
+                  <ActivityIndicator size="small" color={colors.primary} style={styles.suggestionLoader} />
+                ) : null}
+                {nameSuggestions.map((item) => (
+                  <TouchableOpacity
+                    key={item._id}
+                    style={styles.suggestionRow}
+                    activeOpacity={0.85}
+                    onPress={() => applyCatalogSuggestion(item)}
+                  >
+                    {item.thumbnail ? (
+                      <Image source={{ uri: toAbsoluteMediaUrl(item.thumbnail) }} style={styles.suggestionThumb} />
+                    ) : (
+                      <View style={[styles.suggestionThumb, styles.suggestionThumbPlaceholder]}>
+                        <MaterialCommunityIcons name="package-variant" size={18} color="#94A3B8" />
+                      </View>
+                    )}
+                    <View style={styles.suggestionBody}>
+                      <Text style={styles.suggestionName} numberOfLines={1}>
+                        {item.name}
+                      </Text>
+                      <Text style={styles.suggestionMeta} numberOfLines={1}>
+                        {item.description || 'Catalog suggestion'}
+                        {item.suggested_price != null ? ` · ₹${item.suggested_price}` : ''}
+                      </Text>
+                    </View>
+                    <MaterialCommunityIcons name="chevron-right" size={18} color="#94A3B8" />
+                  </TouchableOpacity>
+                ))}
+              </View>
+            ) : null}
+            {selectedSuggestionId ? (
+              <View style={styles.suggestionAppliedPill}>
+                <MaterialCommunityIcons name="check-decagram" size={16} color="#166534" />
+                <Text style={styles.suggestionAppliedText}>
+                  Catalog suggestion selected — edit any field or publish to auto-approve.
+                </Text>
+              </View>
+            ) : null}
             <Field
               label="Description"
               required
               icon="text-long"
               value={description}
-              onChangeText={setDescription}
+              onChangeText={handleDescriptionChange}
               placeholder="Describe quality, size, ingredients, and benefits"
               multiline
             />
@@ -710,28 +932,35 @@ const AddProductScreen = () => {
           </SectionCard>
 
           <SectionCard
+            icon={<ProductSettingsIcon width={20} height={20} color={colors.primary} />}
+            title="Specifications"
+            subtitle="Optional key-value details for this product"
+          >
+            <CatalogSpecificationsEditor
+              specifications={specifications}
+              onChange={setSpecifications}
+              onDraftChange={(draftKey, draftValue) => {
+                setSpecDraftKey(draftKey);
+                setSpecDraftValue(draftValue);
+              }}
+            />
+          </SectionCard>
+
+          <SectionCard
             icon={<ProductTagIcon width={20} height={20} color={colors.primary} />}
             title="Tags"
             subtitle="Help customers discover your product"
           >
-            <Field
-              label="Search Tags"
-              icon="pound"
+            <TagSuggestionsEditor
+              authToken={authToken}
+              categoryId={resolvedCategoryId}
+              subcategoryId={resolvedSubcategoryId}
               value={tagsText}
               onChangeText={setTagsText}
+              label="Search Tags"
               placeholder="organic, tea, beverage"
+              inputIcon="pound"
             />
-            {parsedTags.length > 0 ? (
-              <View style={styles.tagPreviewWrap}>
-                {parsedTags.map((tag) => (
-                  <View key={tag} style={styles.tagChip}>
-                    <Text style={styles.tagChipText}>#{tag}</Text>
-                  </View>
-                ))}
-              </View>
-            ) : (
-              <Text style={styles.tagHint}>Separate tags with commas</Text>
-            )}
           </SectionCard>
 
           <SectionCard
@@ -761,11 +990,9 @@ const AddProductScreen = () => {
               <Text style={styles.deleteProductText}>Delete Product</Text>
             </TouchableOpacity>
           ) : null}
-
-          <View style={{ height: 110 }} />
         </ScrollView>
 
-        <View style={styles.footer}>
+        <ScreenFooter>
           <TouchableOpacity style={styles.submitButton} onPress={handleSubmit} disabled={isSubmitting}>
             {isSubmitting ? (
               <ActivityIndicator color={colors.white} />
@@ -780,8 +1007,64 @@ const AddProductScreen = () => {
               </>
             )}
           </TouchableOpacity>
-        </View>
+        </ScreenFooter>
       </KeyboardAvoidingView>
+
+      <Modal visible={suggestPanelOpen} transparent animationType="slide" onRequestClose={() => setSuggestPanelOpen(false)}>
+        <Pressable style={styles.suggestModalBackdrop} onPress={() => setSuggestPanelOpen(false)} />
+        <View style={styles.suggestModalSheet}>
+          <View style={styles.suggestModalHeader}>
+            <Text style={styles.suggestModalTitle}>Suggest product</Text>
+            <TouchableOpacity onPress={() => setSuggestPanelOpen(false)} hitSlop={10}>
+              <MaterialCommunityIcons name="close" size={22} color="#64748B" />
+            </TouchableOpacity>
+          </View>
+          <Text style={styles.suggestModalSub}>Search the catalog and auto-fill your product form.</Text>
+          <View style={styles.suggestSearchWrap}>
+            <MaterialCommunityIcons name="magnify" size={20} color="#64748B" />
+            <TextInput
+              style={styles.suggestSearchInput}
+              value={suggestSearch}
+              onChangeText={setSuggestSearch}
+              placeholder="Type product name..."
+              placeholderTextColor="#94A3B8"
+              autoFocus
+            />
+          </View>
+          {isPanelSuggestionsLoading ? (
+            <ActivityIndicator size="small" color={colors.primary} style={styles.suggestionLoader} />
+          ) : null}
+          <ScrollView style={styles.suggestModalList} keyboardShouldPersistTaps="handled">
+            {panelSuggestions.map((item) => (
+              <TouchableOpacity
+                key={`panel-${item._id}`}
+                style={styles.suggestionRow}
+                activeOpacity={0.85}
+                onPress={() => applyCatalogSuggestion(item)}
+              >
+                {item.thumbnail ? (
+                  <Image source={{ uri: toAbsoluteMediaUrl(item.thumbnail) }} style={styles.suggestionThumb} />
+                ) : (
+                  <View style={[styles.suggestionThumb, styles.suggestionThumbPlaceholder]}>
+                    <MaterialCommunityIcons name="package-variant" size={18} color="#94A3B8" />
+                  </View>
+                )}
+                <View style={styles.suggestionBody}>
+                  <Text style={styles.suggestionName} numberOfLines={1}>
+                    {item.name}
+                  </Text>
+                  <Text style={styles.suggestionMeta} numberOfLines={2}>
+                    {item.description || 'Catalog suggestion'}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            ))}
+            {!isPanelSuggestionsLoading && suggestSearch.trim().length >= 1 && panelSuggestions.length === 0 ? (
+              <Text style={styles.suggestEmptyText}>No suggestions for “{suggestSearch.trim()}”.</Text>
+            ) : null}
+          </ScrollView>
+        </View>
+      </Modal>
     </ScreenSafeArea>
   );
 };
@@ -884,6 +1167,7 @@ const Field = ({
   label,
   value,
   onChangeText,
+  onFocus,
   placeholder,
   multiline = false,
   keyboardType = 'default',
@@ -894,6 +1178,7 @@ const Field = ({
   label: string;
   value: string;
   onChangeText: (value: string) => void;
+  onFocus?: () => void;
   placeholder: string;
   multiline?: boolean;
   keyboardType?: 'default' | 'numeric';
@@ -921,6 +1206,7 @@ const Field = ({
         ]}
         value={value}
         onChangeText={onChangeText}
+        onFocus={onFocus}
         placeholder={placeholder}
         placeholderTextColor="#94A3B8"
         multiline={multiline}
@@ -934,6 +1220,19 @@ const Field = ({
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F4F7FB' },
   flex: { flex: 1 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  suggestHeaderBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 32,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  suggestHeaderBtnText: { fontSize: 12, fontWeight: '800', color: colors.primaryDark },
   progressBadge: {
     minWidth: 48,
     height: 32,
@@ -956,6 +1255,71 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   scrollContent: { padding: 16, gap: 14 },
+  suggestionList: {
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 14,
+    backgroundColor: '#fff',
+    overflow: 'hidden',
+    marginTop: -4,
+    marginBottom: 8,
+  },
+  suggestionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  suggestionThumb: { width: 44, height: 44, borderRadius: 10, backgroundColor: '#F8FAFC' },
+  suggestionThumbPlaceholder: { alignItems: 'center', justifyContent: 'center' },
+  suggestionBody: { flex: 1, gap: 2 },
+  suggestionName: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
+  suggestionMeta: { fontSize: 12, color: '#64748B' },
+  suggestionLoader: { paddingVertical: 10 },
+  suggestionAppliedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#ECFDF3',
+    borderColor: '#BBF7D0',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 8,
+  },
+  suggestionAppliedText: { flex: 1, fontSize: 12, color: '#166534', fontWeight: '600', lineHeight: 17 },
+  suggestModalBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
+  suggestModalSheet: {
+    maxHeight: '72%',
+    backgroundColor: '#fff',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 20,
+  },
+  suggestModalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  suggestModalTitle: { fontSize: 17, fontWeight: '800', color: '#0F172A' },
+  suggestModalSub: { fontSize: 13, color: '#64748B', marginTop: 6, marginBottom: 12 },
+  suggestSearchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: '#F8FAFC',
+    marginBottom: 8,
+  },
+  suggestSearchInput: { flex: 1, fontSize: 15, color: '#0F172A', padding: 0 },
+  suggestModalList: { marginTop: 4 },
+  suggestEmptyText: { textAlign: 'center', color: '#64748B', fontSize: 13, paddingVertical: 20 },
   heroCard: {
     flexDirection: 'row',
     gap: 12,
@@ -1320,23 +1684,6 @@ const styles = StyleSheet.create({
   toggleDotActive: {
     transform: [{ translateX: 22 }],
     backgroundColor: colors.primary,
-  },
-  footer: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    paddingBottom: Platform.OS === 'ios' ? 24 : 16,
-    backgroundColor: colors.white,
-    borderTopWidth: 1,
-    borderTopColor: '#E8EDF4',
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
-    elevation: 8,
   },
   submitButton: {
     backgroundColor: colors.primary,

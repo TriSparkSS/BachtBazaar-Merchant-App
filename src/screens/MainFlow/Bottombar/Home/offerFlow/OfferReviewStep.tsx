@@ -180,7 +180,7 @@ const OfferReviewStep = ({
       </View>
 
       <View style={styles.bannerSection}>
-        <Text style={styles.sectionHeading}>Banner Preview</Text>
+        <Text style={styles.sectionHeading}>Offer Preview</Text>
         {bannerPreview}
       </View>
 

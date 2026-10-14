@@ -6,15 +6,17 @@ import { BottomBar } from '../../../components';
 import { colors } from '../../../helpers/styles';
 import { BottomTabName, BottomTabProvider, useBottomTabContext } from './BottomTabContext';
 
-const TAB_LABEL_MAP: Record<BottomTabName, 'Home' | 'Offers' | 'Profile'> = {
+const TAB_LABEL_MAP: Record<BottomTabName, 'Home' | 'Offers' | 'Insights' | 'Profile'> = {
   HomeScreen: 'Home',
   BannerScreen: 'Offers',
+  InsightsScreen: 'Insights',
   ProfileScreen: 'Profile',
 };
 
 const TAB_SCREENS: { name: BottomTabName; Component: React.ComponentType }[] = [
   { name: 'HomeScreen', Component: Screens.HomeScreen },
   { name: 'BannerScreen', Component: Screens.BannerScreen },
+  { name: 'InsightsScreen', Component: Screens.InsightsScreen },
   { name: 'ProfileScreen', Component: Screens.ProfileScreen },
 ];
 

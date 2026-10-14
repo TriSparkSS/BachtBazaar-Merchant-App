@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import ScreenSafeArea from '../../../components/ScreenSafeArea';
+import { useSafeBottomPadding } from '../../../helpers/safeArea';
 import MapView, { Region } from 'react-native-maps';
 import Feather from 'react-native-vector-icons/Feather';
 import { GooglePlacesAutocomplete } from 'react-native-google-places-autocomplete';
@@ -101,6 +102,7 @@ const MapPickerView = () => {
   const [city, setCity] = useState('');
   const [isResolving, setIsResolving] = useState(false);
   const [isMapMoving, setIsMapMoving] = useState(false);
+  const bottomSafePadding = useSafeBottomPadding(16);
 
   const requestLocationPermission = async () => {
     if (Platform.OS !== 'android') {
@@ -192,7 +194,7 @@ const MapPickerView = () => {
   };
 
   return (
-    <ScreenSafeArea style={styles.container}>
+    <ScreenSafeArea style={styles.container} edges={['top']}>
       <ScreenHeader title="Select Shop Address" />
 
       <View style={styles.searchContainer}>
@@ -285,15 +287,15 @@ const MapPickerView = () => {
         <Text style={styles.currentLocationText}>{hasLocationPermission ? 'Use current location' : 'Allow location access'}</Text>
       </TouchableOpacity>
 
-      <View style={styles.bottomCard}>
+      <View style={[styles.bottomCard, { paddingBottom: bottomSafePadding }]}>
         <View style={styles.addressRow}>
-          <Feather name="map-pin" size={18} color={colors.orange} />
+          <Feather name="map-pin" size={18} color={colors.primary} />
           <View style={{ flex: 1 }}>
             <Text style={styles.addressTitle}>Selected Address</Text>
             <Text style={styles.addressText}>{address || 'Tap on map to select address'}</Text>
             <Text style={styles.cityText}>{city ? `City: ${city}` : 'City: Not detected yet'}</Text>
           </View>
-          {isResolving ? <ActivityIndicator color={colors.orange} /> : null}
+          {isResolving ? <ActivityIndicator color={colors.primary} /> : null}
         </View>
 
         <TouchableOpacity
@@ -385,7 +387,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: colors.orange,
+    backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: '#000',
@@ -415,7 +417,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: colors.orange,
+    backgroundColor: colors.primary,
     borderRadius: 24,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -461,7 +463,7 @@ const styles = StyleSheet.create({
   },
   confirmBtn: {
     marginTop: 14,
-    backgroundColor: colors.orange,
+    backgroundColor: colors.primary,
     borderRadius: 12,
     height: 48,
     alignItems: 'center',

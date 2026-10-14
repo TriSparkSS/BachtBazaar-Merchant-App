@@ -26,4 +26,11 @@ export const useBottomTabScrollPadding = (extra = 20): number => {
   return tabBarHeight + extra;
 };
 
+export {
+  getFooterBottomInset,
+  STICKY_FOOTER_BASE_HEIGHT,
+  useSafeBottomPadding,
+  useStickyFooterScrollPadding,
+} from '../components/ScreenFooter';
+
 export const useScreenInsets = () => useSafeAreaInsets();

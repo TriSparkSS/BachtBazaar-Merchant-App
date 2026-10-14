@@ -6,13 +6,17 @@ export type QuickActionId =
     | 'add_banner'
     | 'bulk_upload'
     | 'customer_journal'
-    | 'my_unlocks';
+    | 'my_unlocks'
+    | 'home_delivery'
+    | 'user_requests';
 
 export const DEFAULT_QUICK_ACTION_ORDER: QuickActionId[] = [
     'add_offer',
     'add_items',
     'add_banner',
     'bulk_upload',
+    'home_delivery',
+    'user_requests',
     'customer_journal',
     'my_unlocks',
 ];

@@ -1,8 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Dimensions,
   FlatList,
   Image,
+  ListRenderItem,
   RefreshControl,
   StyleSheet,
   Text,
@@ -16,284 +18,545 @@ import { colors } from '../../../../helpers/styles';
 import ScreenHeader from '../../../../components/ScreenHeader';
 import { useAppContext } from '../../../../context/AppContext';
 import { appAlert } from '../../../../services/dialogService';
-import { fetchMerchantServicesRequest, MerchantService } from '../../../../services/merchantApi';
+import {
+  fetchCategoriesRequest,
+  fetchMerchantServicesRequest,
+  fetchSubcategoriesRequest,
+  Category,
+  MerchantService,
+  Subcategory,
+} from '../../../../services/merchantApi';
 import { formatRupee } from '../../../../helpers/currency';
+import {
+  catalogMatchesSubcategoryFilter,
+  filterSubcategoriesForShop,
+  resolveCatalogRefId,
+  resolveCatalogRefLabel,
+  resolveCategoryIdFromDraft,
+  ShopCategoryDraft,
+} from '../../../../helpers/shopCategoryUtils';
+
+const SIDEBAR_WIDTH = 92;
+const GRID_GAP = 10;
+const SCREEN_WIDTH = Dimensions.get('window').width;
+const GRID_CARD_WIDTH = (SCREEN_WIDTH - SIDEBAR_WIDTH - GRID_GAP * 3) / 2;
+
+type FilterOption = {
+  id: string;
+  label: string;
+  count: number;
+};
+
+const resolveSubcategoryLabel = (sub: Subcategory) =>
+  sub.label || sub.name || sub.value || 'Subcategory';
+
+const ServiceGridCard = ({
+  item,
+  onOpen,
+  onEdit,
+}: {
+  item: MerchantService;
+  onOpen: () => void;
+  onEdit: () => void;
+}) => {
+  const isLive = item.is_active ?? true;
+  const hasDiscount =
+    item.discounted_price != null &&
+    item.price != null &&
+    item.discounted_price < item.price;
+
+  return (
+    <View style={styles.gridCard}>
+      <TouchableOpacity activeOpacity={0.9} onPress={onOpen}>
+        <View style={styles.gridImageWrap}>
+          {item.thumbnail ? (
+            <Image source={{ uri: item.thumbnail }} style={styles.gridImage} />
+          ) : (
+            <View style={[styles.gridImage, styles.gridImagePlaceholder]}>
+              <MaterialCommunityIcons name="image-outline" size={22} color="#94A3B8" />
+            </View>
+          )}
+          <View style={[styles.liveDot, isLive ? styles.liveDotOn : styles.liveDotOff]} />
+          {item.is_featured ? (
+            <View style={styles.featuredBadge}>
+              <MaterialCommunityIcons name="star" size={10} color="#92400E" />
+            </View>
+          ) : null}
+        </View>
+
+        <View style={styles.gridBody}>
+          <Text style={styles.gridName} numberOfLines={2}>
+            {item.name || 'Untitled service'}
+          </Text>
+          <View style={styles.gridPriceRow}>
+            <Text style={styles.gridPrice}>{formatRupee(item.discounted_price ?? item.price ?? 0)}</Text>
+            {hasDiscount ? <Text style={styles.gridCutPrice}>{formatRupee(item.price)}</Text> : null}
+          </View>
+          <View style={styles.gridMetaRow}>
+            <MaterialCommunityIcons name="clock-outline" size={11} color="#64748B" />
+            <Text style={styles.gridMetaText}>{item.pricing_type || 'fixed'}</Text>
+          </View>
+        </View>
+      </TouchableOpacity>
+
+      <TouchableOpacity style={styles.editIconBtn} onPress={onEdit} hitSlop={8}>
+        <MaterialCommunityIcons name="pencil-outline" size={13} color="#1D4ED8" />
+      </TouchableOpacity>
+    </View>
+  );
+};
 
 const ServiceListScreen = () => {
   const navigation = useNavigation<any>();
-  const { authToken } = useAppContext();
+  const { authToken, shopDraft } = useAppContext();
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [services, setServices] = useState<MerchantService[]>([]);
+  const [subcategories, setSubcategories] = useState<Subcategory[]>([]);
+  const [selectedFilterId, setSelectedFilterId] = useState('all');
 
-  const loadServices = useCallback(async (isPullToRefresh = false) => {
-    if (!authToken) {
-      setIsLoading(false);
-      return;
-    }
+  const shopCategoryDraft = useMemo<ShopCategoryDraft>(
+    () => ({
+      categoryId: shopDraft.categoryId,
+      category: shopDraft.category,
+      subCategoryId: shopDraft.subCategoryId,
+      subCategory: shopDraft.subCategory,
+      subCategoryIds: shopDraft.subCategoryIds,
+      subCategories: shopDraft.subCategories,
+    }),
+    [
+      shopDraft.categoryId,
+      shopDraft.category,
+      shopDraft.subCategoryId,
+      shopDraft.subCategory,
+      shopDraft.subCategoryIds,
+      shopDraft.subCategories,
+    ],
+  );
 
-    try {
-      if (isPullToRefresh) {
-        setRefreshing(true);
-      } else {
-        setIsLoading(true);
+  const loadData = useCallback(
+    async (isPullToRefresh = false) => {
+      if (!authToken) {
+        setServices([]);
+        setSubcategories([]);
+        setIsLoading(false);
+        return;
       }
-      const response = await fetchMerchantServicesRequest(authToken);
-      setServices(response?.services || []);
-    } catch (error: any) {
-      appAlert('Services error', error?.message || 'Unable to load services right now.');
-    } finally {
-      setRefreshing(false);
-      setIsLoading(false);
-    }
-  }, [authToken]);
 
-  useEffect(() => {
-    loadServices();
-  }, [loadServices]);
+      try {
+        if (isPullToRefresh) {
+          setRefreshing(true);
+        } else {
+          setIsLoading(true);
+        }
+
+        const [servicesResponse, categoryResponse] = await Promise.all([
+          fetchMerchantServicesRequest(authToken),
+          fetchCategoriesRequest(authToken).catch(() => ({ categories: [] as Category[] })),
+        ]);
+
+        const nextServices = servicesResponse?.services || [];
+        setServices(nextServices);
+
+        const categories = categoryResponse?.categories || [];
+        const categoryId = resolveCategoryIdFromDraft('', categories, shopCategoryDraft);
+
+        if (!categoryId) {
+          setSubcategories([]);
+          return;
+        }
+
+        const subResponse = await fetchSubcategoriesRequest(authToken, categoryId);
+        setSubcategories(filterSubcategoriesForShop(subResponse?.subcategories || [], shopCategoryDraft));
+      } catch (error: any) {
+        appAlert('Services error', error?.message || 'Unable to load services right now.');
+      } finally {
+        setIsLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [authToken, shopCategoryDraft],
+  );
 
   useFocusEffect(
     useCallback(() => {
-      loadServices();
-    }, [loadServices]),
+      loadData();
+    }, [loadData]),
+  );
+
+  const filterOptions = useMemo(() => {
+    const subFilters: FilterOption[] = subcategories.map((sub) => {
+      const id = sub._id || '';
+      const label = resolveSubcategoryLabel(sub);
+      const count = services.filter((service) =>
+        catalogMatchesSubcategoryFilter(service, id, label),
+      ).length;
+      return { id, label, count };
+    });
+
+    const knownIds = new Set(subFilters.map((item) => item.id));
+    const knownLabels = new Set(subFilters.map((item) => item.label.trim().toLowerCase()));
+
+    services.forEach((service) => {
+      const refs = Array.isArray(service.subcategory_id)
+        ? service.subcategory_id
+        : [service.subcategory_id];
+
+      refs.forEach((ref) => {
+        const id = resolveCatalogRefId(ref);
+        const label = resolveCatalogRefLabel(ref) || 'Other';
+        const labelKey = label.trim().toLowerCase();
+        if ((id && knownIds.has(id)) || knownLabels.has(labelKey)) {
+          return;
+        }
+        if (id) knownIds.add(id);
+        if (labelKey) knownLabels.add(labelKey);
+        subFilters.push({
+          id: id || labelKey,
+          label,
+          count: services.filter((item) =>
+            catalogMatchesSubcategoryFilter(item, id || labelKey, label),
+          ).length,
+        });
+      });
+    });
+
+    return [{ id: 'all', label: 'All', count: services.length }, ...subFilters];
+  }, [services, subcategories]);
+
+  const selectedFilterLabel = useMemo(
+    () => filterOptions.find((option) => option.id === selectedFilterId)?.label || '',
+    [filterOptions, selectedFilterId],
+  );
+
+  const filteredServices = useMemo(() => {
+    if (selectedFilterId === 'all') {
+      return services;
+    }
+    return services.filter((service) =>
+      catalogMatchesSubcategoryFilter(service, selectedFilterId, selectedFilterLabel),
+    );
+  }, [services, selectedFilterId, selectedFilterLabel]);
+
+  const renderFilterItem: ListRenderItem<FilterOption> = useCallback(
+    ({ item }) => {
+      const active = selectedFilterId === item.id;
+      return (
+        <TouchableOpacity
+          style={[styles.filterItem, active && styles.filterItemActive]}
+          activeOpacity={0.85}
+          onPress={() => setSelectedFilterId(item.id)}
+        >
+          {active ? <View style={styles.filterActiveBar} /> : null}
+          <Text style={[styles.filterLabel, active && styles.filterLabelActive]} numberOfLines={2}>
+            {item.label}
+          </Text>
+          <Text style={[styles.filterCount, active && styles.filterCountActive]}>{item.count}</Text>
+        </TouchableOpacity>
+      );
+    },
+    [selectedFilterId],
+  );
+
+  const renderServiceItem: ListRenderItem<MerchantService> = useCallback(
+    ({ item }) => (
+      <ServiceGridCard
+        item={item}
+        onOpen={() => navigation.navigate('ServiceDetailScreen', { service: item })}
+        onEdit={() => navigation.navigate('AddServiceScreen', { service: item })}
+      />
+    ),
+    [navigation],
   );
 
   return (
-    <ScreenSafeArea style={styles.container}> 
+    <ScreenSafeArea style={styles.container}>
       <ScreenHeader
         title="Services"
+        subtitle={`${services.length} items in catalog`}
         rightElement={
           <TouchableOpacity style={styles.addBtn} onPress={() => navigation.navigate('AddServiceScreen')}>
-            <MaterialCommunityIcons name="plus" size={18} color={colors.white} />
-            <Text style={styles.addBtnText}>Add Service</Text>
+            <MaterialCommunityIcons name="plus" size={16} color={colors.white} />
           </TouchableOpacity>
         }
       />
 
       {isLoading ? (
         <View style={styles.loadingWrap}>
-          <ActivityIndicator size="large" color={colors.orange} />
+          <ActivityIndicator size="large" color={colors.primary} />
         </View>
       ) : (
-        <FlatList
-          data={services}
-          keyExtractor={(item) => item._id}
-          contentContainerStyle={styles.listContent}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadServices(true)} />}
-          ListEmptyComponent={<Text style={styles.emptyText}>No services found.</Text>}
-          renderItem={({ item }) => (
-            <View style={styles.card}>
-              <TouchableOpacity
-                style={styles.cardMain}
-                onPress={() => navigation.navigate('ServiceDetailScreen', { service: item })}
-              >
-                <View style={styles.imageWrap}>
-                  {item.thumbnail ? (
-                    <Image source={{ uri: item.thumbnail }} style={styles.thumb} />
-                  ) : (
-                    <View style={[styles.thumb, styles.thumbPlaceholder]}>
-                      <MaterialCommunityIcons name="image-outline" size={28} color="#9CA3AF" />
-                    </View>
-                  )}
-                  <View style={styles.badgeRow}>
-                    <View style={[styles.statusBadge, (item.is_active ?? true) ? styles.liveBadge : styles.offBadge]}>
-                      <Text style={[styles.statusBadgeText, (item.is_active ?? true) ? styles.liveBadgeText : styles.offBadgeText]}>
-                        {(item.is_active ?? true) ? 'Available' : 'Inactive'}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
+        <View style={styles.body}>
+          <View style={styles.sidebarWrap}>
+            <FlatList
+              data={filterOptions}
+              keyExtractor={(item) => item.id}
+              renderItem={renderFilterItem}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.sidebarContent}
+            />
+          </View>
 
-                <View style={styles.infoWrap}>
-                  <Text style={styles.name} numberOfLines={1}>{item.name || 'Untitled service'}</Text>
-                  {!!item.description && <Text style={styles.desc} numberOfLines={2}>{item.description}</Text>}
-
-                  <View style={styles.priceRow}>
-                    <Text style={styles.mainPrice}>
-                      {formatRupee(item.discounted_price ?? item.price ?? 0)}
-                    </Text>
-                    {item.discounted_price && item.price && item.discounted_price < item.price ? (
-                      <Text style={styles.cutPrice}>{formatRupee(item.price)}</Text>
-                    ) : null}
-                  </View>
-
-                  <View style={styles.metaRow}>
-                    <View style={styles.metaPill}>
-                      <MaterialCommunityIcons name="clock-outline" size={14} color="#1D4ED8" />
-                      <Text style={styles.metaPillText}>{item.pricing_type || 'fixed'}</Text>
-                    </View>
-                    <View style={[styles.metaPill, styles.metaPillAlt]}>
-                      <MaterialCommunityIcons name="tag-outline" size={14} color="#64748B" />
-                      <Text style={styles.metaPillAltText}>
-                        {Array.isArray(item.tags) && item.tags.length ? `${item.tags.length} tags` : 'No tags'}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-                <MaterialCommunityIcons name="chevron-right" size={22} color="#9CA3AF" style={styles.chevron} />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.editBtn}
-                onPress={() => navigation.navigate('AddServiceScreen', { service: item })}
-              >
-                <MaterialCommunityIcons name="pencil-outline" size={16} color="#1D4ED8" />
-                <Text style={styles.editBtnText}>Edit</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-        />
+          <FlatList
+            data={filteredServices}
+            extraData={selectedFilterId}
+            numColumns={2}
+            keyExtractor={(item, index) => item._id || `service-${index}`}
+            columnWrapperStyle={styles.gridRow}
+            contentContainerStyle={styles.gridContent}
+            showsVerticalScrollIndicator={false}
+            refreshControl={
+              <RefreshControl refreshing={refreshing} onRefresh={() => loadData(true)} tintColor={colors.primary} />
+            }
+            ListEmptyComponent={
+              <View style={styles.emptyWrap}>
+                <MaterialCommunityIcons name="briefcase-outline" size={28} color="#94A3B8" />
+                <Text style={styles.emptyTitle}>No services here</Text>
+                <Text style={styles.emptyText}>
+                  {selectedFilterId === 'all'
+                    ? 'Add your first service to start offering.'
+                    : 'No services in this subcategory yet.'}
+                </Text>
+                <TouchableOpacity
+                  style={styles.emptyBtn}
+                  onPress={() => navigation.navigate('AddServiceScreen')}
+                >
+                  <Text style={styles.emptyBtnText}>Add Service</Text>
+                </TouchableOpacity>
+              </View>
+            }
+            renderItem={renderServiceItem}
+          />
+        </View>
       )}
     </ScreenSafeArea>
   );
 };
 
+export default ServiceListScreen;
+
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F4F6FA' },
+  container: { flex: 1, backgroundColor: '#F4F7FB' },
   addBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: colors.orange,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    width: 34,
+    height: 34,
     borderRadius: 10,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  addBtnText: { color: colors.white, fontWeight: '700', fontSize: 12 },
   loadingWrap: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  listContent: { paddingHorizontal: 16, paddingBottom: 24, gap: 14 },
-  emptyText: { marginTop: 24, textAlign: 'center', color: '#6B7280' },
-  card: {
-    backgroundColor: colors.white,
-    borderRadius: 16,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: '#E8EDF4',
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.05,
-    shadowRadius: 12,
-    elevation: 2,
+  body: {
+    flex: 1,
+    flexDirection: 'row',
   },
-  cardMain: {
+  sidebarWrap: {
+    width: SIDEBAR_WIDTH,
+    backgroundColor: '#fff',
+    borderRightWidth: 1,
+    borderRightColor: '#E8ECF2',
+  },
+  sidebarContent: {
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+    gap: 6,
+  },
+  filterItem: {
+    minHeight: 58,
+    borderRadius: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#EEF2F7',
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+    overflow: 'hidden',
+    marginBottom: 6,
+  },
+  filterItemActive: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#BFDBFE',
+  },
+  filterActiveBar: {
+    position: 'absolute',
+    left: 0,
+    top: 8,
+    bottom: 8,
+    width: 3,
+    borderRadius: 999,
+    backgroundColor: colors.primary,
+  },
+  filterLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#64748B',
+    textAlign: 'center',
+    lineHeight: 13,
+  },
+  filterLabelActive: {
+    color: colors.primaryDark,
+  },
+  filterCount: {
+    marginTop: 3,
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#94A3B8',
+  },
+  filterCountActive: {
+    color: colors.primary,
+  },
+  gridContent: {
+    paddingHorizontal: GRID_GAP,
+    paddingTop: 8,
+    paddingBottom: 20,
+    flexGrow: 1,
+  },
+  gridRow: {
+    gap: GRID_GAP,
+    marginBottom: GRID_GAP,
+  },
+  gridCard: {
+    width: GRID_CARD_WIDTH,
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E8ECF2',
+    overflow: 'hidden',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
     position: 'relative',
   },
-  imageWrap: {
+  gridImageWrap: {
     width: '100%',
-    height: 170,
-    borderRadius: 12,
-    overflow: 'hidden',
-    marginBottom: 10,
-    backgroundColor: '#E5E7EB',
+    height: 96,
+    backgroundColor: '#EEF2F7',
+    position: 'relative',
   },
-  thumb: { width: '100%', height: '100%', backgroundColor: '#E5E7EB' },
-  thumbPlaceholder: { justifyContent: 'center', alignItems: 'center' },
-  badgeRow: {
+  gridImage: {
+    width: '100%',
+    height: '100%',
+  },
+  gridImagePlaceholder: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  liveDot: {
     position: 'absolute',
-    top: 10,
-    left: 10,
-    right: 10,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+    top: 6,
+    left: 6,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    borderWidth: 1.5,
+    borderColor: '#fff',
   },
-  statusBadge: {
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+  liveDotOn: {
+    backgroundColor: '#22C55E',
+  },
+  liveDotOff: {
+    backgroundColor: '#EF4444',
+  },
+  featuredBadge: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#FEF3C7',
+    alignItems: 'center',
+    justifyContent: 'center',
     borderWidth: 1,
+    borderColor: '#FDE68A',
   },
-  liveBadge: {
-    backgroundColor: '#ECFDF3',
-    borderColor: '#86EFAC',
+  editIconBtn: {
+    position: 'absolute',
+    right: 6,
+    top: 68,
+    width: 24,
+    height: 24,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 2,
   },
-  offBadge: {
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FCA5A5',
+  gridBody: {
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+    gap: 4,
   },
-  statusBadgeText: {
+  gridName: {
     fontSize: 11,
     fontWeight: '800',
+    color: '#0F172A',
+    minHeight: 28,
+    lineHeight: 14,
   },
-  liveBadgeText: {
-    color: '#166534',
-  },
-  offBadgeText: {
-    color: '#B91C1C',
-  },
-  infoWrap: {},
-  name: { fontSize: 16, fontWeight: '800', color: '#111827' },
-  desc: { fontSize: 12, color: '#6B7280', marginTop: 4, lineHeight: 17 },
-  priceRow: {
+  gridPriceRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    marginTop: 8,
+    gap: 4,
+    flexWrap: 'wrap',
   },
-  mainPrice: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: colors.orange,
-  },
-  cutPrice: {
+  gridPrice: {
     fontSize: 12,
+    fontWeight: '800',
+    color: colors.primary,
+  },
+  gridCutPrice: {
+    fontSize: 9,
     color: '#94A3B8',
     textDecorationLine: 'line-through',
     fontWeight: '700',
   },
-  metaRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 8,
-  },
-  metaPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    backgroundColor: '#EFF6FF',
-    borderWidth: 1,
-    borderColor: '#93C5FD',
-  },
-  metaPillAlt: {
-    backgroundColor: '#F8FAFC',
-    borderColor: '#E2E8F0',
-  },
-  metaPillText: {
-    fontSize: 11,
-    color: '#1D4ED8',
-    fontWeight: '700',
-    textTransform: 'capitalize',
-  },
-  metaPillAltText: {
-    fontSize: 11,
-    color: '#475569',
-    fontWeight: '700',
-  },
-  chevron: {
-    position: 'absolute',
-    right: 0,
-    bottom: 10,
-  },
-  editBtn: {
-    marginTop: 10,
-    alignSelf: 'flex-end',
+  gridMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#EFF6FF',
-    borderWidth: 1,
-    borderColor: '#93C5FD',
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
   },
-  editBtnText: {
-    fontSize: 12,
-    color: '#1D4ED8',
+  gridMetaText: {
+    fontSize: 10,
+    color: '#64748B',
     fontWeight: '700',
+    textTransform: 'capitalize',
+  },
+  emptyWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    paddingTop: 48,
+    gap: 8,
+  },
+  emptyTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  emptyText: {
+    fontSize: 12,
+    color: '#64748B',
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  emptyBtn: {
+    marginTop: 6,
+    backgroundColor: colors.primary,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+  },
+  emptyBtnText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '800',
   },
 });
-
-export default ServiceListScreen;

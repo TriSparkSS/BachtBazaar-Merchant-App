@@ -1,4 +1,5 @@
-import { getRewardCategory } from './rewardTypeUtils';
+import { formatRupee, getMinimumUptoDiscountCap, getRewardCategory, isUptoPercentageMode } from './rewardTypeUtils';
+import { isWithinScratchOfferValidity } from './offerDateRules';
 import type { RewardSetupState } from './OfferRewardSetupStep';
 import type { MerchantItemMode } from './merchantItemMode';
 import type { MerchantOfferType, MerchantSubOfferType } from '../../../../../services/merchantApi';
@@ -21,6 +22,7 @@ export type StepValidationContext = {
   editedBannerUri: string;
   customImageUri: string;
   selectedTemplateUri: string;
+  enforceScratchOfferDateRules?: boolean;
 };
 
 const hasCatalogSelection = (
@@ -31,6 +33,52 @@ const hasCatalogSelection = (
   if (mode === 'product') return !!productId;
   if (mode === 'service') return !!serviceId;
   return !!productId || !!serviceId;
+};
+
+export const getMaximumDiscountCapError = ({
+  rewardCategory,
+  subOfferTypes,
+  selectedSubOfferTypeId,
+  rewardSetup,
+}: {
+  rewardCategory: ReturnType<typeof getRewardCategory>;
+  subOfferTypes: MerchantSubOfferType[];
+  selectedSubOfferTypeId: string;
+  rewardSetup: Pick<
+    RewardSetupState,
+    'discountPercent' | 'minimumPurchase' | 'maximumDiscountCap' | 'percentageMode'
+  >;
+}): string | undefined => {
+  if (rewardCategory !== 'percentage' || !rewardSetup.maximumDiscountCap.trim()) {
+    return undefined;
+  }
+
+  const selectedSubOfferType =
+    subOfferTypes.find((item) => item._id === selectedSubOfferTypeId) || null;
+  const isUptoPercentage = isUptoPercentageMode(
+    rewardSetup.percentageMode,
+    selectedSubOfferType,
+  );
+
+  if (!isUptoPercentage) return undefined;
+
+  const minRequiredCap = getMinimumUptoDiscountCap(
+    rewardSetup.discountPercent,
+    rewardSetup.minimumPurchase,
+  );
+  const capValue = Number(rewardSetup.maximumDiscountCap);
+
+  if (!Number.isFinite(capValue) || capValue <= 0) {
+    return 'Enter a valid maximum discount cap';
+  }
+  if (minRequiredCap !== null && capValue < minRequiredCap) {
+    return `Maximum discount cap must be at least ${formatRupee(minRequiredCap)} (${rewardSetup.discountPercent}% of ${formatRupee(Number(rewardSetup.minimumPurchase))} minimum purchase)`;
+  }
+  if (minRequiredCap === null) {
+    return 'Enter minimum purchase amount to validate the maximum discount cap';
+  }
+
+  return undefined;
 };
 
 export const validateOfferStep = (ctx: StepValidationContext): OfferFieldErrors => {
@@ -51,6 +99,7 @@ export const validateOfferStep = (ctx: StepValidationContext): OfferFieldErrors 
     editedBannerUri,
     customImageUri,
     selectedTemplateUri,
+    enforceScratchOfferDateRules,
   } = ctx;
 
   if (step === 1) {
@@ -129,6 +178,16 @@ export const validateOfferStep = (ctx: StepValidationContext): OfferFieldErrors 
       errors.flatDiscountProduct = 'Select a product for this discount';
     }
 
+    const maximumDiscountCapError = getMaximumDiscountCapError({
+      rewardCategory,
+      subOfferTypes,
+      selectedSubOfferTypeId,
+      rewardSetup,
+    });
+    if (maximumDiscountCapError) {
+      errors.maximumDiscountCap = maximumDiscountCapError;
+    }
+
     return errors;
   }
 
@@ -137,17 +196,21 @@ export const validateOfferStep = (ctx: StepValidationContext): OfferFieldErrors 
     if (!description.trim()) errors.description = 'Offer description is required';
     if (!startDateValue) errors.startDate = 'Start date is required';
     if (!endDateValue) errors.endDate = 'End date is required';
+    if (
+      enforceScratchOfferDateRules &&
+      startDateValue &&
+      endDateValue &&
+      !isWithinScratchOfferValidity(startDateValue, endDateValue)
+    ) {
+      errors.endDate = 'Offer validity cannot exceed 7 days from start date';
+    }
     const winnersNo = Number(winnerLimit);
     if (!winnerLimit.trim()) errors.winnerLimit = 'Number of winners is required';
     else if (!Number.isFinite(winnersNo) || winnersNo <= 0) {
       errors.winnerLimit = 'Enter a valid number of winners';
     }
-    return errors;
-  }
-
-  if (step === 4) {
     const thumbnailUri = editedBannerUri || customImageUri || selectedTemplateUri;
-    if (!thumbnailUri) errors.bannerImage = 'Select a template or upload a banner image';
+    if (!thumbnailUri) errors.bannerImage = 'Select a template or upload an offer image';
     return errors;
   }
 
@@ -166,12 +229,13 @@ export const getMissingFieldLabels = (errors: OfferFieldErrors): string[] => {
     rewardItem: 'Reward Item',
     minimumPurchase: 'Minimum Purchase',
     flatDiscountProduct: 'Selected Product',
+    maximumDiscountCap: 'Maximum Discount Cap',
     title: 'Offer Title',
     description: 'Description',
     startDate: 'Start Date',
     endDate: 'End Date',
     winnerLimit: 'Number of Winners',
-    bannerImage: 'Banner Image / Template',
+    bannerImage: 'Offer Image / Template',
   };
 
   return Object.keys(errors).map((key) => labels[key] || key);

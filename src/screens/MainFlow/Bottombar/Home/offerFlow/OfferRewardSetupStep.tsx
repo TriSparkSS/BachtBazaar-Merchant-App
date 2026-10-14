@@ -1,11 +1,14 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  LayoutAnimation,
+  Platform,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
+  UIManager,
   View,
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -21,7 +24,13 @@ import {
 import {
   formatRupee,
   getCategoryTheme,
+  getFlatDiscountScopeFromSubtype,
+  getMinimumUptoDiscountCap,
   getRewardCategory,
+  getSubtypeExpandDetails,
+  isFlatPercentageSubtype,
+  isUptoPercentageMode,
+  isUptoPercentageSubtype,
   isDifferentProductSubtype,
   isNoMinPurchaseSubtype,
   isSameProductSubtype,
@@ -31,6 +40,14 @@ import {
 import { getItemThumbnailUri, MerchantItemMode } from './merchantItemMode';
 import SelectDropdown from './SelectDropdown';
 import type { OfferFieldErrors } from './offerFlowValidation';
+
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
+
+const animateInfoExpand = () => {
+  LayoutAnimation.configureNext(LayoutAnimation.create(220, 'easeInEaseOut', 'opacity'));
+};
 
 export type RewardSetupState = {
   selectedSubOfferTypeId: string;
@@ -84,6 +101,8 @@ const OfferRewardSetupStep = ({
   fieldErrors = {},
 }: Props) => {
   const navigation = useNavigation<any>();
+  const [expandedSubtypeId, setExpandedSubtypeId] = useState<string | null>(null);
+  const [previewInfoOpen, setPreviewInfoOpen] = useState(false);
   const category = getRewardCategory(selectedRewardType);
   const theme = getCategoryTheme(category);
 
@@ -102,6 +121,36 @@ const OfferRewardSetupStep = ({
   const hideMinPurchaseFreeItem =
     category === 'free_item' &&
     (state.freeItemConditionMode === 'no_min_purchase' || isNoMinPurchaseSubtype(selectedSubOfferType));
+
+  const minUptoDiscountCap = useMemo(() => {
+    if (category !== 'percentage' || !isUptoPercentageMode(state.percentageMode, selectedSubOfferType)) {
+      return null;
+    }
+    return getMinimumUptoDiscountCap(state.discountPercent, state.minimumPurchase);
+  }, [
+    category,
+    selectedSubOfferType,
+    state.discountPercent,
+    state.minimumPurchase,
+    state.percentageMode,
+  ]);
+
+  const isUptoPercentageSelected = isUptoPercentageMode(state.percentageMode, selectedSubOfferType);
+
+  const maxCapInfoText = useMemo(() => {
+    if (isUptoPercentageSelected) {
+      if (minUptoDiscountCap !== null && state.discountPercent.trim() && state.minimumPurchase.trim()) {
+        return `Maximum discount cap cannot be less than the calculated discount from percentage and minimum purchase.\n\n${state.discountPercent}% on ${formatRupee(Number(state.minimumPurchase))} minimum purchase = at least ${formatRupee(minUptoDiscountCap)} cap required.\n\nExample: 10% discount + Minimum Purchase ₹1000 = ₹100 minimum cap.`;
+      }
+      return 'Maximum discount cap must be at least the discount on your minimum purchase amount.\n\nExample: 10% discount + Minimum Purchase ₹1000 = ₹100 minimum cap. Values below this will show a validation error.';
+    }
+    return "Set a maximum discount limit if you don't want discount to exceed a value. Leave empty if you don't want any limit.";
+  }, [
+    isUptoPercentageSelected,
+    minUptoDiscountCap,
+    state.discountPercent,
+    state.minimumPurchase,
+  ]);
 
   const bogoMode = useMemo(() => {
     if (isSameProductSubtype(selectedSubOfferType)) return 'same' as const;
@@ -126,6 +175,14 @@ const OfferRewardSetupStep = ({
       onChange({ freeItemConditionMode: 'no_min_purchase' });
     }
   }, [selectedSubOfferType, onChange]);
+
+  useEffect(() => {
+    if (category !== 'flat_discount' || !selectedSubOfferType) return;
+    const scope = getFlatDiscountScopeFromSubtype(selectedSubOfferType);
+    if (state.flatDiscountScope !== scope) {
+      onChange({ flatDiscountScope: scope });
+    }
+  }, [category, selectedSubOfferType, state.flatDiscountScope, onChange]);
 
   useEffect(() => {
     if (bogoMode === 'same' && state.selectedProductId) {
@@ -179,7 +236,7 @@ const OfferRewardSetupStep = ({
     }
     if (category === 'percentage') {
       const pct = state.discountPercent || '0';
-      const prefix = state.percentageMode === 'upto' ? `Upto ${pct}%` : `${pct}%`;
+      const prefix = isUptoPercentageSelected ? `Upto ${pct}%` : `${pct}%`;
       return `${prefix} OFF${minNum ? ` on ${formatRupee(minNum)}+` : ''}`;
     }
     if (category === 'flat_amount' || category === 'flat_discount') {
@@ -195,6 +252,7 @@ const OfferRewardSetupStep = ({
     state.minimumPurchase,
     state.discountPercent,
     state.percentageMode,
+    isUptoPercentageSelected,
     state.customRewardName,
     selectedSubOfferType,
     minNum,
@@ -204,62 +262,124 @@ const OfferRewardSetupStep = ({
     onOfferLabelChange?.(offerLabel);
   }, [offerLabel, onOfferLabelChange]);
 
-  const renderSubtypeCards = (title: string, subtitle: string) => (
+  const renderSubtypeCards = (
+    title: string,
+    subtitle: string,
+    options?: { expandable?: boolean },
+  ) => {
+    const expandable = options?.expandable ?? false;
+
+    return (
     <View style={styles.sectionGap}>
-      <SectionHeader title={title} subtitle={subtitle} />
+      <SectionHeader title={title} infoText={subtitle} />
       {fieldErrors.subOfferType ? (
         <Text style={styles.fieldErrorText}>{fieldErrors.subOfferType}</Text>
       ) : null}
       {isLoadingSubOfferTypes ? (
         <LoadingBlock />
+      ) : subOfferTypes.length === 0 ? (
+        <View style={styles.infoBanner}>
+          <MaterialCommunityIcons name="information-outline" size={14} color="#2563EB" />
+          <Text style={styles.infoBannerText}>No discount types available right now.</Text>
+        </View>
       ) : (
         <View style={styles.gap10}>
           {subOfferTypes.map((subtype, index) => {
             const selected = state.selectedSubOfferTypeId === subtype._id;
+            const expanded = expandedSubtypeId === subtype._id;
             const iconUri = resolveAssetUrl(subtype.icon);
+            const expandDetails = getSubtypeExpandDetails(subtype, category);
+
             return (
-              <TouchableOpacity
+              <View
                 key={subtype._id}
                 style={[
                   styles.subtypeLargeCard,
                   selected && { borderColor: theme.accent, backgroundColor: theme.soft },
                 ]}
-                onPress={() => onChange({ selectedSubOfferTypeId: subtype._id })}
               >
                 <View style={styles.subtypeTopRow}>
-                  <View style={[styles.radioOuter, selected && { borderColor: theme.accent }]}>
-                    {selected ? <View style={[styles.radioInner, { backgroundColor: theme.accent }]} /> : null}
-                  </View>
-                  {iconUri ? (
-                    <Image source={{ uri: iconUri }} style={styles.subtypeThumb} />
-                  ) : (
-                    <View style={styles.subtypeThumbFallback}>
-                      <MaterialCommunityIcons name="shape-outline" size={18} color="#64748B" />
+                  <TouchableOpacity
+                    style={styles.subtypeSelectArea}
+                    activeOpacity={0.85}
+                    onPress={() => {
+                      const patch: Partial<RewardSetupState> = { selectedSubOfferTypeId: subtype._id };
+                      if (category === 'percentage') {
+                        if (isUptoPercentageSubtype(subtype)) patch.percentageMode = 'upto';
+                        else if (isFlatPercentageSubtype(subtype)) patch.percentageMode = 'flat';
+                      }
+                      onChange(patch);
+                    }}
+                  >
+                    <View style={[styles.radioOuter, selected && { borderColor: theme.accent }]}>
+                      {selected ? <View style={[styles.radioInner, { backgroundColor: theme.accent }]} /> : null}
                     </View>
-                  )}
-                  <View style={{ flex: 1 }}>
-                    <View style={styles.titleRow}>
-                      <Text style={styles.subtypeTitle}>{subtype.label || subtype.value}</Text>
-                      {index === 0 ? (
-                        <View style={[styles.recommendedBadge, { backgroundColor: theme.soft, borderColor: theme.border }]}>
-                          <Text style={[styles.recommendedText, { color: theme.accent }]}>Recommended</Text>
-                        </View>
+                    {iconUri ? (
+                      <Image source={{ uri: iconUri }} style={styles.subtypeThumb} />
+                    ) : (
+                      <View style={styles.subtypeThumbFallback}>
+                        <MaterialCommunityIcons name="shape-outline" size={18} color="#64748B" />
+                      </View>
+                    )}
+                    <View style={{ flex: 1 }}>
+                      <View style={styles.titleRow}>
+                        <Text style={styles.subtypeTitle}>{subtype.label || subtype.value}</Text>
+                        {index === 0 ? (
+                          <View style={[styles.recommendedBadge, { backgroundColor: theme.soft, borderColor: theme.border }]}>
+                            <Text style={[styles.recommendedText, { color: theme.accent }]}>Recommended</Text>
+                          </View>
+                        ) : null}
+                      </View>
+                      {!expandable || !expanded ? (
+                        <Text style={styles.subtypeDesc} numberOfLines={expandable ? 1 : undefined}>
+                          {expandDetails.summary}
+                        </Text>
                       ) : null}
                     </View>
-                    <Text style={styles.subtypeDesc}>{subtype.description || 'Select this option'}</Text>
-                  </View>
+                  </TouchableOpacity>
+
+                  {expandable ? (
+                    <TouchableOpacity
+                      style={styles.subtypeExpandBtn}
+                      onPress={() =>
+                        setExpandedSubtypeId((current) => (current === subtype._id ? null : subtype._id))
+                      }
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    >
+                      <MaterialCommunityIcons
+                        name={expanded ? 'chevron-up' : 'chevron-down'}
+                        size={20}
+                        color="#64748B"
+                      />
+                    </TouchableOpacity>
+                  ) : null}
                 </View>
-              </TouchableOpacity>
+
+                {expandable && expanded ? (
+                  <View style={styles.subtypeExpandBody}>
+                    {expandDetails.details.map((line) => (
+                      <View key={`${subtype._id}-${line}`} style={styles.subtypeDetailRow}>
+                        <MaterialCommunityIcons name="circle-small" size={18} color={theme.accent} />
+                        <Text style={styles.subtypeDetailText}>{line}</Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+              </View>
             );
           })}
         </View>
       )}
     </View>
-  );
+    );
+  };
 
   const renderPercentageExtras = () => (
     <>
-      <SectionHeader title="Discount Type" subtitle="Choose how you want to give the percentage discount." />
+      <SectionHeader
+        title="Discount Type"
+        infoText="Choose how you want to give the percentage discount."
+      />
       <View style={styles.row2Cards}>
         <ChoiceCard
           selected={state.percentageMode === 'flat'}
@@ -276,32 +396,6 @@ const OfferRewardSetupStep = ({
           example="Example: Upto 30% OFF"
           accent={theme.accent}
           onPress={() => onChange({ percentageMode: 'upto' })}
-        />
-      </View>
-    </>
-  );
-
-  const renderFlatDiscountScope = () => (
-    <>
-      <SectionHeader title="Choose Flat Discount Type" subtitle="Select how you want to apply the flat discount." />
-      <View style={styles.gap10}>
-        <ChoiceCard
-          selected={state.flatDiscountScope === 'cart'}
-          title="Entire Bill Discount"
-          desc="Discount will be applied on the customer's total bill."
-          example="Example: Flat ₹100 OFF on entire bill"
-          accent={theme.accent}
-          fullWidth
-          onPress={() => onChange({ flatDiscountScope: 'cart' })}
-        />
-        <ChoiceCard
-          selected={state.flatDiscountScope === 'product'}
-          title="Selected Product Discount"
-          desc="Discount will be applied only on selected products or categories."
-          example="Example: Flat ₹100 OFF on selected product"
-          accent={theme.accent}
-          fullWidth
-          onPress={() => onChange({ flatDiscountScope: 'product' })}
         />
       </View>
     </>
@@ -350,7 +444,7 @@ const OfferRewardSetupStep = ({
 
     return (
       <View style={styles.sectionGap}>
-        <SectionHeader title={label} subtitle={subtitle} />
+        <SectionHeader title={label} infoText={subtitle} />
         {merchantItemMode === 'unknown' ? (
           <View style={styles.infoBanner}>
             <MaterialCommunityIcons name="alert-circle-outline" size={14} color="#1D4ED8" />
@@ -415,7 +509,10 @@ const OfferRewardSetupStep = ({
 
   const renderOfferRules = () => (
     <View style={styles.sectionGap}>
-      <SectionHeader title="Offer Rules" subtitle="Set the conditions and limits for this offer." />
+      <SectionHeader
+        title="Offer Rules"
+        infoText="Set the conditions and limits for this offer."
+      />
       {category === 'free_item' ? (
         <>
           <SelectDropdown
@@ -520,15 +617,24 @@ const OfferRewardSetupStep = ({
     return (
       <View style={styles.sectionGap}>
         <View style={styles.previewHeaderRow}>
-          <Text style={[styles.previewHeader, { color: theme.accent }]}>How it will work (Preview)</Text>
+          <View style={styles.previewHeaderLeft}>
+            <Text style={[styles.previewHeader, { color: theme.accent }]}>How it will work (Preview)</Text>
+            <InfoTipToggle
+              open={previewInfoOpen}
+              onPress={() => {
+                animateInfoExpand();
+                setPreviewInfoOpen((prev) => !prev);
+              }}
+              label="Preview"
+            />
+          </View>
           <Text style={styles.viewExampleLink}>View Example</Text>
         </View>
+        {previewInfoOpen ? (
+          <InfoExpandPanel text="This is just a preview. Final offer may change based on rules." />
+        ) : null}
         <View style={[styles.previewBox, { backgroundColor: theme.soft, borderColor: theme.border }]}>
           {content}
-          <View style={[styles.infoBanner, { marginTop: 10, backgroundColor: '#FFFFFFAA' }]}>
-            <MaterialCommunityIcons name="information-outline" size={14} color={theme.accent} />
-            <Text style={styles.infoBannerText}>This is just a preview. Final offer may change based on rules.</Text>
-          </View>
         </View>
       </View>
     );
@@ -538,18 +644,13 @@ const OfferRewardSetupStep = ({
     <View style={styles.sectionGap}>
       <SectionHeader
         title="Offer Label (For Customers)"
-        subtitle="This will be shown to customers on the offer details."
+        infoText="This will be shown to customers on the offer details. Keep it short and catchy to attract customers."
       />
       <View style={[styles.offerLabelCard, { borderColor: theme.border, backgroundColor: theme.soft }]}>
         <MaterialCommunityIcons name="tag-outline" size={18} color={theme.accent} />
         <View style={{ flex: 1 }}>
           <Text style={styles.offerLabelValue}>{offerLabel}</Text>
-          <Text style={styles.offerLabelHint}>Fixed preview — shown in customer app offer details.</Text>
         </View>
-      </View>
-      <View style={styles.infoBanner}>
-        <MaterialCommunityIcons name="information-outline" size={14} color="#2563EB" />
-        <Text style={styles.infoBannerText}>Keep it short and catchy to attract customers.</Text>
       </View>
     </View>
   );
@@ -560,13 +661,6 @@ const OfferRewardSetupStep = ({
       : category === 'flat_amount'
         ? 'Discount Amount *'
         : 'Discount Value';
-
-  const discountValueSubtitle =
-    category === 'percentage'
-      ? 'Enter the percentage discount.'
-      : category === 'flat_amount'
-        ? 'Enter the flat amount discount you want to offer.'
-        : 'Enter the flat discount amount you want to offer.';
 
   return (
     <View style={styles.gap12}>
@@ -609,9 +703,21 @@ const OfferRewardSetupStep = ({
         : null}
       {category === 'percentage' && subOfferTypes.length === 0 ? renderPercentageExtras() : null}
 
-      {category === 'flat_discount' ? renderFlatDiscountScope() : null}
-      {(category === 'flat_discount' ||
-        category === 'bogo' ||
+      {category === 'flat_discount' && subOfferTypes.length > 0
+        ? renderSubtypeCards(
+            'Discount Type',
+            'Choose how you want to apply the flat discount.',
+            { expandable: true },
+          )
+        : null}
+      {category === 'flat_discount' && subOfferTypes.length === 0 && !isLoadingSubOfferTypes ? (
+        <View style={styles.infoBanner}>
+          <MaterialCommunityIcons name="information-outline" size={14} color="#2563EB" />
+          <Text style={styles.infoBannerText}>No flat discount types available from server.</Text>
+        </View>
+      ) : null}
+
+      {(category === 'bogo' ||
         category === 'free_item' ||
         category === 'custom' ||
         category === 'generic') &&
@@ -624,9 +730,26 @@ const OfferRewardSetupStep = ({
           )
         : null}
 
+      {category === 'flat_discount' && state.flatDiscountScope === 'product'
+        ? renderProductPicker(
+            merchantItemMode === 'service' ? 'Select Service' : 'Select Product',
+            'Choose the item this flat discount applies to.',
+            state.selectedProductId,
+            state.selectedServiceId,
+            (id) => onChange({ selectedProductId: id, selectedServiceId: '' }),
+            (id) => onChange({ selectedServiceId: id, selectedProductId: '' }),
+            false,
+            false,
+            fieldErrors.flatDiscountProduct,
+          )
+        : null}
+
       {category === 'custom' ? (
         <>
-          <SectionHeader title="Reward Name" subtitle="Give a name to your custom reward (visible to customers)." />
+          <SectionHeader
+            title="Reward Name"
+            infoText="Give a name to your custom reward (visible to customers)."
+          />
           <IconField
             icon="tag-outline"
             value={state.customRewardName}
@@ -647,7 +770,10 @@ const OfferRewardSetupStep = ({
 
       {(category === 'bogo' || category === 'free_item') && subOfferTypes.length === 0 && category === 'bogo' ? (
         <>
-          <SectionHeader title="Offer Type" subtitle="Choose how you want to apply this offer." />
+          <SectionHeader
+            title="Offer Type"
+            infoText="Choose how you want to apply this offer."
+          />
           <View style={styles.row2Cards}>
             <ChoiceCard
               selected={bogoMode === 'same'}
@@ -718,7 +844,10 @@ const OfferRewardSetupStep = ({
 
       {(category === 'free_item' || category === 'custom') && subOfferTypes.length === 0 ? (
         <View style={styles.sectionGap}>
-          <SectionHeader title="Set Offer Condition" subtitle="Choose when customers will get this reward." />
+          <SectionHeader
+            title="Set Offer Condition"
+            infoText="Choose when customers will get this reward."
+          />
           <View style={styles.gap10}>
             <ChoiceCard
               selected={state.freeItemConditionMode === 'with_purchase'}
@@ -746,30 +875,23 @@ const OfferRewardSetupStep = ({
         <View style={styles.sectionGap}>
           <SectionHeader
             title={category === 'flat_amount' ? 'Discount Details' : discountValueTitle}
-            subtitle={discountValueSubtitle}
+            infoText={
+              category === 'flat_amount'
+                ? 'Enter the flat amount discount you want to offer. Example: Enter 100 to give ₹100 OFF.'
+                : category === 'percentage'
+                  ? 'Enter the percentage discount. Customers will get this exact discount on eligible amount.'
+                  : 'Enter the flat discount amount you want to offer.'
+            }
           />
           <IconField
             prefix={category === 'percentage' ? undefined : '₹'}
             icon={category === 'percentage' ? 'percent' : undefined}
             value={state.discountPercent}
             onChangeText={(discountPercent) => onChange({ discountPercent })}
-            placeholder={category === 'percentage' ? 'Enter percentage' : 'Enter amount'}
+            placeholder={category === 'percentage' ? 'e.g. 20' : 'e.g. 100'}
             keyboardType="numeric"
-            hint={category === 'percentage' ? 'e.g. 20' : 'e.g. 100'}
             error={fieldErrors.discountPercent}
           />
-          {category === 'flat_amount' ? (
-            <View style={styles.tipBanner}>
-              <MaterialCommunityIcons name="lightbulb-on-outline" size={14} color="#CA8A04" />
-              <Text style={styles.tipBannerText}>Example: Enter 100 to give ₹100 OFF</Text>
-            </View>
-          ) : null}
-          {category === 'percentage' ? (
-            <View style={styles.infoBanner}>
-              <MaterialCommunityIcons name="information-outline" size={14} color={theme.accent} />
-              <Text style={styles.infoBannerText}>Customers will get this exact discount on eligible amount.</Text>
-            </View>
-          ) : null}
         </View>
       ) : null}
 
@@ -781,7 +903,7 @@ const OfferRewardSetupStep = ({
                 ? 'Minimum Purchase Amount (With Purchase Only)'
                 : 'Minimum Purchase (Optional)'
             }
-            subtitle={
+            infoText={
               category === 'free_item'
                 ? 'Set minimum order value to get the free item.'
                 : 'Set a minimum order value to make this offer applicable.'
@@ -791,9 +913,8 @@ const OfferRewardSetupStep = ({
             prefix="₹"
             value={state.minimumPurchase}
             onChangeText={(minimumPurchase) => onChange({ minimumPurchase })}
-            placeholder="Enter minimum order value"
+            placeholder="e.g. 500"
             keyboardType="numeric"
-            hint="e.g. 500"
             error={fieldErrors.minimumPurchase}
           />
         </View>
@@ -801,22 +922,15 @@ const OfferRewardSetupStep = ({
 
       {showMaxCap ? (
         <View style={styles.sectionGap}>
-          <SectionHeader
-            title="Maximum Discount Cap (Optional)"
-            subtitle="Set a maximum discount limit if you don't want discount to exceed a value."
-          />
+          <SectionHeader title="Maximum Discount Cap (Optional)" infoText={maxCapInfoText} />
           <IconField
             prefix="₹"
             value={state.maximumDiscountCap}
             onChangeText={(maximumDiscountCap) => onChange({ maximumDiscountCap })}
-            placeholder="Enter maximum discount limit"
+            placeholder={minUptoDiscountCap !== null ? `Min ${formatRupee(minUptoDiscountCap)}` : 'e.g. 500'}
             keyboardType="numeric"
-            hint="e.g. 500"
+            error={fieldErrors.maximumDiscountCap}
           />
-          <View style={styles.infoBanner}>
-            <MaterialCommunityIcons name="information-outline" size={14} color="#2563EB" />
-            <Text style={styles.infoBannerText}>Leave empty if you don't want to set any limit.</Text>
-          </View>
         </View>
       ) : null}
 
@@ -824,25 +938,72 @@ const OfferRewardSetupStep = ({
 
       {renderPreview()}
       {renderOfferLabel()}
-
-      <View style={styles.tipBanner}>
-        <MaterialCommunityIcons name="lightbulb-on-outline" size={14} color="#CA8A04" />
-        <Text style={styles.tipBannerText}>You can customize rules, dates and other settings in the next steps.</Text>
-      </View>
     </View>
   );
 };
 
-const SectionHeader = ({ title, subtitle }: { title: string; subtitle: string }) => (
-  <View style={{ marginBottom: 8 }}>
-    <Text style={styles.sectionTitle}>{title}</Text>
-    <Text style={styles.sectionSubtitle}>{subtitle}</Text>
+const InfoExpandPanel = ({ text }: { text: string }) => (
+  <View style={styles.infoExpandPanel}>
+    <Text style={styles.infoExpandText}>{text}</Text>
   </View>
 );
 
+const InfoTipToggle = ({
+  open,
+  onPress,
+  label,
+}: {
+  open: boolean;
+  onPress: () => void;
+  label: string;
+}) => (
+  <TouchableOpacity
+    onPress={onPress}
+    style={[styles.infoTipBtn, open && styles.infoTipBtnActive]}
+    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+    accessibilityRole="button"
+    accessibilityLabel={`${open ? 'Hide' : 'Show'} information about ${label}`}
+  >
+    <MaterialCommunityIcons
+      name={open ? 'chevron-up' : 'chevron-down'}
+      size={20}
+      color={open ? colors.white : colors.primary}
+    />
+  </TouchableOpacity>
+);
+
+const SectionHeader = ({
+  title,
+  infoText,
+}: {
+  title: string;
+  infoText?: string;
+}) => {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <View style={styles.sectionHeaderWrap}>
+      <View style={styles.sectionHeaderRow}>
+        <Text style={styles.sectionTitle}>{title}</Text>
+        {infoText ? (
+          <InfoTipToggle
+            open={open}
+            onPress={() => {
+              animateInfoExpand();
+              setOpen((prev) => !prev);
+            }}
+            label={title}
+          />
+        ) : null}
+      </View>
+      {infoText && open ? <InfoExpandPanel text={infoText} /> : null}
+    </View>
+  );
+};
+
 const LoadingBlock = ({ label = 'Loading...' }: { label?: string }) => (
   <View style={styles.loadingWrap}>
-    <ActivityIndicator color={colors.orange} />
+    <ActivityIndicator color={colors.primary} />
     <Text style={styles.loadingText}>{label}</Text>
   </View>
 );
@@ -854,7 +1015,6 @@ const IconField = ({
   onChangeText,
   placeholder,
   keyboardType = 'default',
-  hint,
   maxLength,
   error,
 }: {
@@ -864,7 +1024,6 @@ const IconField = ({
   onChangeText: (v: string) => void;
   placeholder: string;
   keyboardType?: 'default' | 'numeric';
-  hint?: string;
   maxLength?: number;
   error?: string;
 }) => (
@@ -883,7 +1042,6 @@ const IconField = ({
       keyboardType={keyboardType}
       maxLength={maxLength}
     />
-    {hint ? <Text style={styles.iconFieldHint}>{hint}</Text> : null}
     </View>
     {error ? <Text style={styles.fieldErrorText}>{error}</Text> : null}
   </View>
@@ -960,8 +1118,41 @@ const styles = StyleSheet.create({
   },
   exampleLabel: { fontSize: 10, fontWeight: '700' },
   exampleValue: { fontSize: 11, fontWeight: '800', marginTop: 2, textAlign: 'center' },
-  sectionTitle: { fontSize: 14, fontWeight: '800', color: '#111827' },
-  sectionSubtitle: { fontSize: 12, color: '#64748B', marginTop: 2 },
+  sectionHeaderWrap: {
+    marginBottom: 8,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  sectionTitle: { fontSize: 14, fontWeight: '800', color: '#111827', flex: 1 },
+  infoTipBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#EFF6FF',
+  },
+  infoTipBtnActive: {
+    backgroundColor: colors.primary,
+  },
+  infoExpandPanel: {
+    marginTop: 8,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  infoExpandText: {
+    fontSize: 12,
+    color: '#475569',
+    lineHeight: 18,
+  },
   subtypeLargeCard: {
     borderWidth: 1,
     borderColor: '#E2E8F0',
@@ -970,6 +1161,12 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff',
   },
   subtypeTopRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  subtypeSelectArea: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
   radioOuter: {
     width: 18,
     height: 18,
@@ -993,6 +1190,32 @@ const styles = StyleSheet.create({
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   subtypeTitle: { fontSize: 13, fontWeight: '800', color: '#111827' },
   subtypeDesc: { fontSize: 11, color: '#64748B', marginTop: 4, lineHeight: 16 },
+  subtypeExpandBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F8FAFC',
+  },
+  subtypeExpandBody: {
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#EEF2F7',
+    gap: 4,
+  },
+  subtypeDetailRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 2,
+  },
+  subtypeDetailText: {
+    flex: 1,
+    fontSize: 11,
+    color: '#475569',
+    lineHeight: 17,
+  },
   recommendedBadge: {
     borderWidth: 1,
     borderRadius: 999,
@@ -1061,8 +1284,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#64748B',
   },
-  iconFieldInput: { flex: 1, marginLeft: 8, color: '#111827', fontSize: 14 },
-  iconFieldHint: { fontSize: 12, color: '#94A3B8', fontWeight: '600', marginRight: 4 },
+  iconFieldInput: { flex: 1, marginLeft: 8, color: '#111827', fontSize: 14, paddingVertical: 12 },
   infoBanner: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -1088,6 +1310,12 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 8,
+  },
+  previewHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flex: 1,
   },
   previewHeader: { fontSize: 13, fontWeight: '800' },
   viewExampleLink: { fontSize: 12, color: '#64748B', fontWeight: '700' },

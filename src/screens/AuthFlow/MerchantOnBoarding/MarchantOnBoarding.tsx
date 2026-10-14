@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     StyleSheet,
@@ -11,29 +11,83 @@ import {
     Dimensions
 } from 'react-native';
 import ScreenSafeArea from '../../../components/ScreenSafeArea';
+import DisplayableImage from '../../../components/DisplayableImage';
+import { resolveProfileImageUri } from '../../../helpers/profileDocumentUtils';
+import ScreenFooter from '../../../components/ScreenFooter';
+import { useStickyFooterScrollPadding } from '../../../helpers/safeArea';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { colors, fonts } from '../../../helpers/styles';
 import ScreenHeader from '../../../components/ScreenHeader';
 import { useNavigation } from '@react-navigation/native';
 import { pick, types, isErrorWithCode, errorCodes } from '@react-native-documents/picker';
 import { uploadMerchantDocumentsRequest } from '../../../services/merchantApi';
+import { verifyBusinessDocumentWithRegistry } from '../../../services/businessDocVerificationApi';
+import { isPanDobFormatValid } from '../../../helpers/businessDocVerificationUtils';
 import { useAppContext } from '../../../context/AppContext';
 import { appAlert } from '../../../services/dialogService';
 import { validateImageUnderOneMb } from '../../../helpers/fileValidation';
+import {
+    clearFieldError,
+    formatMissingFieldsAlert,
+    FORM_VALIDATION_COLORS,
+    validateFieldChecks,
+} from '../../../helpers/formValidationUtils';
 
 const { width } = Dimensions.get('window');
 
 const MarchantOnBoarding = () => {
     const navigation = useNavigation<any>();
-    const { authToken, personalDocumentDraft, savePersonalDocumentDraft } = useAppContext();
+    const { authToken, merchant, personalDocumentDraft, savePersonalDocumentDraft, merchantProfileSnapshot } =
+        useAppContext();
     const [documentType, setDocumentType] = useState(personalDocumentDraft.documentType); // 'Aadhaar' or 'PAN'
     const [documentNumber, setDocumentNumber] = useState(personalDocumentDraft.documentNumber);
-    const [selectedFile, setSelectedFile] = useState<any>(personalDocumentDraft.documentFile);
-    const [panName, setPanName] = useState(personalDocumentDraft.panName || '');
+    const [panName, setPanName] = useState(personalDocumentDraft.panName || merchant?.name?.trim() || '');
     const [dob, setDob] = useState(personalDocumentDraft.dob || '');
+    const [selectedFile, setSelectedFile] = useState<any>(personalDocumentDraft.documentFile);
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [submitStatus, setSubmitStatus] = useState<string | null>(null);
+    const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+    const scrollBottomPadding = useStickyFooterScrollPadding();
     const normalizedDraftNumber = (personalDocumentDraft.documentNumber || '').trim();
     const normalizedCurrentNumber = documentNumber.trim();
+    const lastAutoSubmitRef = useRef('');
+
+    const personalFromProfile = merchantProfileSnapshot?.personalDocuments;
+
+    const existingDocumentPreviewUri = useMemo(() => {
+        if (documentType === 'PAN') {
+            return resolveProfileImageUri(personalFromProfile?.panImage);
+        }
+        return (
+            resolveProfileImageUri(personalFromProfile?.aadharImage) ||
+            resolveProfileImageUri(personalFromProfile?.aadhaarImage)
+        );
+    }, [documentType, personalFromProfile]);
+
+    useEffect(() => {
+        if (personalDocumentDraft.documentType) {
+            setDocumentType(personalDocumentDraft.documentType);
+        }
+        if (personalDocumentDraft.documentNumber) {
+            setDocumentNumber(personalDocumentDraft.documentNumber);
+        }
+        if (personalDocumentDraft.panName) {
+            setPanName(personalDocumentDraft.panName);
+        } else if (merchant?.name?.trim()) {
+            setPanName(merchant.name.trim());
+        }
+        if (personalDocumentDraft.dob) {
+            setDob(personalDocumentDraft.dob);
+        }
+    }, [
+        personalDocumentDraft.documentType,
+        personalDocumentDraft.documentNumber,
+        personalDocumentDraft.panName,
+        personalDocumentDraft.dob,
+        personalDocumentDraft.uploaded,
+        merchant?.name,
+    ]);
+
     const hasExistingUploadedDoc = Boolean(
         personalDocumentDraft.uploaded &&
         documentType === personalDocumentDraft.documentType &&
@@ -41,6 +95,166 @@ const MarchantOnBoarding = () => {
         normalizedCurrentNumber === normalizedDraftNumber &&
         !selectedFile?.uri
     );
+
+    const buildPersonalValidationChecks = useCallback(
+        (hasDocumentFile: boolean) => {
+            const checks = [
+                { key: 'documentNumber', label: 'Document number', valid: Boolean(documentNumber.trim()) },
+                { key: 'documentFile', label: 'Document image', valid: hasDocumentFile },
+            ];
+            if (documentType === 'PAN' && !hasExistingUploadedDoc) {
+                checks.push(
+                    { key: 'panName', label: 'PAN holder name', valid: Boolean(panName.trim()) },
+                    { key: 'dob', label: 'Date of birth (YYYY-MM-DD)', valid: isPanDobFormatValid(dob) },
+                );
+            }
+            return checks;
+        },
+        [documentNumber, documentType, dob, hasExistingUploadedDoc, panName],
+    );
+
+    const runVerifyAndSaveDocument = useCallback(
+        async (fileForUpload: any, options?: { showValidationAlert?: boolean }) => {
+            if (!authToken) {
+                appAlert('Session expired', 'Please login again to continue onboarding.');
+                return;
+            }
+
+            const hasDocumentFile = Boolean(fileForUpload?.uri) || hasExistingUploadedDoc;
+            const validation = validateFieldChecks(buildPersonalValidationChecks(hasDocumentFile));
+            if (!validation.isValid) {
+                if (options?.showValidationAlert) {
+                    setFieldErrors(validation.errors);
+                    appAlert('Incomplete details', formatMissingFieldsAlert(validation.missingLabels));
+                } else if (fileForUpload?.uri) {
+                    setSubmitStatus(
+                        `Document ready. Add ${validation.missingLabels.join(', ')} to save automatically.`,
+                    );
+                } else {
+                    setSubmitStatus(null);
+                }
+                return;
+            }
+            setFieldErrors({});
+
+            try {
+                setIsSubmitting(true);
+
+                if (hasExistingUploadedDoc && !fileForUpload?.uri) {
+                    await savePersonalDocumentDraft({
+                        documentType: documentType as 'Aadhaar' | 'PAN',
+                        documentNumber: documentNumber.trim(),
+                        panName: panName.trim(),
+                        dob: dob.trim(),
+                        uploaded: true,
+                    });
+                    navigation.navigate('EditProfile');
+                    return;
+                }
+
+                if (documentType === 'PAN') {
+                    setSubmitStatus('Verifying PAN with official registry…');
+                    await verifyBusinessDocumentWithRegistry({
+                        token: authToken,
+                        kind: 'pan',
+                        documentNumber: documentNumber.trim(),
+                        panFullName: panName.trim(),
+                        panDob: dob.trim(),
+                        onPhaseChange: setSubmitStatus,
+                    });
+                    setSubmitStatus('Verification complete. Saving your document…');
+                } else {
+                    setSubmitStatus('Saving your document…');
+                }
+
+                const response = await uploadMerchantDocumentsRequest({
+                    token: authToken,
+                    documentType: documentType as 'Aadhaar' | 'PAN',
+                    documentNumber,
+                    documentFile: fileForUpload,
+                    ...(documentType === 'PAN'
+                        ? { panName: panName.trim(), dob: dob.trim() }
+                        : {}),
+                });
+
+                await savePersonalDocumentDraft({
+                    documentType: documentType as 'Aadhaar' | 'PAN',
+                    documentNumber,
+                    documentFile: fileForUpload,
+                    panName: panName.trim(),
+                    dob: dob.trim(),
+                    uploaded: true,
+                    kycStatus: response.kycStatus,
+                });
+
+                navigation.navigate('EditProfile');
+            } catch (error: any) {
+                lastAutoSubmitRef.current = '';
+                appAlert('Save failed', error?.message || 'Unable to upload personal documents right now.');
+            } finally {
+                setIsSubmitting(false);
+                setSubmitStatus(null);
+            }
+        },
+        [
+            authToken,
+            buildPersonalValidationChecks,
+            documentNumber,
+            documentType,
+            dob,
+            hasExistingUploadedDoc,
+            navigation,
+            panName,
+            savePersonalDocumentDraft,
+        ],
+    );
+
+    const tryAutoSubmitDocument = useCallback(
+        async (fileForUpload: any) => {
+            if (isSubmitting) {
+                return;
+            }
+            const uploadUri = fileForUpload?.uri;
+            if (!uploadUri) {
+                setSubmitStatus(null);
+                return;
+            }
+            const fingerprint = [documentType, documentNumber.trim(), panName.trim(), dob.trim(), uploadUri].join('|');
+            if (lastAutoSubmitRef.current === fingerprint) {
+                return;
+            }
+
+            const validation = validateFieldChecks(buildPersonalValidationChecks(true));
+            if (!validation.isValid) {
+                setSubmitStatus(
+                    `Document ready. Add ${validation.missingLabels.join(', ')} to save automatically.`,
+                );
+                return;
+            }
+
+            lastAutoSubmitRef.current = fingerprint;
+            await runVerifyAndSaveDocument(fileForUpload, { showValidationAlert: false });
+        },
+        [
+            buildPersonalValidationChecks,
+            documentNumber,
+            documentType,
+            dob,
+            isSubmitting,
+            panName,
+            runVerifyAndSaveDocument,
+        ],
+    );
+
+    const handleDetailsReadyForAutoSubmit = useCallback(() => {
+        if (selectedFile?.uri) {
+            void tryAutoSubmitDocument(selectedFile);
+        }
+    }, [selectedFile, tryAutoSubmitDocument]);
+
+    const handleContinue = async () => {
+        await runVerifyAndSaveDocument(selectedFile, { showValidationAlert: true });
+    };
 
     const pickDocument = async () => {
         try {
@@ -63,6 +277,9 @@ const MarchantOnBoarding = () => {
 
             setSelectedFile(normalizedFile);
             savePersonalDocumentDraft({ documentFile: normalizedFile });
+            setFieldErrors((prev) => clearFieldError(prev, 'documentFile'));
+            setSubmitStatus('Document selected. Saving when details are complete…');
+            void tryAutoSubmitDocument(normalizedFile);
         } catch (err) {
             if (isErrorWithCode(err) && err.code === errorCodes.OPERATION_CANCELED) {
                 // User cancelled the picker
@@ -72,66 +289,8 @@ const MarchantOnBoarding = () => {
         }
     };
 
-    const handleContinue = async () => {
-        if (!authToken) {
-            appAlert('Session expired', 'Please login again to continue onboarding.');
-            return;
-        }
-
-        if (!documentNumber || (!selectedFile?.uri && !hasExistingUploadedDoc)) {
-            appAlert('Incomplete details', 'Please enter document number and upload a document image.');
-            return;
-        }
-
-        if (documentType === 'PAN' && (!panName || !dob) && !hasExistingUploadedDoc) {
-            appAlert('Incomplete PAN details', 'Please enter PAN holder name and date of birth.');
-            return;
-        }
-
-        try {
-            setIsSubmitting(true);
-
-            if (hasExistingUploadedDoc && !selectedFile?.uri) {
-                await savePersonalDocumentDraft({
-                    documentType: documentType as 'Aadhaar' | 'PAN',
-                    documentNumber: documentNumber.trim(),
-                    panName,
-                    dob,
-                    uploaded: true,
-                });
-                navigation.navigate('EditProfile');
-                return;
-            }
-
-            const response = await uploadMerchantDocumentsRequest({
-                token: authToken,
-                documentType: documentType as 'Aadhaar' | 'PAN',
-                documentNumber,
-                documentFile: selectedFile,
-                panName,
-                dob,
-            });
-
-            await savePersonalDocumentDraft({
-                documentType: documentType as 'Aadhaar' | 'PAN',
-                documentNumber,
-                documentFile: selectedFile,
-                panName,
-                dob,
-                uploaded: true,
-                kycStatus: response.kycStatus,
-            });
-
-            navigation.navigate('EditProfile');
-        } catch (error: any) {
-            appAlert('Upload failed', error?.message || 'Unable to upload personal documents right now.');
-        } finally {
-            setIsSubmitting(false);
-        }
-    };
-
     return (
-        <ScreenSafeArea style={styles.container}>
+        <ScreenSafeArea style={styles.container} edges={['top']}>
             {/* Header */}
             <ScreenHeader
                 title="Documentation"
@@ -142,7 +301,10 @@ const MarchantOnBoarding = () => {
                 }
             />
 
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+            <ScrollView
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}
+            >
                 {/* Progress Bar Section */}
                 <View style={styles.progressContainer}>
                     <View style={styles.progressTextRow}>
@@ -156,14 +318,14 @@ const MarchantOnBoarding = () => {
 
                 {/* Content */}
                 <View style={styles.content}>
-                    <Text style={styles.title}>Document Verification</Text>
+                    <Text style={styles.title}>Personal documents</Text>
                     <Text style={styles.subtitle}>
-                        Complete your merchant profile by verifying your identity. This helps us ensure a secure marketplace for all users.
+                        Upload Aadhaar with number and photo. For PAN, enter name and date of birth so we can verify online, then we save only your PAN number and image to your profile.
                     </Text>
 
                     {/* Personal Documents Header */}
                     <View style={styles.sectionHeader}>
-                        <MaterialCommunityIcons name="shield-check" size={20} color={colors.orange} />
+                        <MaterialCommunityIcons name="shield-check" size={20} color={colors.primary} />
                         <Text style={styles.sectionTitle}>Personal Documents</Text>
                     </View>
 
@@ -184,7 +346,7 @@ const MarchantOnBoarding = () => {
                                 <MaterialCommunityIcons
                                     name={documentType === 'Aadhaar' ? "radiobox-marked" : "radiobox-blank"}
                                     size={20}
-                                    color={documentType === 'Aadhaar' ? colors.orange : colors.lightGray}
+                                    color={documentType === 'Aadhaar' ? colors.primary : colors.lightGray}
                                 />
                                 <Text style={[
                                     styles.radioText,
@@ -205,7 +367,7 @@ const MarchantOnBoarding = () => {
                                 <MaterialCommunityIcons
                                     name={documentType === 'PAN' ? "radiobox-marked" : "radiobox-blank"}
                                     size={20}
-                                    color={documentType === 'PAN' ? colors.orange : colors.lightGray}
+                                    color={documentType === 'PAN' ? colors.primary : colors.lightGray}
                                 />
                                 <Text style={[
                                     styles.radioText,
@@ -215,7 +377,7 @@ const MarchantOnBoarding = () => {
                         </View>
 
                         <Text style={styles.inputLabel}>{documentType === 'Aadhaar' ? 'Aadhaar Number' : 'PAN Number'}</Text>
-                        <View style={styles.inputContainer}>
+                        <View style={[styles.inputContainer, fieldErrors.documentNumber && styles.inputError]}>
                             <MaterialCommunityIcons name="card-account-details-outline" size={22} color={colors.lightGray} />
                             <TextInput
                                 style={styles.input}
@@ -225,16 +387,19 @@ const MarchantOnBoarding = () => {
                                 onChangeText={(value) => {
                                     setDocumentNumber(value);
                                     savePersonalDocumentDraft({ documentNumber: value });
+                                    if (value.trim()) setFieldErrors((prev) => clearFieldError(prev, 'documentNumber'));
                                 }}
+                                onEndEditing={handleDetailsReadyForAutoSubmit}
                                 keyboardType={documentType === 'Aadhaar' ? 'numeric' : 'default'}
                                 autoCapitalize={documentType === 'PAN' ? 'characters' : 'none'}
                             />
                         </View>
+                        {fieldErrors.documentNumber ? <Text style={styles.fieldErrorText}>{fieldErrors.documentNumber}</Text> : null}
 
                         {documentType === 'PAN' && (
                             <>
                                 <Text style={styles.inputLabel}>PAN Holder Name</Text>
-                                <View style={styles.inputContainer}>
+                                <View style={[styles.inputContainer, fieldErrors.panName && styles.inputError]}>
                                     <MaterialCommunityIcons name="account-outline" size={22} color={colors.lightGray} />
                                     <TextInput
                                         style={styles.input}
@@ -244,12 +409,15 @@ const MarchantOnBoarding = () => {
                                         onChangeText={(value) => {
                                             setPanName(value);
                                             savePersonalDocumentDraft({ panName: value });
+                                            if (value.trim()) setFieldErrors((prev) => clearFieldError(prev, 'panName'));
                                         }}
+                                        onEndEditing={handleDetailsReadyForAutoSubmit}
                                     />
                                 </View>
+                                {fieldErrors.panName ? <Text style={styles.fieldErrorText}>{fieldErrors.panName}</Text> : null}
 
                                 <Text style={styles.inputLabel}>Date of Birth</Text>
-                                <View style={styles.inputContainer}>
+                                <View style={[styles.inputContainer, fieldErrors.dob && styles.inputError]}>
                                     <MaterialCommunityIcons name="calendar-month-outline" size={22} color={colors.lightGray} />
                                     <TextInput
                                         style={styles.input}
@@ -259,38 +427,59 @@ const MarchantOnBoarding = () => {
                                         onChangeText={(value) => {
                                             setDob(value);
                                             savePersonalDocumentDraft({ dob: value });
+                                            if (value.trim()) setFieldErrors((prev) => clearFieldError(prev, 'dob'));
                                         }}
+                                        onEndEditing={handleDetailsReadyForAutoSubmit}
                                     />
                                 </View>
+                                {fieldErrors.dob ? <Text style={styles.fieldErrorText}>{fieldErrors.dob}</Text> : null}
                             </>
                         )}
 
                         <Text style={styles.inputLabel}>Upload Document Image</Text>
-                        <TouchableOpacity style={styles.uploadBox} onPress={pickDocument}>
+                        <TouchableOpacity style={[styles.uploadBox, fieldErrors.documentFile && styles.uploadBoxError]} onPress={pickDocument}>
+                            {(selectedFile?.uri || (hasExistingUploadedDoc && existingDocumentPreviewUri)) ? (
+                                <DisplayableImage
+                                    uri={selectedFile?.uri || existingDocumentPreviewUri}
+                                    style={styles.uploadPreview}
+                                    containerStyle={styles.uploadPreviewWrap}
+                                    resizeMode="cover"
+                                />
+                            ) : (
                             <View style={styles.uploadIconContainer}>
                                 <MaterialCommunityIcons 
                                     name={selectedFile || hasExistingUploadedDoc ? "file-check-outline" : "camera-plus-outline"} 
                                     size={28} 
-                                    color={selectedFile || hasExistingUploadedDoc ? "#10B981" : colors.orange} 
+                                    color={selectedFile || hasExistingUploadedDoc ? "#10B981" : colors.primary} 
                                 />
                             </View>
+                            )}
                             <Text style={styles.uploadTitle}>
                                 {selectedFile?.name || (hasExistingUploadedDoc ? "Document already uploaded" : "Click to capture or upload")}
                             </Text>
                             <Text style={styles.uploadSubtitle}>
                                 {selectedFile
-                                    ? "Document selected successfully"
+                                    ? isSubmitting
+                                        ? 'Upload in progress…'
+                                        : 'Save runs automatically when all required fields are filled'
                                     : hasExistingUploadedDoc
-                                        ? "Using your previously uploaded document"
-                                        : "Front and back combined or separate"}
+                                        ? 'Using your previously uploaded document'
+                                        : 'Pick a document — upload runs automatically when details are filled'}
                             </Text>
                         </TouchableOpacity>
+                        {fieldErrors.documentFile ? <Text style={styles.fieldErrorText}>{fieldErrors.documentFile}</Text> : null}
                     </View>
                 </View>
             </ScrollView>
 
-            {/* Footer */}
-            <View style={styles.footer}>
+            {submitStatus ? (
+                <View style={styles.statusBanner}>
+                    <ActivityIndicator size="small" color={colors.primary} />
+                    <Text style={styles.statusBannerText}>{submitStatus}</Text>
+                </View>
+            ) : null}
+
+            <ScreenFooter row>
                 <TouchableOpacity style={styles.draftButton}>
                     <Text style={styles.draftButtonText}>Back</Text>
                 </TouchableOpacity>
@@ -304,7 +493,7 @@ const MarchantOnBoarding = () => {
                         </>
                     )}
                 </TouchableOpacity>
-            </View>
+            </ScreenFooter>
         </ScreenSafeArea>
     );
 };
@@ -323,7 +512,7 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     scrollContent: {
-        paddingBottom: 100,
+        paddingBottom: 24,
     },
     progressContainer: {
         paddingHorizontal: 20,
@@ -336,7 +525,7 @@ const styles = StyleSheet.create({
     },
     progressLabel: {
         fontSize: 14,
-        color: colors.orange,
+        color: colors.primary,
         fontWeight: '600',
     },
     stepLabel: {
@@ -350,7 +539,7 @@ const styles = StyleSheet.create({
     },
     progressBarFill: {
         height: 6,
-        backgroundColor: colors.orange,
+        backgroundColor: colors.primary,
         borderRadius: 3,
     },
     content: {
@@ -409,7 +598,7 @@ const styles = StyleSheet.create({
         width: '48%',
     },
     radioActive: {
-        borderColor: colors.orange,
+        borderColor: colors.primary,
         backgroundColor: '#EFF6FF',
     },
     radioText: {
@@ -420,7 +609,21 @@ const styles = StyleSheet.create({
         maxWidth: '80%',
     },
     radioTextActive: {
-        color: colors.orange,
+        color: colors.primary,
+    },
+    inputError: {
+        borderColor: FORM_VALIDATION_COLORS.errorBorder,
+        borderWidth: 1,
+    },
+    uploadBoxError: {
+        borderColor: FORM_VALIDATION_COLORS.errorBorder,
+        borderWidth: 2,
+    },
+    fieldErrorText: {
+        color: FORM_VALIDATION_COLORS.errorText,
+        fontSize: 12,
+        marginTop: 6,
+        fontWeight: '600',
     },
     inputContainer: {
         flexDirection: 'row',
@@ -450,6 +653,17 @@ const styles = StyleSheet.create({
     uploadIconContainer: {
         marginBottom: 10,
     },
+    uploadPreviewWrap: {
+        width: '100%',
+        marginBottom: 12,
+        borderRadius: 12,
+        overflow: 'hidden',
+    },
+    uploadPreview: {
+        width: '100%',
+        height: 160,
+        borderRadius: 12,
+    },
     uploadTitle: {
         fontSize: 15,
         fontWeight: 'bold',
@@ -459,19 +673,6 @@ const styles = StyleSheet.create({
     uploadSubtitle: {
         fontSize: 12,
         color: colors.lightGray,
-    },
-    footer: {
-        position: 'absolute',
-        bottom: 0,
-        left: 0,
-        right: 0,
-        flexDirection: 'row',
-        paddingHorizontal: 20,
-        paddingVertical: 15,
-        backgroundColor: colors.white,
-        borderTopWidth: 1,
-        borderTopColor: '#F3F4F6',
-        justifyContent: 'space-between',
     },
     draftButton: {
         backgroundColor: '#F3F4F6',
@@ -487,7 +688,7 @@ const styles = StyleSheet.create({
         color: colors.darkGray,
     },
     continueButton: {
-        backgroundColor: colors.orange,
+        backgroundColor: colors.primary,
         borderRadius: 30,
         paddingVertical: 15,
         paddingHorizontal: 25,
@@ -501,5 +702,21 @@ const styles = StyleSheet.create({
         fontSize: 15,
         fontWeight: 'bold',
         color: colors.white,
+    },
+    statusBanner: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        paddingHorizontal: 20,
+        paddingVertical: 10,
+        backgroundColor: '#F0F9FF',
+        borderTopWidth: 1,
+        borderTopColor: '#BAE6FD',
+    },
+    statusBannerText: {
+        flex: 1,
+        fontSize: 13,
+        color: '#0369A1',
+        fontWeight: '600',
     },
 });

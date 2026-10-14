@@ -2,21 +2,37 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   FlatList,
-  Image,
   RefreshControl,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import DisplayableImage from '../../../../components/DisplayableImage';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import { useBottomTabActive } from '../../../../navigation/MainStack/BottomStack/BottomTabContext';
 import { useAppContext } from '../../../../context/AppContext';
 import { colors } from '../../../../helpers/styles';
 import { useBottomTabScrollPadding } from '../../../../helpers/safeArea';
 import { appAlert } from '../../../../services/dialogService';
-import { fetchMerchantOffersRequest, MerchantOffer } from '../../../../services/merchantApi';
+import OfferFeedbackModal from '../../../../components/OfferFeedbackModal';
+import {
+  deleteOfferDraftRequest,
+  ExpiredOffer,
+  extractPublishedOfferId,
+  fetchExpiredOffersRequest,
+  fetchMerchantOffersRequest,
+  fetchOfferDraftsRequest,
+  MerchantOffer,
+  OfferDraft,
+  publishOfferDraftRequest,
+  resolveOfferDraftId,
+  toggleOfferPauseRequest,
+} from '../../../../services/merchantApi';
+import { canToggleOfferPause, isOfferPaused } from './bannerFlow/bannerFlowUtils';
+import { formatOfferDiscountShort } from '../../../../helpers/offerDiscountDisplay';
+import { getOfferThumbnailDisplayUri } from '../../../../helpers/offerMediaUtils';
 
 const resolveOfferTypeLabel = (offerType: MerchantOffer['offer_type_id']) => {
   if (!offerType) return 'Offer';
@@ -35,10 +51,11 @@ const formatEndsDate = (value?: string) => {
   });
 };
 
-type OfferTabKey = 'calendar' | 'banner' | 'offer' | 'expired';
+type OfferTabKey = 'calendar' | 'banner' | 'offer' | 'drafts' | 'expired';
 
 const BannerScreen = () => {
   const navigation = useNavigation<any>();
+  const route = useRoute<any>();
   const { authToken } = useAppContext();
   const isTabActive = useBottomTabActive('BannerScreen');
   const bottomScrollPadding = useBottomTabScrollPadding();
@@ -46,8 +63,14 @@ const BannerScreen = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [offers, setOffers] = useState<MerchantOffer[]>([]);
-  hasOffersRef.current = offers.length > 0;
-  const [activeTab, setActiveTab] = useState<OfferTabKey>('calendar');
+  const [draftOffers, setDraftOffers] = useState<OfferDraft[]>([]);
+  const [expiredOffers, setExpiredOffers] = useState<ExpiredOffer[]>([]);
+  const [activeTab, setActiveTab] = useState<OfferTabKey>(route?.params?.initialTab || 'calendar');
+  const [draftActionId, setDraftActionId] = useState('');
+  const [feedbackOfferId, setFeedbackOfferId] = useState('');
+  const [feedbackOfferTitle, setFeedbackOfferTitle] = useState('');
+  const [pauseActionId, setPauseActionId] = useState('');
+  hasOffersRef.current = offers.length > 0 || draftOffers.length > 0 || expiredOffers.length > 0;
 
   const loadOffers = useCallback(async (isPullToRefresh = false) => {
     if (!authToken) {
@@ -60,8 +83,14 @@ const BannerScreen = () => {
       } else if (!hasOffersRef.current) {
         setIsLoading(true);
       }
-      const response = await fetchMerchantOffersRequest(authToken);
-      setOffers(response?.data || []);
+      const [offersResponse, draftsResponse, expiredResponse] = await Promise.all([
+        fetchMerchantOffersRequest(authToken),
+        fetchOfferDraftsRequest(authToken).catch(() => ({ success: false, data: [] as OfferDraft[] })),
+        fetchExpiredOffersRequest(authToken).catch(() => ({ success: false, data: [] as ExpiredOffer[] })),
+      ]);
+      setOffers(offersResponse?.data || []);
+      setDraftOffers(draftsResponse?.data || []);
+      setExpiredOffers(expiredResponse?.data || []);
     } catch (error: any) {
       appAlert('Offers error', error?.message || 'Unable to load offers right now.');
     } finally {
@@ -83,8 +112,12 @@ const BannerScreen = () => {
       return !Number.isNaN(end.getTime()) && end < now;
     };
 
+    if (activeTab === 'drafts') {
+      return draftOffers;
+    }
+
     if (activeTab === 'expired') {
-      return offers.filter(isExpired);
+      return expiredOffers;
     }
 
     if (activeTab === 'calendar') {
@@ -99,14 +132,96 @@ const BannerScreen = () => {
       const displayType = (item.display_type || '').toLowerCase();
       return displayType !== 'calendar' && displayType !== 'banner' && !isExpired(item);
     });
-  }, [offers, activeTab]);
+  }, [offers, draftOffers, expiredOffers, activeTab]);
+
+  const handleTogglePause = async (offer: MerchantOffer) => {
+    if (!authToken || !offer._id) return;
+    try {
+      setPauseActionId(offer._id);
+      const response = await toggleOfferPauseRequest(authToken, offer._id);
+      const nextPaused = Boolean(response.data?.is_paused);
+      setOffers((prev) =>
+        prev.map((item) =>
+          item._id === offer._id
+            ? {
+                ...item,
+                is_paused: nextPaused,
+                paused_at: response.data?.paused_at ?? undefined,
+                pause_reason: response.data?.pause_reason,
+              }
+            : item,
+        ),
+      );
+      appAlert(
+        nextPaused ? 'Offer paused' : 'Offer resumed',
+        response.message || (nextPaused ? 'Offer has been paused.' : 'Offer is live again.'),
+      );
+    } catch (error: any) {
+      appAlert('Update failed', error?.message || 'Unable to update pause status right now.');
+    } finally {
+      setPauseActionId('');
+    }
+  };
+
+  const handlePublishDraft = async (draft: OfferDraft) => {
+    const draftId = resolveOfferDraftId(draft);
+    if (!authToken || !draftId) return;
+    try {
+      setDraftActionId(draftId);
+      const response = await publishOfferDraftRequest(authToken, draftId);
+      await loadOffers(true);
+      const offerId = extractPublishedOfferId(response);
+      if (offerId) {
+        setFeedbackOfferTitle(draft.title || 'Untitled Offer');
+        setFeedbackOfferId(offerId);
+        return;
+      }
+      appAlert('Offer published', 'Your draft offer is now live.');
+    } catch (error: any) {
+      appAlert('Publish failed', error?.message || 'Unable to publish this draft right now.');
+    } finally {
+      setDraftActionId('');
+    }
+  };
+
+  const handleDeleteDraft = (draft: OfferDraft) => {
+    const draftId = resolveOfferDraftId(draft);
+    if (!authToken || !draftId) {
+      appAlert('Remove failed', 'Draft id is missing for this offer.');
+      return;
+    }
+    appAlert('Remove draft', 'Are you sure you want to remove this draft offer?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            setDraftActionId(draftId);
+            await deleteOfferDraftRequest(authToken, draftId);
+            setDraftOffers((prev) => prev.filter((item) => resolveOfferDraftId(item) !== draftId));
+            appAlert('Draft removed', 'The draft offer has been deleted.');
+            await loadOffers(true);
+          } catch (error: any) {
+            appAlert('Remove failed', error?.message || 'Unable to remove this draft right now.');
+          } finally {
+            setDraftActionId('');
+          }
+        },
+      },
+    ]);
+  };
 
   const tabs: Array<{ key: OfferTabKey; label: string }> = [
     { key: 'calendar', label: 'Calendar' },
     { key: 'banner', label: 'Banner' },
     { key: 'offer', label: 'Offer' },
-    { key: 'expired', label: 'Expire Banners' },
+    { key: 'drafts', label: 'Drafts' },
+    { key: 'expired', label: 'Expired' },
   ];
+
+  const isDraftTab = activeTab === 'drafts';
+  const isExpiredTab = activeTab === 'expired';
 
   return (
     <View style={styles.container}>
@@ -139,56 +254,198 @@ const BannerScreen = () => {
 
       {isLoading ? (
         <View style={styles.loadingWrap}>
-          <ActivityIndicator size="large" color={colors.orange} />
+          <ActivityIndicator size="large" color={colors.primary} />
         </View>
       ) : (
         <FlatList
           data={filteredOffers}
-          keyExtractor={(item) => item._id}
+          keyExtractor={(item) => resolveOfferDraftId(item) || item._id}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={[styles.listContent, { paddingBottom: bottomScrollPadding }]}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadOffers(true)} />}
-          ListEmptyComponent={<Text style={styles.emptyText}>No campaigns in this section.</Text>}
-          renderItem={({ item }) => (
-            <TouchableOpacity
-              activeOpacity={0.9}
-              style={styles.card}
-              onPress={() => navigation.navigate('BannerDetailScreen', { banner: item })}
-            >
-              {item.thumbnail ? (
-                <Image source={{ uri: item.thumbnail.startsWith('http') ? item.thumbnail : `https://bachatbazaar.tech${item.thumbnail}` }} style={styles.bannerImage} />
-              ) : (
-                <View style={[styles.bannerImage, styles.bannerPlaceholder]}>
-                  <MaterialCommunityIcons name="image-outline" size={32} color="#94A3B8" />
-                </View>
-              )}
-              <View style={styles.cardBody}>
-                <Text style={styles.offerTitle} numberOfLines={1}>{item.title || 'Untitled Offer'}</Text>
-                <Text style={styles.offerDescription} numberOfLines={2}>{item.description || 'No description available.'}</Text>
-                <View style={styles.metaRow}>
-                  <View style={styles.metaPill}>
-                    <MaterialCommunityIcons name="tag-outline" size={13} color={colors.orange} />
-                    <Text style={styles.metaText}>{resolveOfferTypeLabel(item.offer_type_id)}</Text>
+          ListEmptyComponent={
+            <Text style={styles.emptyText}>
+              {isDraftTab ? 'No draft offers yet.' : isExpiredTab ? 'No expired offers yet.' : 'No campaigns in this section.'}
+            </Text>
+          }
+          renderItem={({ item }) => {
+            const isDraft = isDraftTab;
+            const isExpired = isExpiredTab;
+            const draftId = resolveOfferDraftId(item);
+            const isBusy = Boolean(draftActionId) && draftActionId === draftId;
+            const isPauseBusy = pauseActionId === item._id;
+            const offerPaused = isOfferPaused(item);
+            const showPauseAction = !isDraft && !isExpired && canToggleOfferPause(item);
+            const thumbnailUri = getOfferThumbnailDisplayUri(item);
+
+            const cardContent = (
+              <>
+                {thumbnailUri ? (
+                  <DisplayableImage uri={thumbnailUri} style={styles.bannerImage} resizeMode="cover" />
+                ) : (
+                  <View style={[styles.bannerImage, styles.bannerPlaceholder]}>
+                    <MaterialCommunityIcons name="image-outline" size={32} color="#94A3B8" />
                   </View>
-                  <View style={styles.metaPill}>
-                    <MaterialCommunityIcons name="percent-outline" size={13} color="#059669" />
-                    <Text style={styles.metaText}>{item.discount_percentage || 0}%</Text>
+                )}
+                <View style={styles.cardBody}>
+                  <View style={styles.titleRow}>
+                    <Text style={styles.offerTitle} numberOfLines={1}>{item.title || 'Untitled Offer'}</Text>
+                    {isDraft ? (
+                      <View style={styles.draftBadge}>
+                        <Text style={styles.draftBadgeText}>DRAFT</Text>
+                      </View>
+                    ) : isExpired ? (
+                      <View style={styles.expiredBadge}>
+                        <Text style={styles.expiredBadgeText}>EXPIRED</Text>
+                      </View>
+                    ) : offerPaused ? (
+                      <View style={styles.pausedBadge}>
+                        <Text style={styles.pausedBadgeText}>PAUSED</Text>
+                      </View>
+                    ) : null}
                   </View>
-                  <View style={styles.metaPill}>
-                    <MaterialCommunityIcons name="calendar-range" size={13} color="#2563EB" />
-                    <Text style={styles.metaText}>{(item.display_type || 'calendar').toUpperCase()}</Text>
-                  </View>
-                  {item.end_date ? (
+                  <Text style={styles.offerDescription} numberOfLines={2}>
+                    {item.description || 'No description available.'}
+                  </Text>
+                  <View style={styles.metaRow}>
                     <View style={styles.metaPill}>
-                      <MaterialCommunityIcons name="clock-outline" size={13} color="#7C3AED" />
-                      <Text style={styles.metaText}>Ends {formatEndsDate(item.end_date)}</Text>
+                      <MaterialCommunityIcons name="tag-outline" size={13} color={colors.primary} />
+                      <Text style={styles.metaText}>{resolveOfferTypeLabel(item.offer_type_id)}</Text>
                     </View>
-                  ) : null}
+                    <View style={styles.metaPill}>
+                      <MaterialCommunityIcons name="percent-outline" size={13} color="#059669" />
+                      <Text style={styles.metaText}>{formatOfferDiscountShort(item)}</Text>
+                    </View>
+                    <View style={styles.metaPill}>
+                      <MaterialCommunityIcons name="calendar-range" size={13} color="#2563EB" />
+                      <Text style={styles.metaText}>{(item.display_type || 'offer').toUpperCase()}</Text>
+                    </View>
+                    {item.end_date ? (
+                      <View style={styles.metaPill}>
+                        <MaterialCommunityIcons name="clock-outline" size={13} color="#7C3AED" />
+                        <Text style={styles.metaText}>Ends {formatEndsDate(item.end_date)}</Text>
+                      </View>
+                    ) : null}
+                  </View>
                 </View>
+              </>
+            );
+
+            return (
+              <View style={[styles.card, isDraft && styles.draftCard, isExpired && styles.expiredCard]}>
+                {isDraft ? (
+                  <View style={styles.cardPressArea}>{cardContent}</View>
+                ) : (
+                  <TouchableOpacity
+                    activeOpacity={0.9}
+                    style={styles.cardPressArea}
+                    onPress={() => {
+                      if (isExpired) {
+                        navigation.navigate('RepublishExpiredOfferScreen', { offer: item });
+                        return;
+                      }
+                      navigation.navigate('BannerDetailScreen', { banner: item });
+                    }}
+                  >
+                    {cardContent}
+                  </TouchableOpacity>
+                )}
+
+                {isExpired ? (
+                  <View style={styles.draftActions}>
+                    <TouchableOpacity
+                      style={styles.publishDraftBtn}
+                      activeOpacity={0.85}
+                      onPress={() => navigation.navigate('RepublishExpiredOfferScreen', { offer: item })}
+                    >
+                      <MaterialCommunityIcons name="refresh" size={16} color="#fff" />
+                      <Text style={styles.publishDraftBtnText}>Republish</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
+
+                {showPauseAction ? (
+                  <View style={styles.draftActions}>
+                    <TouchableOpacity
+                      style={[styles.pauseToggleListBtn, offerPaused && styles.resumeToggleListBtn]}
+                      activeOpacity={0.85}
+                      disabled={isPauseBusy}
+                      onPress={() => handleTogglePause(item)}
+                    >
+                      {isPauseBusy ? (
+                        <ActivityIndicator size="small" color={offerPaused ? '#047857' : '#B45309'} />
+                      ) : (
+                        <>
+                          <MaterialCommunityIcons
+                            name={offerPaused ? 'play-circle-outline' : 'pause-circle-outline'}
+                            size={16}
+                            color={offerPaused ? '#047857' : '#B45309'}
+                          />
+                          <Text
+                            style={[
+                              styles.pauseToggleListBtnText,
+                              offerPaused && styles.resumeToggleListBtnText,
+                            ]}
+                          >
+                            {offerPaused ? 'Resume Offer' : 'Pause Offer'}
+                          </Text>
+                        </>
+                      )}
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
+
+                {isDraft ? (
+                  <View style={styles.draftActions}>
+                    <TouchableOpacity
+                      style={styles.publishDraftBtn}
+                      activeOpacity={0.85}
+                      onPress={() => handlePublishDraft(item as OfferDraft)}
+                      disabled={isBusy}
+                    >
+                      {isBusy ? (
+                        <ActivityIndicator size="small" color="#fff" />
+                      ) : (
+                        <>
+                          <MaterialCommunityIcons name="rocket-launch-outline" size={16} color="#fff" />
+                          <Text style={styles.publishDraftBtnText}>Publish</Text>
+                        </>
+                      )}
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.removeDraftBtn}
+                      activeOpacity={0.85}
+                      hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                      onPress={() => handleDeleteDraft(item as OfferDraft)}
+                      disabled={isBusy}
+                    >
+                      <MaterialCommunityIcons name="trash-can-outline" size={16} color="#DC2626" />
+                      <Text style={styles.removeDraftBtnText}>Remove</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
               </View>
-            </TouchableOpacity>
-          )}
+            );
+          }}
         />
       )}
+
+      {authToken ? (
+        <OfferFeedbackModal
+          visible={Boolean(feedbackOfferId)}
+          offerId={feedbackOfferId}
+          offerTitle={feedbackOfferTitle}
+          authToken={authToken}
+          onClose={() => {
+            setFeedbackOfferId('');
+            setFeedbackOfferTitle('');
+          }}
+          onComplete={() => {
+            setFeedbackOfferId('');
+            setFeedbackOfferTitle('');
+          }}
+        />
+      ) : null}
     </View>
   );
 };
@@ -198,15 +455,15 @@ export default BannerScreen;
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F8FB',
+    backgroundColor: '#F8FAFC',
+    paddingHorizontal: 14,
+    paddingTop: 12,
   },
   header: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 10,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    marginBottom: 12,
   },
   title: {
     fontSize: 22,
@@ -214,81 +471,90 @@ const styles = StyleSheet.create({
     color: '#0F172A',
   },
   subTitle: {
-    marginTop: 2,
     fontSize: 12,
     color: '#64748B',
+    marginTop: 2,
     fontWeight: '600',
   },
   countBadge: {
-    minWidth: 36,
-    height: 36,
-    borderRadius: 18,
+    minWidth: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: '#EFF6FF',
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 8,
+    paddingHorizontal: 10,
   },
   countText: {
-    fontSize: 14,
-    color: '#1D4ED8',
+    fontSize: 13,
     fontWeight: '800',
+    color: colors.primaryDark,
   },
   tabRow: {
-    paddingHorizontal: 16,
-    paddingBottom: 10,
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
+    marginBottom: 12,
   },
   tabBtn: {
-    height: 34,
     paddingHorizontal: 12,
-    borderRadius: 17,
-    backgroundColor: '#FFFFFF',
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: '#fff',
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   tabBtnActive: {
-    backgroundColor: '#2563EB',
-    borderColor: '#2563EB',
+    backgroundColor: '#EFF6FF',
+    borderColor: '#BFDBFE',
   },
   tabBtnText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#475569',
+    color: '#64748B',
   },
   tabBtnTextActive: {
-    color: '#FFFFFF',
+    color: colors.primaryDark,
   },
   loadingWrap: {
     flex: 1,
-    justifyContent: 'center',
     alignItems: 'center',
+    justifyContent: 'center',
   },
   listContent: {
-    paddingHorizontal: 16,
-    paddingBottom: 120,
     gap: 12,
+    paddingBottom: 24,
   },
   emptyText: {
     textAlign: 'center',
     color: '#64748B',
-    marginTop: 28,
+    fontWeight: '600',
+    marginTop: 40,
   },
   card: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#fff',
     borderRadius: 16,
-    overflow: 'hidden',
     borderWidth: 1,
     borderColor: '#E2E8F0',
+    overflow: 'hidden',
+  },
+  draftCard: {
+    borderColor: '#FDE68A',
+    backgroundColor: '#FFFBEB',
+  },
+  expiredCard: {
+    borderColor: '#FECACA',
+    backgroundColor: '#FEF2F2',
+  },
+  cardPressArea: {
+    flexDirection: 'row',
+    gap: 12,
+    padding: 12,
   },
   bannerImage: {
-    width: '100%',
-    height: 172,
+    width: 92,
+    height: 92,
+    borderRadius: 12,
     backgroundColor: '#E2E8F0',
   },
   bannerPlaceholder: {
@@ -296,38 +562,148 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   cardBody: {
-    padding: 12,
+    flex: 1,
+    gap: 6,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
   },
   offerTitle: {
-    fontSize: 16,
+    flex: 1,
+    fontSize: 15,
     fontWeight: '800',
     color: '#0F172A',
   },
-  offerDescription: {
+  draftBadge: {
+    backgroundColor: '#FEF3C7',
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  draftBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#92400E',
+  },
+  expiredBadge: {
+    backgroundColor: '#FEE2E2',
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  expiredBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#B91C1C',
+  },
+  pausedBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  pausedBadgeText: {
+    color: '#B45309',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  pauseToggleListBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  resumeToggleListBtn: {
+    backgroundColor: '#ECFDF3',
+    borderColor: '#86EFAC',
+  },
+  pauseToggleListBtnText: {
+    color: '#B45309',
     fontSize: 13,
-    lineHeight: 18,
+    fontWeight: '800',
+  },
+  resumeToggleListBtnText: {
+    color: '#047857',
+  },
+  offerDescription: {
+    fontSize: 12,
     color: '#64748B',
+    lineHeight: 17,
   },
   metaRow: {
     flexDirection: 'row',
-    gap: 8,
     flexWrap: 'wrap',
+    gap: 6,
   },
   metaPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    borderRadius: 999,
     backgroundColor: '#F8FAFC',
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
   },
   metaText: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '700',
-    color: '#334155',
+    color: '#475569',
+  },
+  draftActions: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingBottom: 12,
+    zIndex: 2,
+    elevation: 2,
+  },
+  publishDraftBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: colors.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  publishDraftBtnText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  removeDraftBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  removeDraftBtnText: {
+    color: '#DC2626',
+    fontSize: 13,
+    fontWeight: '800',
   },
 });

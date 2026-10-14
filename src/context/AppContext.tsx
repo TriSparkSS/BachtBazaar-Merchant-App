@@ -10,7 +10,19 @@ import React, {
 } from 'react';
 import { Merchant } from '../services/authApi';
 import { fetchUnifiedProfileRequest } from '../services/merchantApi';
+import { syncFcmTokenWithServer } from '../services/pushNotificationService';
+import { resolveShopAreaLabel } from '../helpers/addressUtils';
+import { parseCoordinate } from '../helpers/deviceLocation';
+import { toAbsoluteMediaUrl } from '../helpers/mediaUrl';
 import { AccountAccessState, resolveAccountAccess, isInactiveMerchantStatus } from '../helpers/accountAccess';
+import {
+  getDocUploaded,
+  getMissingBusinessDocOptions,
+  hasAnyBusinessDocumentOnProfile,
+  resolveBusinessDocTypeSelection,
+  resolveProfileImageUri,
+  resolveShopStoreFrontMedia,
+} from '../helpers/profileDocumentUtils';
 
 const STORAGE_KEY = 'merchant_app_state_v1';
 
@@ -35,6 +47,9 @@ type BusinessDocumentDraft = {
   certificateId: string;
   uploadedFile: StoredFile | null;
   uploaded?: boolean;
+  panFullName?: string;
+  panDob?: string;
+  registryVerified?: boolean;
 };
 
 type ShopDraft = {
@@ -47,6 +62,10 @@ type ShopDraft = {
   subCategoryIds: string[];
   subCategories: string[];
   subCategoryType: string;
+  area?: string;
+  pincode?: string;
+  landmark?: string;
+  state?: string;
   address: string;
   address1?: string;
   city: string;
@@ -58,9 +77,14 @@ type ShopDraft = {
 type StoreBrandingDraft = {
   logo: StoredFile | null;
   banner: StoredFile | null;
+  storeFrontImage: StoredFile | null;
   description: string;
   logoUploaded?: boolean;
   bannerUploaded?: boolean;
+  storeFrontUploaded?: boolean;
+  logoUrl?: string;
+  bannerUrl?: string;
+  storeFrontUrl?: string;
 };
 
 export type MerchantProfileSnapshot = {
@@ -85,7 +109,12 @@ type AppContextValue = {
   storeBrandingDraft: StoreBrandingDraft;
   setupProgress: number;
   nextSetupRoute: string | null;
-  setSession: (token: string, merchant: Merchant) => Promise<{ isComplete: boolean; nextRoute: string | null }>;
+  setSession: (token: string, merchant: Merchant) => Promise<{
+    isComplete: boolean;
+    nextRoute: string | null;
+    isAccountActive: boolean;
+    accountMessage: string;
+  }>;
   clearSession: () => Promise<void>;
   updateMerchant: (merchant: Merchant) => Promise<void>;
   savePersonalDocumentDraft: (draft: Partial<PersonalDocumentDraft>) => Promise<void>;
@@ -126,16 +155,6 @@ const normalizeProfileResponse = (response: any) => {
   };
 };
 
-const getDocUploaded = (value: any) =>
-  Boolean(
-    value?.uploaded ||
-      value?.contentType ||
-      value?.data ||
-      value?.uri ||
-      value?.url ||
-      (typeof value === 'string' && value.trim().length),
-  );
-
 const getCompletionFromState = ({
   merchant,
   personalDocumentDraft,
@@ -151,7 +170,7 @@ const getCompletionFromState = ({
 }) => {
   const isProfileComplete = Boolean(merchant?.name && merchant?.gender && merchant?.city && merchant?.phone);
   const isPersonalDocsComplete = Boolean(personalDocumentDraft.uploaded);
-  const isBusinessDocsComplete = Boolean(businessDocumentDraft.certificateId);
+  const isBusinessDocsComplete = Boolean(businessDocumentDraft.uploaded);
   const isStoreSetupComplete = Boolean(
     shopDraft.shopName &&
       shopDraft.categoryId &&
@@ -202,7 +221,7 @@ const defaultPersonalDocumentDraft: PersonalDocumentDraft = {
 };
 
 const defaultBusinessDocumentDraft: BusinessDocumentDraft = {
-  selectedDocType: 'GST Certificate',
+  selectedDocType: '',
   certificateId: '',
   uploadedFile: null,
   uploaded: false,
@@ -227,9 +246,14 @@ const defaultShopDraft: ShopDraft = {
 const defaultStoreBrandingDraft: StoreBrandingDraft = {
   logo: null,
   banner: null,
+  storeFrontImage: null,
   description: '',
   logoUploaded: false,
   bannerUploaded: false,
+  storeFrontUploaded: false,
+  logoUrl: '',
+  bannerUrl: '',
+  storeFrontUrl: '',
 };
 
 export const AppContext = createContext<AppContextValue | null>(null);
@@ -323,7 +347,8 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
     const hasShopRegistration = getDocUploaded(business?.shopRegistrationImage);
     const hasFssai = getDocUploaded(business?.fssaiImage);
     const hasPanBusiness = getDocUploaded(business?.panImage);
-    const hasAnyBusinessDoc = hasGst || hasTrade || hasShopRegistration || hasFssai || hasPanBusiness;
+    const hasAnyBusinessDoc =
+      hasGst || hasTrade || hasShopRegistration || hasFssai || hasPanBusiness || hasAnyBusinessDocumentOnProfile(business);
 
     const syncedMerchant: Merchant | null = merchantFromProfile
       ? {
@@ -356,18 +381,21 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
       kycStatus: hasAnyPersonalDoc ? 'uploaded' : '',
     };
 
+    const missingBusinessDocOptions = getMissingBusinessDocOptions(business);
+    const syncedBusinessDocTitle = hasGst
+      ? 'GST Certificate'
+      : hasTrade
+        ? 'Trade License'
+        : hasShopRegistration
+          ? 'Shop Registration'
+          : hasFssai
+            ? 'FSSAI License'
+            : hasPanBusiness
+              ? 'PAN'
+              : '';
+
     const nextBusinessDraft: BusinessDocumentDraft = {
-      selectedDocType: hasGst
-        ? 'GST Certificate'
-        : hasTrade
-          ? 'Trade License'
-          : hasShopRegistration
-            ? 'Shop Registration'
-            : hasFssai
-              ? 'FSSAI License'
-              : hasPanBusiness
-                ? 'PAN'
-                : 'GST Certificate',
+      selectedDocType: resolveBusinessDocTypeSelection(missingBusinessDocOptions, syncedBusinessDocTitle),
       certificateId:
         business?.gstNumber ||
         business?.tradeLicenseNumber ||
@@ -408,23 +436,57 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
               ? [shop?.subCategory || shop?.subcategory].filter(Boolean)
               : prev.subCategories,
         subCategoryType: shop?.subCategoryType || shop?.subcategoryType || prev.subCategoryType || '',
+        pincode: shop?.pincode || shop?.pinCode || prev.pincode || '',
+        landmark: shop?.landmark || prev.landmark || '',
+        state: shop?.state || prev.state || '',
         address: shop?.address || prev.address || '',
         address1: shop?.address1 || prev.address1 || '',
         city: shop?.city || prev.city || '',
+        area:
+          shop?.area ||
+          prev.area ||
+          resolveShopAreaLabel({
+            address: shop?.address || prev.address,
+            address1: shop?.address1 || prev.address1,
+            city: shop?.city || prev.city,
+          }),
         phone: normalizePhone(shop?.phone) || normalizePhone(syncedMerchant?.phone) || prev.phone || '',
-        latitude: typeof shop?.latitude === 'number' ? shop.latitude : prev.latitude,
-        longitude: typeof shop?.longitude === 'number' ? shop.longitude : prev.longitude,
+        latitude: parseCoordinate(shop?.latitude) ?? prev.latitude,
+        longitude: parseCoordinate(shop?.longitude) ?? prev.longitude,
       };
       nextShopDraftSnapshot = nextShopDraft;
       return nextShopDraft;
     });
 
+    const logoRaw =
+      typeof shop?.logo === 'string'
+        ? shop.logo
+        : shop?.logo || shop?.logoImage || shop?.logoUrl || shop?.logo_image;
+    const bannerRaw =
+      typeof shop?.banner === 'string'
+        ? shop.banner
+        : shop?.banner || shop?.shopBannerImage || shop?.shopBanner || shop?.bannerImage;
+    const logoUrl = resolveProfileImageUri(logoRaw) || toAbsoluteMediaUrl(typeof logoRaw === 'string' ? logoRaw : '');
+    const bannerUrl =
+      resolveProfileImageUri(bannerRaw) || toAbsoluteMediaUrl(typeof bannerRaw === 'string' ? bannerRaw : '');
+    const storeFrontMedia = resolveShopStoreFrontMedia(shop);
+    const storeFrontUrl = storeFrontMedia.uri || toAbsoluteMediaUrl(
+      typeof shop?.storeFrontImage === 'string'
+        ? shop.storeFrontImage
+        : shop?.store_front_image || '',
+    );
+
     const nextStoreBrandingDraft: StoreBrandingDraft = {
-      logo: null,
-      banner: null,
+      logo: logoUrl ? { uri: logoUrl } : null,
+      banner: bannerUrl ? { uri: bannerUrl } : null,
+      storeFrontImage: storeFrontMedia.uri ? { uri: storeFrontMedia.uri } : null,
       description: shop?.description || '',
-      logoUploaded: getDocUploaded(shop?.logo),
-      bannerUploaded: getDocUploaded(shop?.banner),
+      logoUploaded: getDocUploaded(shop?.logo || shop?.logoImage || logoUrl),
+      bannerUploaded: getDocUploaded(shop?.banner || shop?.shopBannerImage || bannerUrl),
+      storeFrontUploaded: storeFrontMedia.uploaded,
+      logoUrl,
+      bannerUrl,
+      storeFrontUrl: storeFrontMedia.uri || storeFrontUrl,
     };
 
     setMerchant(syncedMerchant);
@@ -454,7 +516,17 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
       storeBrandingDraft: nextStoreBrandingDraft,
     });
 
-    return completion;
+    const access = resolveAccountAccess({
+      merchant: syncedMerchant,
+      adminVerified: typeof adminVerifiedFlag === 'boolean' ? adminVerifiedFlag : null,
+      isSetupComplete: completion.isComplete,
+    });
+
+    return {
+      ...completion,
+      isAccountActive: access.isActive,
+      accountMessage: access.message,
+    };
   }, []);
 
   const syncProfileFromApi = useCallback(
@@ -477,7 +549,12 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
             shopDraft,
             storeBrandingDraft,
           });
-          return { response: null, ...result };
+          return {
+            response: null,
+            ...result,
+            isAccountActive: false,
+            accountMessage: '',
+          };
         }
       })();
 
@@ -513,9 +590,14 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
     setMerchant(nextMerchant);
     const result = await syncProfileFromApi(token, nextMerchant);
     setHasProfileSynced(true);
+    syncFcmTokenWithServer(token).catch(() => {
+      // Notification registration should not block auth.
+    });
     return {
       isComplete: result?.isComplete ?? false,
       nextRoute: result?.nextSetupRoute ?? null,
+      isAccountActive: result?.isAccountActive ?? false,
+      accountMessage: result?.accountMessage ?? '',
     };
   }, [syncProfileFromApi]);
 

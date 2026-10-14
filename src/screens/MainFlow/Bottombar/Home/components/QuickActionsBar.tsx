@@ -15,6 +15,8 @@ import AddBannerIcon from '../../../../../assets/icons/quick-add-banner.svg';
 import BulkUploadIcon from '../../../../../assets/icons/quick-bulk-upload.svg';
 import CustomerJournalIcon from '../../../../../assets/icons/quick-customer-journal.svg';
 import MyUnlocksIcon from '../../../../../assets/icons/quick-my-unlocks.svg';
+import DeliveryIcon from '../../../../../assets/icons/quick-delivery.svg';
+import UserRequestsIcon from '../../../../../assets/icons/quick-user-requests.svg';
 import {
     DEFAULT_QUICK_ACTION_ORDER,
     loadQuickActionOrder,
@@ -38,9 +40,9 @@ type QuickActionMeta = {
 export const QUICK_ACTION_META: Record<QuickActionId, QuickActionMeta> = {
     add_offer: {
         label: 'Add Offer',
-        color: '#FF6B00',
-        bg: '#FFF4EC',
-        border: '#FDBA74',
+        color: '#2563EB',
+        bg: '#EFF6FF',
+        border: '#93C5FD',
         Icon: AddOfferIcon,
     },
     add_items: {
@@ -63,6 +65,20 @@ export const QUICK_ACTION_META: Record<QuickActionId, QuickActionMeta> = {
         bg: '#F5F3FF',
         border: '#DDD6FE',
         Icon: BulkUploadIcon,
+    },
+    home_delivery: {
+        label: 'Delivery',
+        color: '#0284C7',
+        bg: '#F0F9FF',
+        border: '#BAE6FD',
+        Icon: DeliveryIcon,
+    },
+    user_requests: {
+        label: 'Requests',
+        color: '#9333EA',
+        bg: '#FAF5FF',
+        border: '#E9D5FF',
+        Icon: UserRequestsIcon,
     },
     customer_journal: {
         label: 'Journal',
@@ -89,6 +105,7 @@ type QuickActionContentProps = {
     isCustomizeMode: boolean;
     index: number;
     isDragging?: boolean;
+    anchorRef?: React.RefObject<View | null>;
 };
 
 const QuickActionContent = ({
@@ -100,9 +117,12 @@ const QuickActionContent = ({
     isCustomizeMode,
     index,
     isDragging,
+    anchorRef,
 }: QuickActionContentProps) => (
     <>
         <View
+            ref={anchorRef}
+            collapsable={false}
             style={[
                 styles.iconWrap,
                 { backgroundColor: bg, borderColor: border },
@@ -141,6 +161,7 @@ type QuickActionItemProps = {
     onDragStart: (id: QuickActionId, index: number) => void;
     onDragMove: (translationX: number) => void;
     onDragEnd: () => void;
+    anchorRef?: React.RefObject<View | null>;
 };
 
 const QuickActionItem = ({
@@ -160,6 +181,7 @@ const QuickActionItem = ({
     onDragStart,
     onDragMove,
     onDragEnd,
+    anchorRef,
 }: QuickActionItemProps) => {
     const didDragRef = useRef(false);
 
@@ -201,6 +223,7 @@ const QuickActionItem = ({
                     Icon={Icon}
                     isCustomizeMode={false}
                     index={index}
+                    anchorRef={anchorRef}
                 />
             </Pressable>
         );
@@ -237,6 +260,7 @@ const QuickActionItem = ({
                     isCustomizeMode
                     index={index}
                     isDragging={isDragging}
+                    anchorRef={anchorRef}
                 />
             </Animated.View>
         </PanGestureHandler>
@@ -246,9 +270,10 @@ const QuickActionItem = ({
 type QuickActionsBarProps = {
     onActionPress: (id: QuickActionId) => void;
     onInteractionChange?: (isActive: boolean) => void;
+    tourAnchorRef?: React.RefObject<View | null>;
 };
 
-const QuickActionsBar = ({ onActionPress, onInteractionChange }: QuickActionsBarProps) => {
+const QuickActionsBar = ({ onActionPress, onInteractionChange, tourAnchorRef }: QuickActionsBarProps) => {
     const [orderedIds, setOrderedIds] = useState<QuickActionId[]>([...DEFAULT_QUICK_ACTION_ORDER]);
     const [isCustomizeMode, setIsCustomizeMode] = useState(false);
     const [draggingId, setDraggingId] = useState<QuickActionId | null>(null);
@@ -381,7 +406,7 @@ const QuickActionsBar = ({ onActionPress, onInteractionChange }: QuickActionsBar
 
             {isCustomizeMode ? (
                 <View style={styles.customizeBanner}>
-                    <MaterialCommunityIcons name="drag-horizontal-variant" size={14} color="#FF6B00" />
+                    <MaterialCommunityIcons name="drag-horizontal-variant" size={14} color="#2563EB" />
                     <Text style={styles.customizeText}>Drag left or right to reorder</Text>
                 </View>
             ) : null}
@@ -414,6 +439,7 @@ const QuickActionsBar = ({ onActionPress, onInteractionChange }: QuickActionsBar
                         onDragStart={handleDragStart}
                         onDragMove={handleDragMove}
                         onDragEnd={handleDragEnd}
+                        anchorRef={index === 0 ? tourAnchorRef : undefined}
                     />
                 ))}
             </ScrollView>
@@ -452,12 +478,12 @@ const styles = StyleSheet.create({
         paddingHorizontal: 12,
         paddingVertical: 5,
         borderRadius: 999,
-        backgroundColor: '#FFF4EC',
+        backgroundColor: '#EFF6FF',
     },
     doneBtnText: {
         fontSize: 12,
         fontWeight: '700',
-        color: '#FF6B00',
+        color: '#2563EB',
     },
     customizeBanner: {
         flexDirection: 'row',
@@ -468,13 +494,13 @@ const styles = StyleSheet.create({
         paddingHorizontal: 10,
         paddingVertical: 7,
         borderRadius: 10,
-        backgroundColor: '#FFF4EC',
+        backgroundColor: '#EFF6FF',
     },
     customizeText: {
         flex: 1,
         fontSize: 11,
         fontWeight: '600',
-        color: '#FF6B00',
+        color: '#2563EB',
     },
     scroll: {
         flexGrow: 0,
@@ -504,7 +530,7 @@ const styles = StyleSheet.create({
         borderWidth: 1,
     },
     iconWrapDragging: {
-        shadowColor: '#FF6B00',
+        shadowColor: '#2563EB',
         shadowOffset: { width: 0, height: 4 },
         shadowOpacity: 0.18,
         shadowRadius: 8,
@@ -512,7 +538,7 @@ const styles = StyleSheet.create({
     iconWrapCustomize: {
         borderStyle: 'dashed',
         borderWidth: 1,
-        borderColor: '#FDBA74',
+        borderColor: '#93C5FD',
     },
     gripBadge: {
         position: 'absolute',
@@ -535,6 +561,6 @@ const styles = StyleSheet.create({
     positionLabel: {
         fontSize: 8,
         fontWeight: '700',
-        color: '#FF6B00',
+        color: '#2563EB',
     },
 });

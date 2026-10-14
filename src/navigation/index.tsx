@@ -1,16 +1,16 @@
 import React from 'react';
-import { ActivityIndicator, BackHandler, StatusBar, View } from 'react-native';
-import { NavigationContainer, createNavigationContainerRef, StackActions } from '@react-navigation/native';
+import { BackHandler, StatusBar } from 'react-native';
+import { NavigationContainer, StackActions } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import { AuthStack } from './AuthStack';
 import { MainStack } from './MainStack';
-import { useAppContext } from '../context/AppContext';
-import { colors } from '../helpers/styles';
+import Splash from '../screens/AuthFlow/splash';
 import { appAlert } from '../services/dialogService';
+import { AuthNavigationSync } from './authNavigationSync';
+import { navigationRef } from './navigationRef';
 
-
-export const navigationRef = createNavigationContainerRef();
+export { navigationRef };
 
 // Flag to track if we're in MainStack
 let isInMainStack = false;
@@ -70,32 +70,33 @@ export function goBack() {
 	}
 }
 
+/** Navigate to a screen registered on MainStack (works from Home tab / BottomStack). */
+export function navigateMainScreen(name: string, params?: Record<string, unknown>) {
+	if (!navigationRef.isReady()) {
+		return false;
+	}
+	navigationRef.navigate('MainStack' as never, {
+		screen: name,
+		params,
+	} as never);
+	return true;
+}
+
 const RootStackNav = createStackNavigator();
 
 export const AppNavigation = () => {
-	const { authToken, isHydrated } = useAppContext();
-
-	if (!isHydrated) {
-		return (
-			<SafeAreaProvider initialMetrics={initialWindowMetrics}>
-				<StatusBar barStyle="dark-content" translucent backgroundColor="transparent" />
-				<View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.white }}>
-					<ActivityIndicator size="large" color={colors.orange} />
-				</View>
-			</SafeAreaProvider>
-		);
-	}
-
 	return (
 		<SafeAreaProvider initialMetrics={initialWindowMetrics}>
 			<StatusBar barStyle="dark-content" translucent backgroundColor="transparent" />
 			<NavigationContainer ref={navigationRef}>
+				<AuthNavigationSync />
 				<RootStackNav.Navigator
 					screenOptions={{
 						headerShown: false
 					}}
-					initialRouteName={authToken ? 'MainStack' : 'AuthFlow'}
+					initialRouteName="Splash"
 				>
+					<RootStackNav.Screen component={Splash} name="Splash" />
 					<RootStackNav.Screen component={AuthStack} name={'AuthFlow'} />
 					<RootStackNav.Screen component={MainStack} name={'MainStack'} />
 				</RootStackNav.Navigator>

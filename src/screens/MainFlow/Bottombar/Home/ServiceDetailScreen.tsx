@@ -23,9 +23,11 @@ import {
   fetchCategoriesRequest,
   fetchMerchantServiceByIdRequest,
   fetchSubcategoriesRequest,
+  MerchantCatalogServiceRef,
   MerchantService,
   Subcategory,
 } from '../../../../services/merchantApi';
+import { parseSpecificationsFromProduct } from '../../../../helpers/catalogSpecificationsUtils';
 
 const resolveImageUri = (value: any): string => {
   const toAbsolute = (uri: string) => {
@@ -100,6 +102,27 @@ const resolveLabelValue = (value: any): string => {
   return '';
 };
 
+const formatDateTime = (value?: string) => {
+  if (!value) return '-';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString();
+};
+
+const titleCase = (value?: string) => {
+  if (!value) return '-';
+  return value
+    .split(/[\s_-]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+    .join(' ');
+};
+
+const resolveCatalogServiceRef = (value: MerchantService['service_id']): MerchantCatalogServiceRef | undefined => {
+  if (!value || typeof value === 'string') return undefined;
+  return value as MerchantCatalogServiceRef;
+};
+
 const ServiceDetailScreen = () => {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
@@ -157,6 +180,33 @@ const ServiceDetailScreen = () => {
     const fromApi = subcategories.find((sub) => (sub._id || sub.value || sub.name || '') === subcategoryId);
     return fromApi?.label || fromApi?.name || fromApi?.value || resolveLabelValue(serviceData?.subcategory_id) || '-';
   }, [subcategories, subcategoryId, serviceData?.subcategory_id]);
+
+  const catalogServiceRef = useMemo(() => resolveCatalogServiceRef(serviceData?.service_id), [serviceData?.service_id]);
+  const catalogServiceId = useMemo(() => resolveIdValue(serviceData?.service_id), [serviceData?.service_id]);
+  const specificationRows = useMemo(
+    () => parseSpecificationsFromProduct(serviceData?.specifications),
+    [serviceData?.specifications],
+  );
+  const provider = serviceData?.service_provider;
+  const providerSpecialisation = useMemo(() => {
+    if (!Array.isArray(provider?.specialisation) || !provider.specialisation.length) return '-';
+    return provider.specialisation.filter(Boolean).join(', ');
+  }, [provider?.specialisation]);
+
+  useEffect(() => {
+    const loadService = async () => {
+      if (!authToken || !routeService?._id) return;
+      try {
+        const response = await fetchMerchantServiceByIdRequest(authToken, routeService._id);
+        if (response?.service) {
+          setServiceData(response.service);
+        }
+      } catch {
+        // Keep list payload if detail fetch fails.
+      }
+    };
+    loadService();
+  }, [authToken, routeService?._id]);
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -228,18 +278,72 @@ const ServiceDetailScreen = () => {
       >
         {thumbnailUri ? <Image source={{ uri: thumbnailUri }} style={styles.thumb} /> : null}
 
+        {serviceData.approval_status ? (
+          <View style={[styles.statusBanner, styles.statusBannerPending]}>
+            <MaterialCommunityIcons name="information-outline" size={18} color="#92400E" />
+            <Text style={styles.statusBannerText}>
+              Approval: {titleCase(serviceData.approval_status)}
+              {serviceData.rejection_reason ? ` — ${serviceData.rejection_reason}` : ''}
+            </Text>
+          </View>
+        ) : null}
+
         <View style={styles.card}>
+          <Text style={styles.sectionTitle}>Overview</Text>
           <Row label="Service Name" value={String(serviceData.name || '-')} />
           <Row label="Description" value={String(serviceData.description || '-')} multiline />
+          <Row label="Type" value={titleCase(serviceData.type || 'service')} />
           <Row label="Category" value={categoryName} />
           <Row label="Subcategory" value={subcategoryName} />
           <Row label="Price" value={formatRupee(serviceData.price ?? 0)} />
-          <Row label="Discounted Price" value={formatRupee(serviceData.discounted_price ?? 0)} />
-          <Row label="Pricing Type" value={String(serviceData.pricing_type || 'fixed')} />
+          <Row label="Offer / Discounted Price" value={formatRupee(serviceData.discounted_price ?? 0)} />
+          <Row label="Pricing Type" value={titleCase(serviceData.pricing_type || 'fixed')} />
           <Row label="Active" value={serviceData.is_active ? 'Yes' : 'No'} />
           <Row label="Featured" value={serviceData.is_featured ? 'Yes' : 'No'} />
+          <Row
+            label="Rating"
+            value={
+              serviceData.ratings
+                ? `${serviceData.ratings.average ?? 0} (${serviceData.ratings.count ?? 0} reviews)`
+                : '-'
+            }
+          />
           <Row label="Tags" value={Array.isArray(serviceData.tags) && serviceData.tags.length ? serviceData.tags.join(', ') : '-'} multiline />
+          <Row label="Created" value={formatDateTime(serviceData.createdAt)} />
+          <Row label="Last Updated" value={formatDateTime(serviceData.updatedAt)} />
         </View>
+
+        {catalogServiceId ? (
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle}>Catalog Service</Text>
+            <Row label="Catalog ID" value={catalogServiceId} />
+            <Row label="Catalog Name" value={String(catalogServiceRef?.name || serviceData.name || '-')} />
+            <Row label="Catalog Status" value={titleCase(catalogServiceRef?.status || '-')} />
+          </View>
+        ) : null}
+
+        {provider?.name || provider?.designation || provider?.experience != null ? (
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle}>Service Provider</Text>
+            <Row label="Name" value={String(provider?.name || '-')} />
+            <Row label="Designation" value={String(provider?.designation || '-')} />
+            <Row
+              label="Experience"
+              value={provider?.experience != null ? `${provider.experience} year(s)` : '-'}
+            />
+            <Row label="Gender" value={titleCase(provider?.gender || '-')} />
+            <Row label="Specialisation" value={providerSpecialisation} multiline />
+          </View>
+        ) : null}
+
+        {specificationRows.length ? (
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle}>Specifications</Text>
+            {specificationRows.map((spec) => (
+              <Row key={`${spec.key}-${spec.value}`} label={spec.key} value={spec.value} />
+            ))}
+          </View>
+        ) : null}
 
         {imageList.length ? (
           <View style={styles.card}>
@@ -332,6 +436,25 @@ const styles = StyleSheet.create({
     color: '#111827',
     marginBottom: 10,
   },
+  statusBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  statusBannerPending: {
+    backgroundColor: '#FFFBEB',
+    borderColor: '#FDE68A',
+  },
+  statusBannerText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#92400E',
+    lineHeight: 18,
+  },
   imageGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -352,7 +475,7 @@ const styles = StyleSheet.create({
   updateBtn: {
     height: 46,
     borderRadius: 12,
-    backgroundColor: colors.orange,
+    backgroundColor: colors.primary,
     justifyContent: 'center',
     alignItems: 'center',
     flexDirection: 'row',

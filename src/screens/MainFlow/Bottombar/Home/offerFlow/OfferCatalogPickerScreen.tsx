@@ -203,7 +203,7 @@ const OfferCatalogPickerScreen = () => {
 
       {isLoading ? (
         <View style={styles.loaderWrap}>
-          <ActivityIndicator size="large" color={colors.orange} />
+          <ActivityIndicator size="large" color={colors.primary} />
           <Text style={styles.loaderText}>Loading {catalogType === 'service' ? 'services' : 'products'}...</Text>
         </View>
       ) : (

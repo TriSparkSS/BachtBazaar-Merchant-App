@@ -14,9 +14,8 @@ export const AuthStack = () => {
                 headerShown: false,
                 cardStyle: styles.container
             }}
-            initialRouteName='Splash'
+            initialRouteName='Login'
         >
-            <AuthStackNav.Screen component={screens.Splash} name='Splash' />
             <AuthStackNav.Screen component={screens.Login} name='Login' />
             <AuthStackNav.Screen component={screens.VerifyOTP} name='VerifyOTP' />
             <AuthStackNav.Screen component={screens.PasswordLogin} name='PasswordLogin' />
@@ -28,6 +27,9 @@ export const AuthStack = () => {
             <AuthStackNav.Screen component={screens.ShopDetails} name='ShopDetails' />
             <AuthStackNav.Screen component={screens.FinalizingDetails} name='FinalizingDetails' />
             <AuthStackNav.Screen component={screens.MapPicker} name='MapPicker' />
+            <AuthStackNav.Screen component={screens.BusinessAddress} name='BusinessAddress' />
+            <AuthStackNav.Screen component={screens.StoreFrontPhoto} name='StoreFrontPhoto' />
+            <AuthStackNav.Screen component={screens.LegalDocumentScreen} name='LegalDocumentScreen' />
         </AuthStackNav.Navigator>
     )
 };

@@ -11,6 +11,7 @@ import { setPasswordRequest } from '../../../services/authApi';
 import { useAppContext } from '../../../context/AppContext';
 import { appAlert } from '../../../services/dialogService';
 import ScreenSafeArea from '../../../components/ScreenSafeArea';
+import { useSafeBottomPadding } from '../../../helpers/safeArea';
 
 /** Run after modal hides — StackActions.replace + Modal timing often fails; reset is reliable. */
 const afterModalNavigate = (go: () => void) => {
@@ -31,6 +32,7 @@ const SecureAccountView = () => {
     const [showConfirmPassword, setShowConfirmPassword] = useState(false);
     const [showSuccess, setShowSuccess] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const scrollBottomPadding = useSafeBottomPadding(40);
 
     // Requirement checks
     const hasMinLength = password.length >= 8;
@@ -73,8 +75,8 @@ const SecureAccountView = () => {
     };
 
     return (
-        <ScreenSafeArea style={styles.container}>
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+        <ScreenSafeArea style={styles.container} edges={['top']}>
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}>
                 {/* Back Button */}
                 <ScreenBackButton style={styles.backButton} />
 
@@ -218,7 +220,6 @@ const styles = StyleSheet.create({
         backgroundColor: '#F9FAFB',
     },
     scrollContent: {
-        paddingBottom: 40,
         alignItems: 'center',
     },
     backButton: {
@@ -239,7 +240,7 @@ const styles = StyleSheet.create({
     brandName: {
         fontSize: 20,
         fontWeight: 'bold',
-        color: colors.orange,
+        color: colors.primary,
     },
     tagline: {
         fontSize: 12,
@@ -326,7 +327,7 @@ const styles = StyleSheet.create({
         fontWeight: '700',
     },
     primaryButton: {
-        backgroundColor: colors.orange,
+        backgroundColor: colors.primary,
         borderRadius: 30,
         height: 56,
         width: screenWidth * 0.85,

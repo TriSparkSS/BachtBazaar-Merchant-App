@@ -30,5 +30,5 @@ export const appAlert = (title: string, message?: string, buttons?: AppDialogBut
     return;
   }
 
-  appAlert(title, message, buttons);
+  Alert.alert(title, message || '', buttons);
 };

@@ -1,5 +1,5 @@
 import { OFFER_CALENDAR_DEBUG_CONFIG } from '../config/offerCalendarConfig';
-import { MerchantOffer } from '../services/merchantApi';
+import { MerchantOffer, MerchantSlotStatusResponse } from '../services/merchantApi';
 
 export const toLocalYmd = (date: Date) => {
   const y = date.getFullYear();
@@ -210,6 +210,53 @@ export const resolveCalendarSlotStatus = ({
     isLocked,
     blockReason,
   };
+};
+
+export const isMerchantLocationSlotAvailable = (response?: MerchantSlotStatusResponse | null) => {
+  if (!response?.success) return false;
+  const remaining = Number(response.data?.slots_remaining ?? 0);
+  const isLocked = Boolean(response.meta?.is_locked);
+  return remaining > 0 && !isLocked;
+};
+
+export const getMerchantLocationSlotMessage = (
+  response: MerchantSlotStatusResponse | null | undefined,
+  dateKey: string,
+) => {
+  if (!response) {
+    return 'Unable to check slot availability for your location right now.';
+  }
+
+  if (isMerchantLocationSlotAvailable(response)) {
+    const remaining = Number(response.data?.slots_remaining ?? 0);
+    const area = response.meta?.resolved_area?.name?.trim();
+    const dateLabel =
+      parseYmdDate(dateKey)?.toLocaleDateString('en-IN', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      }) || dateKey;
+
+    if (area) {
+      return `${remaining} slot${remaining === 1 ? '' : 's'} available in ${area} on ${dateLabel}.`;
+    }
+
+    return `${remaining} slot${remaining === 1 ? '' : 's'} available in your area on ${dateLabel}.`;
+  }
+
+  const area = response.meta?.resolved_area?.name?.trim();
+  const dateLabel =
+    parseYmdDate(dateKey)?.toLocaleDateString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    }) || dateKey;
+
+  if (area) {
+    return `No offer slots are available in ${area} on ${dateLabel}. Try another date or move to a supported area.`;
+  }
+
+  return 'No offer slots are available in your current location for this date.';
 };
 
 export const getCalendarSlotAlertMessage = (status: CalendarSlotStatus, dateKey: string) => {

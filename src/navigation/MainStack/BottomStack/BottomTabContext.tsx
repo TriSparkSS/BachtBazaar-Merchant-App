@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useMemo, useState } from 'react';
 
-export type BottomTabName = 'HomeScreen' | 'BannerScreen' | 'ProfileScreen';
+export type BottomTabName = 'HomeScreen' | 'BannerScreen' | 'InsightsScreen' | 'ProfileScreen';
 
 type BottomTabContextValue = {
   activeTab: BottomTabName;

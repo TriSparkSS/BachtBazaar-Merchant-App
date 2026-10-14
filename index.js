@@ -3,8 +3,15 @@
  */
 
 import { AppRegistry } from 'react-native';
+import messaging from '@react-native-firebase/messaging';
 import App from './App';
 import { name as appName } from './app.json';
+
+messaging().setBackgroundMessageHandler(async (remoteMessage) => {
+  // Background and terminated data-only messages are handled here.
+  // Notification payloads are shown by the OS when the app is backgrounded or killed.
+  console.log('[FCM BACKGROUND]', remoteMessage?.messageId || remoteMessage?.notification?.title || 'message');
+});
 
 if (__DEV__) {
   const API_LOG_PREFIXES = [

@@ -95,7 +95,7 @@ const styles = StyleSheet.create({
         marginBottom: 30,
     },
     primaryButton: {
-        backgroundColor: colors.orange,
+        backgroundColor: colors.primary,
         borderRadius: 30,
         height: 56,
         width: '100%',

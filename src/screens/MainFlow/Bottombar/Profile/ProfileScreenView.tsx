@@ -15,12 +15,20 @@ import Feather from 'react-native-vector-icons/Feather';
 import Svg, { Circle } from 'react-native-svg';
 import { colors } from '../../../../helpers/styles';
 import { useBottomTabScrollPadding } from '../../../../helpers/safeArea';
-import { CommonActions, useNavigation } from '@react-navigation/native';
+import { useNavigation } from '@react-navigation/native';
 import { useAppContext } from '../../../../context/AppContext';
-import { navigationRef } from '../../../../navigation';
 import { updatePasswordRequest } from '../../../../services/authApi';
 import { appAlert } from '../../../../services/dialogService';
+import { performMerchantLogout } from '../../../../helpers/merchantLogout';
+import { fetchMerchantLeagueDashboardRequest } from '../../../../services/leagueApi';
+import {
+    calcTaskProgressPercent,
+    resolveLeagueBadgeUri,
+    resolveLeagueCrownStyle,
+} from '../../../../helpers/leagueUtils';
 import { useBottomTabActive } from '../../../../navigation/MainStack/BottomStack/BottomTabContext';
+import { toAbsoluteMediaUrl } from '../../../../helpers/mediaUrl';
+import DisplayableImage from '../../../../components/DisplayableImage';
 
 const resolveImageUri = (value: any): string | null => {
     if (!value) return null;
@@ -87,6 +95,11 @@ const ProfileScreenView = () => {
     const [showNewPassword, setShowNewPassword] = React.useState(false);
     const [showConfirmPassword, setShowConfirmPassword] = React.useState(false);
     const [isUpdatingPassword, setIsUpdatingPassword] = React.useState(false);
+    const [leagueName, setLeagueName] = React.useState('');
+    const [leagueBadgeUri, setLeagueBadgeUri] = React.useState<string | null>(null);
+    const [leagueThemeColor, setLeagueThemeColor] = React.useState(colors.primary);
+    const [leagueProgress, setLeagueProgress] = React.useState(0);
+    const [leaguePoints, setLeaguePoints] = React.useState(0);
 
     const profileData = useMemo(() => {
         if (!merchantProfileSnapshot && !merchant) {
@@ -125,28 +138,35 @@ const ProfileScreenView = () => {
                     setIsRefreshing(false);
                 }
             });
+
+        fetchMerchantLeagueDashboardRequest(authToken)
+            .then((response) => {
+                const dashboard = response.data;
+                if (!dashboard?.currentLeague) {
+                    setLeagueName('');
+                    setLeagueBadgeUri(null);
+                    return;
+                }
+                setLeagueName(dashboard.currentLeague.name || 'League Member');
+                setLeagueBadgeUri(resolveLeagueBadgeUri(dashboard.currentLeague.badgeIcon));
+                setLeagueThemeColor(dashboard.currentLeague.themeColor || colors.primary);
+                setLeagueProgress(calcTaskProgressPercent(dashboard.tasks || []));
+                setLeaguePoints(Number(dashboard.totalPoints ?? 0));
+            })
+            .catch(() => {
+                setLeagueName('');
+                setLeagueBadgeUri(null);
+            });
     }, [isTabActive, authToken]);
 
     const handleLogout = () => {
         appAlert('Logout', 'Are you sure you want to logout from your account?', [
-            {
-                text: 'Cancel',
-                style: 'cancel',
-            },
+            { text: 'Cancel', style: 'cancel' },
             {
                 text: 'Logout',
                 style: 'destructive',
-                onPress: async () => {
-                    await clearSession();
-                    if (!navigationRef.isReady()) {
-                        return;
-                    }
-                    navigationRef.dispatch(
-                        CommonActions.reset({
-                            index: 0,
-                            routes: [{ name: 'AuthFlow' }],
-                        }),
-                    );
+                onPress: () => {
+                    void performMerchantLogout(clearSession);
                 },
             },
         ]);
@@ -154,11 +174,14 @@ const ProfileScreenView = () => {
 
     const menuItems = [
         { icon: 'file-document-outline', label: 'Edit Documents', onPress: () => navigation.navigate('MerchantOnBoarding') },
-        { icon: 'storefront-outline', label: 'My Store Profile', onPress: () => navigation.navigate('BusinessDocumentation') },
-        { icon: 'lock-outline', label: 'Change Password', onPress: () => setShowPasswordModal(true) },
+        { icon: 'qrcode', label: 'Store QR Code', onPress: () => navigation.navigate('StoreQrCodeScreen') },
+        { icon: 'account-question-outline', label: 'User Requests', onPress: () => navigation.navigate('UserRequestsListScreen') },
+        { icon: 'account-star-outline', label: 'User Goals', onPress: () => navigation.navigate('UserMilestonesScreen') },
         { icon: 'credit-card-outline', label: 'Manage Payment Methods' },
-        { icon: 'earth', label: 'Languages', rightText: 'English' },
-        { icon: 'cog-outline', label: 'Settings' },
+        { icon: 'help-circle-outline', label: 'Merchant Help Center', onPress: () => navigation.navigate('HelpCenterScreen') },
+        { icon: 'file-document-outline', label: 'Terms & Conditions', onPress: () => navigation.navigate('LegalDocumentScreen', { slug: 'terms-and-condition', title: 'Terms & Conditions' }) },
+        { icon: 'shield-lock-outline', label: 'Privacy Policy', onPress: () => navigation.navigate('LegalDocumentScreen', { slug: 'privacy-policy', title: 'Privacy Policy' }) },
+        { icon: 'cog-outline', label: 'Settings', onPress: () => navigation.navigate('SettingsScreen') },
         { icon: 'logout', label: 'Logout', onPress: handleLogout, isDanger: true },
     ];
 
@@ -266,14 +289,21 @@ const ProfileScreenView = () => {
     const showRejectionReason = !accountAccess.isActive && Boolean(accountAccess.message);
     const profileName = String(resolveProfileValue(profileData, 'name') || merchant?.name || 'Merchant');
     const profilePhone = String(resolveProfileValue(profileData, 'phone') || merchant?.phone || '');
-    const profileImageUri =
+    const profileImageUri = toAbsoluteMediaUrl(
         resolveImageUri(profileData?.profileImage) ||
-        resolveImageUri(profileData?.merchant?.profileImage) ||
-        resolveImageUri(resolveProfileValue(profileData, 'profileImage')) ||
-        resolveImageUri(merchant?.profileImage);
+            resolveImageUri(profileData?.merchant?.profileImage) ||
+            resolveImageUri(resolveProfileValue(profileData, 'profileImage')) ||
+            resolveImageUri(merchant?.profileImage) ||
+            '',
+    );
     const normalizedProgress = Math.max(0, Math.min(100, visibleProgress));
     const progressRingColor = normalizedProgress >= 100 ? '#16A34A' : normalizedProgress >= 40 ? '#F59E0B' : '#DC2626';
-    const progressSize = 54;
+    const leagueCrown = useMemo(
+        () => resolveLeagueCrownStyle(leagueName, leagueThemeColor),
+        [leagueName, leagueThemeColor],
+    );
+
+    const progressSize = 48;
     const progressStrokeWidth = 5;
     const progressRadius = (progressSize - progressStrokeWidth) / 2;
     const progressCircumference = 2 * Math.PI * progressRadius;
@@ -308,56 +338,101 @@ const ProfileScreenView = () => {
                     </View>
                     {isRefreshing ? (
                         <View style={styles.refreshBadge}>
-                            <ActivityIndicator size="small" color={colors.orange} />
+                            <ActivityIndicator size="small" color={colors.primary} />
                         </View>
                     ) : null}
-                    <View style={styles.proBadge}>
-                        <MaterialCommunityIcons name="crown" size={14} color="#F59E0B" />
-                        <Text style={styles.proText}>Merchant</Text>
-                    </View>
+                    {leagueName ? (
+                        <View style={[styles.leagueHeaderBadge, { backgroundColor: leagueCrown.bg, borderColor: leagueCrown.border }]}>
+                            <MaterialCommunityIcons name={leagueCrown.icon as any} size={13} color={leagueCrown.color} />
+                            <Text style={[styles.leagueHeaderBadgeText, { color: leagueCrown.color }]} numberOfLines={1}>
+                                {leagueName}
+                            </Text>
+                        </View>
+                    ) : (
+                        <View style={styles.proBadge}>
+                            <MaterialCommunityIcons name="store" size={14} color="#1D4ED8" />
+                            <Text style={styles.proText}>Merchant</Text>
+                        </View>
+                    )}
                 </View>
 
-                {/* Identity Section */}
                 <View style={styles.identitySection}>
-                    <View style={styles.avatarContainer}>
-                        <Image 
-                            source={{ uri: profileImageUri || 'https://images.unsplash.com/photo-1599566150163-29194dcaad36?w=400' }} 
-                            style={styles.avatar} 
-                        />
-                        <TouchableOpacity style={styles.editBtn} onPress={() => navigation.navigate('MerchantOnBoarding')}>
-                            <MaterialCommunityIcons name="pencil" size={16} color="white" />
-                        </TouchableOpacity>
-                    </View>
-                        <Text style={styles.email}>{profileName}</Text>
-                    <Text style={styles.phone}>{profilePhone ? ` ${profilePhone}` : '+91 98765 43210'}</Text>
-                    <View
-                        style={[
-                            styles.verificationBadge,
-                            accountAccess.isActive
-                                ? styles.verifiedBadge
-                                : accountAccess.isBlocked
-                                    ? styles.rejectedBadge
-                                    : styles.pendingBadge,
-                        ]}
-                    >
-                        <Text
-                            style={[
-                                styles.verificationText,
-                                accountAccess.isActive
-                                    ? styles.verifiedText
-                                    : accountAccess.isBlocked
-                                        ? styles.rejectedText
-                                        : styles.pendingText,
-                            ]}
-                        >
-                            {accountAccess.isActive
-                                ? 'Account active'
-                                : accountAccess.statusLabel === 'Rejected'
-                                    ? 'Account rejected'
-                                    : accountAccess.isBlocked
-                                        ? 'Account blocked'
-                                        : 'Awaiting admin approval'}
-                        </Text>
+                    <View style={styles.identityTopRow}>
+                        <View style={styles.avatarWrap}>
+                            <View style={[styles.avatarRing, { borderColor: leagueName ? leagueCrown.ring : '#E2E8F0' }]}>
+                                {profileImageUri ? (
+                                    <DisplayableImage uri={profileImageUri} style={styles.avatar} resizeMode="cover" />
+                                ) : (
+                                    <View style={[styles.avatar, styles.avatarPlaceholder]}>
+                                        <MaterialCommunityIcons name="account-circle-outline" size={56} color="#CBD5E1" />
+                                    </View>
+                                )}
+                            </View>
+                            {leagueName ? (
+                                <View style={[styles.avatarCrownBadge, { backgroundColor: leagueCrown.bg, borderColor: leagueCrown.border }]}>
+                                    <MaterialCommunityIcons name={leagueCrown.icon as any} size={12} color={leagueCrown.color} />
+                                </View>
+                            ) : null}
+                            <TouchableOpacity
+                                style={styles.editBtn}
+                                onPress={() => navigation.navigate('MerchantOnBoarding')}
+                            >
+                                <MaterialCommunityIcons name="pencil" size={13} color="#FFFFFF" />
+                            </TouchableOpacity>
+                        </View>
+
+                        <View style={styles.identityInfo}>
+                            <Text style={styles.profileName} numberOfLines={1}>
+                                {profileName}
+                            </Text>
+                            <Text style={styles.phone} numberOfLines={1}>
+                                {profilePhone || '+91 98765 43210'}
+                            </Text>
+
+                            {leagueName ? (
+                                <TouchableOpacity
+                                    style={[styles.leaguePill, { backgroundColor: leagueCrown.bg, borderColor: leagueCrown.border }]}
+                                    activeOpacity={0.85}
+                                    onPress={() => navigation.navigate('LeagueLevelsScreen')}
+                                >
+                                    <MaterialCommunityIcons name={leagueCrown.icon as any} size={12} color={leagueCrown.color} />
+                                    <Text style={[styles.leaguePillText, { color: leagueCrown.color }]} numberOfLines={1}>
+                                        {leagueName} League
+                                    </Text>
+                                    <Text style={styles.leaguePillCoins}>{leaguePoints} coins</Text>
+                                </TouchableOpacity>
+                            ) : null}
+
+                            <View
+                                style={[
+                                    styles.verificationBadge,
+                                    accountAccess.isActive
+                                        ? styles.verifiedBadge
+                                        : accountAccess.isBlocked
+                                            ? styles.rejectedBadge
+                                            : styles.pendingBadge,
+                                ]}
+                            >
+                                <Text
+                                    style={[
+                                        styles.verificationText,
+                                        accountAccess.isActive
+                                            ? styles.verifiedText
+                                            : accountAccess.isBlocked
+                                                ? styles.rejectedText
+                                                : styles.pendingText,
+                                    ]}
+                                >
+                                    {accountAccess.isActive
+                                        ? 'Account active'
+                                        : accountAccess.statusLabel === 'Rejected'
+                                            ? 'Account rejected'
+                                            : accountAccess.isBlocked
+                                                ? 'Account blocked'
+                                                : 'Awaiting admin approval'}
+                                </Text>
+                            </View>
+                        </View>
                     </View>
                 </View>
 
@@ -378,6 +453,45 @@ const ProfileScreenView = () => {
                             Update your documents or store profile below and resubmit for review.
                         </Text>
                     </View>
+                ) : null}
+
+                {leagueName ? (
+                    <TouchableOpacity
+                        style={[styles.leagueCard, { borderColor: leagueCrown.border }]}
+                        activeOpacity={0.9}
+                        onPress={() => navigation.navigate('LeagueLevelsScreen')}
+                    >
+                        <View style={styles.leagueCardTop}>
+                            {leagueBadgeUri ? (
+                                <Image source={{ uri: leagueBadgeUri }} style={styles.leagueCardBadge} />
+                            ) : (
+                                <View style={[styles.leagueCardBadgeFallback, { backgroundColor: leagueCrown.bg }]}>
+                                    <MaterialCommunityIcons name={leagueCrown.icon as any} size={16} color={leagueCrown.color} />
+                                </View>
+                            )}
+                            <View style={styles.leagueCardBody}>
+                                <View style={styles.leagueCardLabelRow}>
+                                    <MaterialCommunityIcons name={leagueCrown.icon as any} size={11} color={leagueCrown.color} />
+                                    <Text style={[styles.leagueCardLabel, { color: leagueCrown.color }]}>Current League</Text>
+                                </View>
+                                <Text style={[styles.leagueCardName, { color: leagueCrown.color }]} numberOfLines={1}>
+                                    {leagueName}
+                                </Text>
+                            </View>
+                            <View style={styles.leagueCardRight}>
+                                <Text style={styles.leagueProgressMini}>{leagueProgress}%</Text>
+                                <MaterialCommunityIcons name="chevron-right" size={16} color="#94A3B8" />
+                            </View>
+                        </View>
+                        <View style={styles.leagueProgressTrack}>
+                            <View
+                                style={[
+                                    styles.leagueProgressFill,
+                                    { width: `${leagueProgress}%`, backgroundColor: leagueCrown.color },
+                                ]}
+                            />
+                        </View>
+                    </TouchableOpacity>
                 ) : null}
 
                 {/* Progress Card */}
@@ -641,76 +755,143 @@ const styles = StyleSheet.create({
     proBadge: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: '#FFFBEB',
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: 20,
+        backgroundColor: '#EFF6FF',
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        borderRadius: 999,
         borderWidth: 1,
-        borderColor: '#FEF3C7',
-        gap: 6,
+        borderColor: '#BFDBFE',
+        gap: 5,
     },
     proText: {
-        fontSize: 12,
-        fontWeight: 'bold',
+        fontSize: 11,
+        fontWeight: '800',
         color: '#1D4ED8',
+    },
+    leagueHeaderBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        borderRadius: 999,
+        borderWidth: 1,
+        gap: 5,
+        maxWidth: 120,
+    },
+    leagueHeaderBadgeText: {
+        fontSize: 11,
+        fontWeight: '800',
     },
     identitySection: {
         backgroundColor: colors.white,
-        borderRadius: 20,
+        borderRadius: 16,
         borderWidth: 1,
         borderColor: '#E8EDF4',
-        paddingVertical: 18,
-        alignItems: 'center',
-        marginBottom: 16,
+        padding: 12,
+        marginBottom: 12,
         shadowColor: '#0F172A',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.06,
-        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.05,
+        shadowRadius: 8,
         elevation: 2,
     },
-    avatarContainer: {
-        width: 112,
-        height: 112,
-        borderRadius: 56,
-        backgroundColor: '#E2E8F0',
-        marginBottom: 15,
+    identityTopRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+    },
+    avatarWrap: {
+        width: 72,
+        height: 72,
         position: 'relative',
-        borderWidth: 2,
-        borderColor: '#E2E8F0',
+    },
+    avatarRing: {
+        width: 72,
+        height: 72,
+        borderRadius: 36,
+        borderWidth: 2.5,
+        padding: 2,
+        backgroundColor: '#FFFFFF',
+    },
+    avatarPlaceholder: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#E2E8F0',
     },
     avatar: {
         width: '100%',
         height: '100%',
-        borderRadius: 56,
+        borderRadius: 32,
+        backgroundColor: '#E2E8F0',
+    },
+    avatarCrownBadge: {
+        position: 'absolute',
+        top: -5,
+        left: 24,
+        marginLeft: -12,
+        width: 24,
+        height: 24,
+        borderRadius: 12,
+        borderWidth: 1.5,
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 3,
     },
     editBtn: {
         position: 'absolute',
-        bottom: -5,
-        right: -5,
-        backgroundColor: colors.orange,
-        width: 36,
-        height: 36,
-        borderRadius: 18,
+        bottom: -2,
+        right: -2,
+        backgroundColor: colors.primary,
+        width: 26,
+        height: 26,
+        borderRadius: 13,
         alignItems: 'center',
         justifyContent: 'center',
-        borderWidth: 3,
-        borderColor: '#FBFBFB',
+        borderWidth: 2,
+        borderColor: '#FFFFFF',
     },
-    email: {
-        fontSize: 18,
-        fontWeight: '700',
+    identityInfo: {
+        flex: 1,
+        gap: 4,
+    },
+    profileName: {
+        fontSize: 16,
+        fontWeight: '800',
         color: '#1B202D',
-        marginBottom: 4,
     },
     phone: {
-        fontSize: 13,
-        color: colors.lightGray,
+        fontSize: 12,
+        color: '#64748B',
+        fontWeight: '500',
+    },
+    leaguePill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        alignSelf: 'flex-start',
+        gap: 5,
+        borderRadius: 999,
+        borderWidth: 1,
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+        marginTop: 2,
+        maxWidth: '100%',
+    },
+    leaguePillText: {
+        fontSize: 11,
+        fontWeight: '800',
+        flexShrink: 1,
+    },
+    leaguePillCoins: {
+        fontSize: 10,
+        fontWeight: '700',
+        color: '#64748B',
     },
     verificationBadge: {
-        marginTop: 10,
+        marginTop: 4,
+        alignSelf: 'flex-start',
         borderRadius: 999,
-        paddingHorizontal: 12,
-        paddingVertical: 6,
+        paddingHorizontal: 8,
+        paddingVertical: 4,
         borderWidth: 1,
     },
     pendingBadge: {
@@ -726,7 +907,7 @@ const styles = StyleSheet.create({
         borderColor: '#FCA5A5',
     },
     verificationText: {
-        fontSize: 12,
+        fontSize: 10,
         fontWeight: '700',
     },
     pendingText: {
@@ -738,25 +919,88 @@ const styles = StyleSheet.create({
     rejectedText: {
         color: '#B91C1C',
     },
-    progressCard: {
-        backgroundColor: '#FFFFFF',
-        borderRadius: 18,
+    leagueCard: {
+        backgroundColor: '#fff',
+        borderRadius: 12,
         borderWidth: 1,
-        borderColor: '#E8EDF4',
-        padding: 16,
+        paddingHorizontal: 10,
+        paddingVertical: 9,
+        gap: 7,
+        marginBottom: 12,
+    },
+    leagueCardTop: {
         flexDirection: 'row',
         alignItems: 'center',
-        marginBottom: 16,
+        gap: 8,
+    },
+    leagueCardBadge: {
+        width: 34,
+        height: 34,
+        borderRadius: 10,
+        backgroundColor: '#F8FAFC',
+    },
+    leagueCardBadgeFallback: {
+        width: 34,
+        height: 34,
+        borderRadius: 10,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    leagueCardBody: {
+        flex: 1,
+        gap: 1,
+    },
+    leagueCardLabelRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+    },
+    leagueCardLabel: {
+        fontSize: 9,
+        fontWeight: '800',
+        textTransform: 'uppercase',
+        letterSpacing: 0.3,
+    },
+    leagueCardName: {
+        fontSize: 13,
+        fontWeight: '800',
+    },
+    leagueCardRight: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 2,
+    },
+    leagueProgressMini: {
+        fontSize: 11,
+        fontWeight: '800',
+        color: '#64748B',
+    },
+    leagueProgressTrack: {
+        height: 4,
+        borderRadius: 999,
+        backgroundColor: '#E2E8F0',
+        overflow: 'hidden',
+    },
+    leagueProgressFill: { height: '100%', borderRadius: 999 },
+    progressCard: {
+        backgroundColor: '#FFFFFF',
+        borderRadius: 14,
+        borderWidth: 1,
+        borderColor: '#E8EDF4',
+        padding: 12,
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginBottom: 12,
         shadowColor: '#0F172A',
-        shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: 0.05,
-        shadowRadius: 12,
-        elevation: 2,
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.04,
+        shadowRadius: 8,
+        elevation: 1,
     },
     circularProgress: {
-        width: 54,
-        height: 54,
-        borderRadius: 27,
+        width: 48,
+        height: 48,
+        borderRadius: 24,
         backgroundColor: '#fff',
         alignItems: 'center',
         justifyContent: 'center',
@@ -768,33 +1012,33 @@ const styles = StyleSheet.create({
         left: 0,
     },
     progressInner: {
-        width: 44,
-        height: 44,
-        borderRadius: 22,
+        width: 38,
+        height: 38,
+        borderRadius: 19,
         backgroundColor: '#fff',
         alignItems: 'center',
         justifyContent: 'center',
         zIndex: 2,
     },
     percentText: {
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: '800',
-        color: colors.orange,
+        color: colors.primary,
     },
     progressInfo: {
         flex: 1,
-        marginLeft: 15,
+        marginLeft: 12,
     },
     progressTitle: {
-        fontSize: 15,
-        fontWeight: 'bold',
+        fontSize: 14,
+        fontWeight: '800',
         color: '#1B202D',
-        marginBottom: 4,
+        marginBottom: 2,
     },
     progressSub: {
-        fontSize: 12,
+        fontSize: 11,
         color: '#64748B',
-        lineHeight: 16,
+        lineHeight: 15,
     },
     missingCard: {
         backgroundColor: '#FFFBEB',
@@ -952,7 +1196,7 @@ const styles = StyleSheet.create({
         height: 40,
         paddingHorizontal: 16,
         borderRadius: 10,
-        backgroundColor: colors.orange,
+        backgroundColor: colors.primary,
         alignItems: 'center',
         justifyContent: 'center',
     },
