@@ -29,6 +29,7 @@ import {
 import { useBottomTabActive } from '../../../../navigation/MainStack/BottomStack/BottomTabContext';
 import { toAbsoluteMediaUrl } from '../../../../helpers/mediaUrl';
 import DisplayableImage from '../../../../components/DisplayableImage';
+import MerchantBlueTick from '../../../../components/MerchantBlueTick';
 
 const resolveImageUri = (value: any): string | null => {
     if (!value) return null;
@@ -382,9 +383,12 @@ const ProfileScreenView = () => {
                         </View>
 
                         <View style={styles.identityInfo}>
-                            <Text style={styles.profileName} numberOfLines={1}>
-                                {profileName}
-                            </Text>
+                            <View style={styles.nameRow}>
+                                <Text style={styles.profileName} numberOfLines={1}>
+                                    {profileName}
+                                </Text>
+                                <MerchantBlueTick size={16} />
+                            </View>
                             <Text style={styles.phone} numberOfLines={1}>
                                 {profilePhone || '+91 98765 43210'}
                             </Text>
@@ -463,7 +467,7 @@ const ProfileScreenView = () => {
                     >
                         <View style={styles.leagueCardTop}>
                             {leagueBadgeUri ? (
-                                <Image source={{ uri: leagueBadgeUri }} style={styles.leagueCardBadge} />
+                                <Image source={{ uri: leagueBadgeUri }} style={styles.leagueCardBadge} resizeMode="contain" />
                             ) : (
                                 <View style={[styles.leagueCardBadgeFallback, { backgroundColor: leagueCrown.bg }]}>
                                     <MaterialCommunityIcons name={leagueCrown.icon as any} size={16} color={leagueCrown.color} />
@@ -854,7 +858,13 @@ const styles = StyleSheet.create({
         flex: 1,
         gap: 4,
     },
+    nameRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
     profileName: {
+        flexShrink: 1,
         fontSize: 16,
         fontWeight: '800',
         color: '#1B202D',

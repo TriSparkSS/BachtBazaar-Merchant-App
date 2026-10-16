@@ -22,6 +22,8 @@ export type StepValidationContext = {
   editedBannerUri: string;
   customImageUri: string;
   selectedTemplateUri: string;
+  catalogOfferImageUri?: string;
+  isCustomImage?: boolean;
   enforceScratchOfferDateRules?: boolean;
 };
 
@@ -99,6 +101,8 @@ export const validateOfferStep = (ctx: StepValidationContext): OfferFieldErrors 
     editedBannerUri,
     customImageUri,
     selectedTemplateUri,
+    catalogOfferImageUri,
+    isCustomImage,
     enforceScratchOfferDateRules,
   } = ctx;
 
@@ -209,8 +213,16 @@ export const validateOfferStep = (ctx: StepValidationContext): OfferFieldErrors 
     else if (!Number.isFinite(winnersNo) || winnersNo <= 0) {
       errors.winnerLimit = 'Enter a valid number of winners';
     }
-    const thumbnailUri = editedBannerUri || customImageUri || selectedTemplateUri;
-    if (!thumbnailUri) errors.bannerImage = 'Select a template or upload an offer image';
+    const thumbnailUri =
+      editedBannerUri ||
+      customImageUri ||
+      selectedTemplateUri ||
+      (isCustomImage ? '' : catalogOfferImageUri);
+    if (!thumbnailUri) {
+      errors.bannerImage = catalogOfferImageUri
+        ? 'Select a product image or add a camera/gallery photo'
+        : 'Add a camera or gallery photo';
+    }
     return errors;
   }
 
@@ -235,7 +247,7 @@ export const getMissingFieldLabels = (errors: OfferFieldErrors): string[] => {
     startDate: 'Start Date',
     endDate: 'End Date',
     winnerLimit: 'Number of Winners',
-    bannerImage: 'Offer Image / Template',
+    bannerImage: 'Offer Image',
   };
 
   return Object.keys(errors).map((key) => labels[key] || key);

@@ -1,6 +1,7 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
+    InteractionManager,
     Modal,
     Pressable,
     StyleSheet,
@@ -32,7 +33,8 @@ import {
     supportsOnlineRegistryVerification,
 } from '../../../helpers/businessDocVerificationUtils';
 import { appAlert } from '../../../services/dialogService';
-import { validateImageUnderOneMb } from '../../../helpers/fileValidation';
+import { preparePickedFileUnderOneMb } from '../../../helpers/imageCompression';
+import PanDobCalendarField from '../../../components/PanDobCalendarField';
 import {
     clearFieldError,
     formatMissingFieldsAlert,
@@ -85,6 +87,20 @@ const BusinessDocumentationView = () => {
     const showsRegistryVerification = supportsOnlineRegistryVerification(normalizedSelectedDocType);
     const isPanSelected = isBusinessPanDocSelected(normalizedSelectedDocType);
     const lastAutoSubmitRef = useRef('');
+    const draftRef = useRef({
+        selectedDocType,
+        certificateId,
+        uploadedFile,
+        panFullName,
+        panDob,
+    });
+    draftRef.current = {
+        selectedDocType,
+        certificateId,
+        uploadedFile,
+        panFullName,
+        panDob,
+    };
 
     const buildValidationChecks = useCallback(
         (normalizedDocNumber: string, uploadUri: string | null, hasExistingUploadedDoc: boolean) => {
@@ -124,11 +140,17 @@ const BusinessDocumentationView = () => {
 
     useFocusEffect(
         useCallback(() => {
-            if (authToken) {
+            if (authToken && merchantProfileSnapshot?.businessDocuments == null) {
                 void refreshMerchantProfile();
             }
-        }, [authToken, refreshMerchantProfile]),
+        }, [authToken, merchantProfileSnapshot?.businessDocuments, refreshMerchantProfile]),
     );
+
+    useEffect(() => {
+        return () => {
+            void saveBusinessDocumentDraft(draftRef.current);
+        };
+    }, [saveBusinessDocumentDraft]);
 
     const handleSelectDocType = useCallback(
         (option: BusinessDocUiOption) => {
@@ -137,6 +159,7 @@ const BusinessDocumentationView = () => {
             const alreadyOnProfile = isBusinessDocTypeOnProfile(profileBusinessDocuments, option.id);
 
             lastAutoSubmitRef.current = '';
+            setShowDocTypePicker(false);
             setSelectedDocType(title);
             setCertificateId(profileNumber);
             setUploadedFile(null);
@@ -144,15 +167,16 @@ const BusinessDocumentationView = () => {
                 setPanFullName('');
                 setPanDob('');
             }
-            saveBusinessDocumentDraft({
-                selectedDocType: title,
-                certificateId: profileNumber,
-                uploadedFile: null,
-                uploaded: alreadyOnProfile,
-                ...(option.id !== 'pan' ? { panFullName: '', panDob: '' } : {}),
-            });
-            setShowDocTypePicker(false);
             setFieldErrors((prev) => clearFieldError(prev, 'docType'));
+            requestAnimationFrame(() => {
+                void saveBusinessDocumentDraft({
+                    selectedDocType: title,
+                    certificateId: profileNumber,
+                    uploadedFile: null,
+                    uploaded: alreadyOnProfile,
+                    ...(option.id !== 'pan' ? { panFullName: '', panDob: '' } : {}),
+                });
+            });
         },
         [profileBusinessDocuments, saveBusinessDocumentDraft],
     );
@@ -329,13 +353,23 @@ const BusinessDocumentationView = () => {
     );
 
     const handleDetailsReadyForAutoSubmit = useCallback(() => {
+        void saveBusinessDocumentDraft(draftRef.current);
         if (uploadedFile?.uri) {
             void tryAutoSubmitDocument(uploadedFile);
         }
-    }, [tryAutoSubmitDocument, uploadedFile]);
+    }, [saveBusinessDocumentDraft, tryAutoSubmitDocument, uploadedFile]);
 
     const handleContinue = async () => {
         await runVerifyAndSaveDocument(uploadedFile, { showValidationAlert: true });
+    };
+
+    const handleBack = () => {
+        void saveBusinessDocumentDraft(draftRef.current);
+        if (navigation.canGoBack()) {
+            navigation.goBack();
+            return;
+        }
+        navigation.navigate('EditProfile');
     };
 
     const pickDocument = async () => {
@@ -350,17 +384,22 @@ const BusinessDocumentationView = () => {
                 uri: pickedFile.fileCopyUri || pickedFile.uri,
             };
 
-            const imageValidation = validateImageUnderOneMb(normalizedFile);
-            if (!imageValidation.valid) {
-                appAlert('Image too large', imageValidation.message);
-                return;
-            }
-
             setUploadedFile(normalizedFile);
-            saveBusinessDocumentDraft({ uploadedFile: normalizedFile });
             setFieldErrors((prev) => clearFieldError(prev, 'documentFile'));
-            setSubmitStatus('Document selected. Starting verification…');
-            void tryAutoSubmitDocument(normalizedFile);
+            setSubmitStatus('Preparing document…');
+
+            InteractionManager.runAfterInteractions(() => {
+                void (async () => {
+                    const preparedFile = await preparePickedFileUnderOneMb(
+                        normalizedFile,
+                        normalizedFile.name || `business-doc-${Date.now()}.jpg`,
+                    );
+                    setUploadedFile(preparedFile);
+                    void saveBusinessDocumentDraft({ uploadedFile: preparedFile });
+                    setSubmitStatus('Document selected. Starting verification…');
+                    void tryAutoSubmitDocument(preparedFile);
+                })();
+            });
         } catch (err) {
             if (isErrorWithCode(err) && err.code === errorCodes.OPERATION_CANCELED) {
                 // User cancelled the picker
@@ -466,7 +505,6 @@ const BusinessDocumentationView = () => {
                                 value={certificateId}
                                 onChangeText={(value) => {
                                     setCertificateId(value);
-                                    saveBusinessDocumentDraft({ certificateId: value });
                                     if (value.trim()) setFieldErrors((prev) => clearFieldError(prev, 'certificateId'));
                                 }}
                                 onEndEditing={handleDetailsReadyForAutoSubmit}
@@ -485,7 +523,6 @@ const BusinessDocumentationView = () => {
                                         value={panFullName}
                                         onChangeText={(value) => {
                                             setPanFullName(value);
-                                            saveBusinessDocumentDraft({ panFullName: value });
                                             if (value.trim()) setFieldErrors((prev) => clearFieldError(prev, 'panFullName'));
                                         }}
                                         onEndEditing={handleDetailsReadyForAutoSubmit}
@@ -497,21 +534,18 @@ const BusinessDocumentationView = () => {
                                 ) : null}
 
                                 <Text style={styles.inputLabel}>Date of birth</Text>
-                                <View style={[styles.inputContainer, fieldErrors.panDob && styles.inputError]}>
-                                    <MaterialCommunityIcons name="calendar-month-outline" size={22} color={colors.lightGray} />
-                                    <TextInput
-                                        style={styles.input}
-                                        value={panDob}
-                                        onChangeText={(value) => {
-                                            setPanDob(value);
-                                            saveBusinessDocumentDraft({ panDob: value });
-                                            if (isPanDobFormatValid(value)) setFieldErrors((prev) => clearFieldError(prev, 'panDob'));
-                                        }}
-                                        onEndEditing={handleDetailsReadyForAutoSubmit}
-                                        placeholder="YYYY-MM-DD"
-                                        keyboardType="numbers-and-punctuation"
-                                    />
-                                </View>
+                                <PanDobCalendarField
+                                    value={panDob}
+                                    error={Boolean(fieldErrors.panDob)}
+                                    onChange={(value) => {
+                                        setPanDob(value);
+                                        draftRef.current = { ...draftRef.current, panDob: value };
+                                        if (isPanDobFormatValid(value)) {
+                                            setFieldErrors((prev) => clearFieldError(prev, 'panDob'));
+                                        }
+                                    }}
+                                    onClose={handleDetailsReadyForAutoSubmit}
+                                />
                                 {fieldErrors.panDob ? <Text style={styles.fieldErrorText}>{fieldErrors.panDob}</Text> : null}
                             </>
                         )}
@@ -579,7 +613,7 @@ const BusinessDocumentationView = () => {
                     <Modal
                         visible={showDocTypePicker}
                         transparent
-                        animationType="fade"
+                        animationType="none"
                         onRequestClose={() => setShowDocTypePicker(false)}
                     >
                         <Pressable style={styles.modalBackdrop} onPress={() => setShowDocTypePicker(false)}>
@@ -650,7 +684,7 @@ const BusinessDocumentationView = () => {
             ) : null}
 
             <ScreenFooter row>
-                <TouchableOpacity style={styles.draftButton}>
+                <TouchableOpacity style={styles.draftButton} onPress={handleBack} activeOpacity={0.85}>
                     <Text style={styles.draftButtonText}>Back</Text>
                 </TouchableOpacity>
                 <TouchableOpacity 

@@ -276,7 +276,7 @@ const ShopDetailsView = () => {
             ]}
         >
             {image ? (
-                <Image source={{ uri: image }} style={styles.categoryImage} resizeMode="cover" />
+                <Image source={{ uri: image }} style={styles.categoryImage} resizeMode="contain" />
             ) : (
                 <View style={styles.categoryIconFallback}>
                     <MaterialCommunityIcons name={getCategoryFallbackIcon(value)} size={18} color={textColor} />
@@ -371,19 +371,21 @@ const ShopDetailsView = () => {
                                         onPress={() => {
                                             setSelectedCategory(cat.label);
                                             setSelectedCategoryId(cat._id);
-                                            saveShopDraft({
-                                                category: cat.label,
-                                                categoryId: cat._id,
-                                                categoryType: cat.type || '',
-                                                subCategoryId: '',
-                                                subCategory: '',
-                                                subCategoryIds: [],
-                                                subCategories: [],
-                                                subCategoryType: '',
-                                            });
                                             setSelectedSubCategoryIds([]);
                                             setSelectedSubCategories([]);
                                             setFieldErrors((prev) => clearFieldError(prev, 'categoryId'));
+                                            requestAnimationFrame(() => {
+                                                void saveShopDraft({
+                                                    category: cat.label,
+                                                    categoryId: cat._id,
+                                                    categoryType: cat.type || '',
+                                                    subCategoryId: '',
+                                                    subCategory: '',
+                                                    subCategoryIds: [],
+                                                    subCategories: [],
+                                                    subCategoryType: '',
+                                                });
+                                            });
                                         }}
                                     />
                                 ))}
@@ -422,12 +424,14 @@ const ShopDetailsView = () => {
 
                                                     setSelectedSubCategoryIds(nextIds);
                                                     setSelectedSubCategories(nextLabels);
-                                                    saveShopDraft({
-                                                        subCategory: nextLabels[0] || '',
-                                                        subCategoryId: nextIds[0] || '',
-                                                        subCategories: nextLabels,
-                                                        subCategoryIds: nextIds,
-                                                        subCategoryType: sub.type || '',
+                                                    requestAnimationFrame(() => {
+                                                        void saveShopDraft({
+                                                            subCategory: nextLabels[0] || '',
+                                                            subCategoryId: nextIds[0] || '',
+                                                            subCategories: nextLabels,
+                                                            subCategoryIds: nextIds,
+                                                            subCategoryType: sub.type || '',
+                                                        });
                                                     });
                                                 }}
                                             />
@@ -446,14 +450,25 @@ const ShopDetailsView = () => {
                     <View style={[styles.card, fieldErrors.businessAddress && styles.cardError]}>
                         <Text style={styles.cardLabel}>Business Address</Text>
                         <Text style={styles.addressHint}>
-                            Search your area first, then review and edit the auto-filled address fields.
+                            Open the map, we will pin your current location. Search or drag the map to place the pin on your shop, then capture a premise photo from that spot.
                         </Text>
                         <TouchableOpacity
                             style={styles.mapSelectBtn}
-                            onPress={() => navigation.navigate('BusinessAddress')}
+                            onPress={() => navigation.navigate('MapPicker')}
                         >
                             <Feather name="map-pin" size={16} color={colors.primary} />
-                            <Text style={styles.mapSelectText}>Set Business Address</Text>
+                            <Text style={styles.mapSelectText}>
+                                {isShopBusinessAddressComplete({
+                                    address: shopAddress || shopDraft.address,
+                                    address1: shopAddress1 || shopDraft.address1,
+                                    area: shopDraft.area,
+                                    city: city || shopDraft.city,
+                                    latitude: selectedCoordinates?.latitude ?? shopDraft.latitude,
+                                    longitude: selectedCoordinates?.longitude ?? shopDraft.longitude,
+                                })
+                                    ? 'Change location on map'
+                                    : 'Set Business Address'}
+                            </Text>
                         </TouchableOpacity>
 
                         {isShopBusinessAddressComplete({
@@ -478,6 +493,14 @@ const ShopDetailsView = () => {
                                 <Text style={styles.addressSummaryMeta}>
                                     {[city, shopDraft.state, shopDraft.pincode].filter(Boolean).join(' · ')}
                                 </Text>
+                                <TouchableOpacity
+                                    style={styles.photoCta}
+                                    onPress={() => navigation.navigate('StoreFrontPhoto')}
+                                    activeOpacity={0.85}
+                                >
+                                    <MaterialCommunityIcons name="camera-outline" size={16} color={colors.primaryDark} />
+                                    <Text style={styles.photoCtaText}>Upload business premise photo</Text>
+                                </TouchableOpacity>
                             </View>
                         ) : (
                             <Text style={[styles.addressEmpty, fieldErrors.businessAddress && styles.fieldErrorText]}>
@@ -838,6 +861,19 @@ const styles = StyleSheet.create({
     addressSummaryTitle: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
     addressSummaryLine: { fontSize: 13, color: '#475569', lineHeight: 18 },
     addressSummaryMeta: { fontSize: 12, color: '#64748B', marginTop: 4, fontWeight: '600' },
+    photoCta: {
+        marginTop: 10,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        backgroundColor: '#EFF6FF',
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: '#BFDBFE',
+        paddingVertical: 10,
+        paddingHorizontal: 10,
+    },
+    photoCtaText: { fontSize: 13, fontWeight: '800', color: '#1D4ED8' },
     addressEmpty: { fontSize: 13, color: '#94A3B8', fontStyle: 'italic' },
     coordinatesText: {
         marginTop: 10,

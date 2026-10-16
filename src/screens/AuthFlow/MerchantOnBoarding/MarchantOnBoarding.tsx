@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
+    InteractionManager,
     StyleSheet,
     Text,
     View,
@@ -25,7 +26,8 @@ import { verifyBusinessDocumentWithRegistry } from '../../../services/businessDo
 import { isPanDobFormatValid } from '../../../helpers/businessDocVerificationUtils';
 import { useAppContext } from '../../../context/AppContext';
 import { appAlert } from '../../../services/dialogService';
-import { validateImageUnderOneMb } from '../../../helpers/fileValidation';
+import { preparePickedFileUnderOneMb } from '../../../helpers/imageCompression';
+import PanDobCalendarField from '../../../components/PanDobCalendarField';
 import {
     clearFieldError,
     formatMissingFieldsAlert,
@@ -51,6 +53,20 @@ const MarchantOnBoarding = () => {
     const normalizedDraftNumber = (personalDocumentDraft.documentNumber || '').trim();
     const normalizedCurrentNumber = documentNumber.trim();
     const lastAutoSubmitRef = useRef('');
+    const personalDraftRef = useRef({
+        documentType,
+        documentNumber,
+        panName,
+        dob,
+        documentFile: selectedFile,
+    });
+    personalDraftRef.current = {
+        documentType,
+        documentNumber,
+        panName,
+        dob,
+        documentFile: selectedFile,
+    };
 
     const personalFromProfile = merchantProfileSnapshot?.personalDocuments;
 
@@ -87,6 +103,12 @@ const MarchantOnBoarding = () => {
         personalDocumentDraft.uploaded,
         merchant?.name,
     ]);
+
+    useEffect(() => {
+        return () => {
+            void savePersonalDocumentDraft(personalDraftRef.current);
+        };
+    }, [savePersonalDocumentDraft]);
 
     const hasExistingUploadedDoc = Boolean(
         personalDocumentDraft.uploaded &&
@@ -247,13 +269,23 @@ const MarchantOnBoarding = () => {
     );
 
     const handleDetailsReadyForAutoSubmit = useCallback(() => {
+        void savePersonalDocumentDraft(personalDraftRef.current);
         if (selectedFile?.uri) {
             void tryAutoSubmitDocument(selectedFile);
         }
-    }, [selectedFile, tryAutoSubmitDocument]);
+    }, [savePersonalDocumentDraft, selectedFile, tryAutoSubmitDocument]);
 
     const handleContinue = async () => {
         await runVerifyAndSaveDocument(selectedFile, { showValidationAlert: true });
+    };
+
+    const handleBack = () => {
+        void savePersonalDocumentDraft(personalDraftRef.current);
+        if (navigation.canGoBack()) {
+            navigation.goBack();
+            return;
+        }
+        navigation.navigate('Login');
     };
 
     const pickDocument = async () => {
@@ -269,17 +301,22 @@ const MarchantOnBoarding = () => {
                 uri: pickedFile.fileCopyUri || pickedFile.uri,
             };
 
-            const imageValidation = validateImageUnderOneMb(normalizedFile);
-            if (!imageValidation.valid) {
-                appAlert('Image too large', imageValidation.message);
-                return;
-            }
-
             setSelectedFile(normalizedFile);
-            savePersonalDocumentDraft({ documentFile: normalizedFile });
             setFieldErrors((prev) => clearFieldError(prev, 'documentFile'));
-            setSubmitStatus('Document selected. Saving when details are complete…');
-            void tryAutoSubmitDocument(normalizedFile);
+            setSubmitStatus('Preparing document…');
+
+            InteractionManager.runAfterInteractions(() => {
+                void (async () => {
+                    const preparedFile = await preparePickedFileUnderOneMb(
+                        normalizedFile,
+                        normalizedFile.name || `personal-doc-${Date.now()}.jpg`,
+                    );
+                    setSelectedFile(preparedFile);
+                    void savePersonalDocumentDraft({ documentFile: preparedFile });
+                    setSubmitStatus('Document selected. Saving when details are complete…');
+                    void tryAutoSubmitDocument(preparedFile);
+                })();
+            });
         } catch (err) {
             if (isErrorWithCode(err) && err.code === errorCodes.OPERATION_CANCELED) {
                 // User cancelled the picker
@@ -340,7 +377,9 @@ const MarchantOnBoarding = () => {
                                 ]}
                                 onPress={() => {
                                     setDocumentType('Aadhaar');
-                                    savePersonalDocumentDraft({ documentType: 'Aadhaar' });
+                                    requestAnimationFrame(() => {
+                                        void savePersonalDocumentDraft({ documentType: 'Aadhaar' });
+                                    });
                                 }}
                             >
                                 <MaterialCommunityIcons
@@ -361,7 +400,9 @@ const MarchantOnBoarding = () => {
                                 ]}
                                 onPress={() => {
                                     setDocumentType('PAN');
-                                    savePersonalDocumentDraft({ documentType: 'PAN' });
+                                    requestAnimationFrame(() => {
+                                        void savePersonalDocumentDraft({ documentType: 'PAN' });
+                                    });
                                 }}
                             >
                                 <MaterialCommunityIcons
@@ -386,7 +427,6 @@ const MarchantOnBoarding = () => {
                                 value={documentNumber}
                                 onChangeText={(value) => {
                                     setDocumentNumber(value);
-                                    savePersonalDocumentDraft({ documentNumber: value });
                                     if (value.trim()) setFieldErrors((prev) => clearFieldError(prev, 'documentNumber'));
                                 }}
                                 onEndEditing={handleDetailsReadyForAutoSubmit}
@@ -408,7 +448,6 @@ const MarchantOnBoarding = () => {
                                         value={panName}
                                         onChangeText={(value) => {
                                             setPanName(value);
-                                            savePersonalDocumentDraft({ panName: value });
                                             if (value.trim()) setFieldErrors((prev) => clearFieldError(prev, 'panName'));
                                         }}
                                         onEndEditing={handleDetailsReadyForAutoSubmit}
@@ -417,21 +456,18 @@ const MarchantOnBoarding = () => {
                                 {fieldErrors.panName ? <Text style={styles.fieldErrorText}>{fieldErrors.panName}</Text> : null}
 
                                 <Text style={styles.inputLabel}>Date of Birth</Text>
-                                <View style={[styles.inputContainer, fieldErrors.dob && styles.inputError]}>
-                                    <MaterialCommunityIcons name="calendar-month-outline" size={22} color={colors.lightGray} />
-                                    <TextInput
-                                        style={styles.input}
-                                        placeholder="YYYY-MM-DD"
-                                        placeholderTextColor={colors.lighterGray}
-                                        value={dob}
-                                        onChangeText={(value) => {
-                                            setDob(value);
-                                            savePersonalDocumentDraft({ dob: value });
-                                            if (value.trim()) setFieldErrors((prev) => clearFieldError(prev, 'dob'));
-                                        }}
-                                        onEndEditing={handleDetailsReadyForAutoSubmit}
-                                    />
-                                </View>
+                                <PanDobCalendarField
+                                    value={dob}
+                                    error={Boolean(fieldErrors.dob)}
+                                    onChange={(value) => {
+                                        setDob(value);
+                                        personalDraftRef.current = { ...personalDraftRef.current, dob: value };
+                                        if (isPanDobFormatValid(value)) {
+                                            setFieldErrors((prev) => clearFieldError(prev, 'dob'));
+                                        }
+                                    }}
+                                    onClose={handleDetailsReadyForAutoSubmit}
+                                />
                                 {fieldErrors.dob ? <Text style={styles.fieldErrorText}>{fieldErrors.dob}</Text> : null}
                             </>
                         )}
@@ -443,7 +479,7 @@ const MarchantOnBoarding = () => {
                                     uri={selectedFile?.uri || existingDocumentPreviewUri}
                                     style={styles.uploadPreview}
                                     containerStyle={styles.uploadPreviewWrap}
-                                    resizeMode="cover"
+                                    resizeMode="contain"
                                 />
                             ) : (
                             <View style={styles.uploadIconContainer}>
@@ -480,7 +516,7 @@ const MarchantOnBoarding = () => {
             ) : null}
 
             <ScreenFooter row>
-                <TouchableOpacity style={styles.draftButton}>
+                <TouchableOpacity style={styles.draftButton} onPress={handleBack} activeOpacity={0.85}>
                     <Text style={styles.draftButtonText}>Back</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.continueButton} onPress={handleContinue} disabled={isSubmitting}>

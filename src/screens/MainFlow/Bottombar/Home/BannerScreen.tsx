@@ -32,7 +32,11 @@ import {
 } from '../../../../services/merchantApi';
 import { canToggleOfferPause, isOfferPaused } from './bannerFlow/bannerFlowUtils';
 import { formatOfferDiscountShort } from '../../../../helpers/offerDiscountDisplay';
-import { getOfferThumbnailDisplayUri } from '../../../../helpers/offerMediaUtils';
+import {
+  formatOfferApprovalStatus,
+  getOfferApprovalBadgeColors,
+  getOfferThumbnailDisplayUri,
+} from '../../../../helpers/offerMediaUtils';
 
 const resolveOfferTypeLabel = (offerType: MerchantOffer['offer_type_id']) => {
   if (!offerType) return 'Offer';
@@ -281,7 +285,7 @@ const BannerScreen = () => {
             const cardContent = (
               <>
                 {thumbnailUri ? (
-                  <DisplayableImage uri={thumbnailUri} style={styles.bannerImage} resizeMode="cover" />
+                  <DisplayableImage uri={thumbnailUri} style={styles.bannerImage} resizeMode="contain" />
                 ) : (
                   <View style={[styles.bannerImage, styles.bannerPlaceholder]}>
                     <MaterialCommunityIcons name="image-outline" size={32} color="#94A3B8" />
@@ -301,6 +305,25 @@ const BannerScreen = () => {
                     ) : offerPaused ? (
                       <View style={styles.pausedBadge}>
                         <Text style={styles.pausedBadgeText}>PAUSED</Text>
+                      </View>
+                    ) : formatOfferApprovalStatus(item.approval_status) ? (
+                      <View
+                        style={[
+                          styles.approvalBadge,
+                          {
+                            backgroundColor: getOfferApprovalBadgeColors(item.approval_status).bg,
+                            borderColor: getOfferApprovalBadgeColors(item.approval_status).border,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.approvalBadgeText,
+                            { color: getOfferApprovalBadgeColors(item.approval_status).color },
+                          ]}
+                        >
+                          {formatOfferApprovalStatus(item.approval_status)}
+                        </Text>
                       </View>
                     ) : null}
                   </View>
@@ -615,6 +638,17 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '800',
     letterSpacing: 0.4,
+  },
+  approvalBadge: {
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderWidth: 1,
+  },
+  approvalBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.3,
   },
   pauseToggleListBtn: {
     flex: 1,

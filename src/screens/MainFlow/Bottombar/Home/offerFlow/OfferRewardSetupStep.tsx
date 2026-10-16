@@ -315,7 +315,7 @@ const OfferRewardSetupStep = ({
                       {selected ? <View style={[styles.radioInner, { backgroundColor: theme.accent }]} /> : null}
                     </View>
                     {iconUri ? (
-                      <Image source={{ uri: iconUri }} style={styles.subtypeThumb} />
+                      <Image source={{ uri: iconUri }} style={styles.subtypeThumb} resizeMode="contain" />
                     ) : (
                       <View style={styles.subtypeThumbFallback}>
                         <MaterialCommunityIcons name="shape-outline" size={18} color="#64748B" />
@@ -460,6 +460,7 @@ const OfferRewardSetupStep = ({
               <Image
                 source={{ uri: getItemThumbnailUri(selectedItem as any, resolveAssetUrl) }}
                 style={styles.itemImage}
+                resizeMode="contain"
               />
             ) : (
               <View style={styles.itemImageFallback}>
@@ -666,7 +667,7 @@ const OfferRewardSetupStep = ({
     <View style={styles.gap12}>
       <View style={[styles.summaryCard, { backgroundColor: theme.soft, borderColor: theme.border }]}>
         {resolveAssetUrl((selectedRewardType as any)?.icon) ? (
-          <Image source={{ uri: resolveAssetUrl((selectedRewardType as any)?.icon) }} style={styles.summaryIcon} />
+          <Image source={{ uri: resolveAssetUrl((selectedRewardType as any)?.icon) }} style={styles.summaryIcon} resizeMode="contain" />
         ) : (
           <View style={[styles.summaryIconFallback, { backgroundColor: theme.accent }]}>
             <MaterialCommunityIcons

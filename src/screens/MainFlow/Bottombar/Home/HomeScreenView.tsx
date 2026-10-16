@@ -32,7 +32,7 @@ import { formatCoins } from '../../../../helpers/coinUtils';
 import { fetchQuestDashboardRequest, QuestDashboardItem } from '../../../../services/questApi';
 import { fetchMerchantGoalsRequest, MerchantGoal } from '../../../../services/goalApi';
 import { fetchCalendarAvailableDatesRequest, fetchCategoriesRequest, fetchMerchantAnalyticsRequest, fetchMerchantOffersRequest, fetchMerchantSlotStatusRequest, MerchantAnalyticsSummary, MerchantSlotStatusResponse } from '../../../../services/merchantApi';
-import { ANALYTICS_PERIOD_DAYS, formatMetricCount } from '../../../../helpers/analytics';
+import { formatMetricCount, getAnalyticsPeriodDays } from '../../../../helpers/analytics';
 import {
     buildCalendarOfferMaps,
     getCalendarSlotAlertMessage,
@@ -51,6 +51,7 @@ import type { QuickActionId } from '../../../../helpers/quickActionsStorage';
 import { loadHomeDashboardCache, mergeHomeDashboardCache } from '../../../../helpers/homeDataCache';
 import { MetricsGridSkeleton, ProgressRewardsSkeleton, WalletChipSkeleton } from './components/HomeSkeletons';
 import StoreStatusBar from './components/StoreStatusBar';
+import HomeSideDrawer from './components/HomeSideDrawer';
 
 const { width, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const CARD_WIDTH = (width - 48) / 2;
@@ -68,7 +69,7 @@ const METRICS_PERIODS: MetricsPeriod[] = ['Today', 'Weekly', 'Monthly', 'Yearly'
 const METRIC_ITEMS = [
     {
         key: 'totalViewers' as const,
-        name: 'Total Views',
+        name: 'Store View',
         bg: '#DDF5E8',
         icon: 'eye-outline',
         iconBg: '#FFFFFF',
@@ -76,7 +77,7 @@ const METRIC_ITEMS = [
     },
     {
         key: 'offerClicks' as const,
-        name: 'Offer Clicks',
+        name: 'Offer View',
         bg: '#EAE4FF',
         icon: 'cursor-default-click-outline',
         iconBg: '#FFFFFF',
@@ -85,7 +86,7 @@ const METRIC_ITEMS = [
     },
     {
         key: 'redeems' as const,
-        name: 'Redeems',
+        name: 'Redeem',
         bg: '#DCEEFF',
         icon: 'ticket-confirmation-outline',
         iconBg: '#FFFFFF',
@@ -93,7 +94,7 @@ const METRIC_ITEMS = [
     },
     {
         key: 'footfall' as const,
-        name: 'Store Footfall',
+        name: 'Footfall',
         bg: '#FFE8D6',
         icon: 'store-check-outline',
         iconBg: '#FFFFFF',
@@ -154,6 +155,7 @@ const HomeScreenView = () => {
     const bottomScrollPadding = useBottomTabScrollPadding();
     const isHomeTabActive = useBottomTabActive('HomeScreen');
     const [isTourVisible, setIsTourVisible] = useState(false);
+    const [isSideDrawerOpen, setIsSideDrawerOpen] = useState(false);
     const [tourStepIndex, setTourStepIndex] = useState(0);
     const merchantUserId = String(merchant?._id || '');
     const {
@@ -485,7 +487,7 @@ const HomeScreenView = () => {
         const shouldShowLoading = !silent && analyticsSummaryRef.current === null;
         try {
             if (shouldShowLoading) setIsAnalyticsLoading(true);
-            const days = ANALYTICS_PERIOD_DAYS[metricsPeriod];
+            const days = getAnalyticsPeriodDays(metricsPeriod);
             const response = await fetchMerchantAnalyticsRequest(authToken, days);
             const summary = response.summary || null;
             setAnalyticsSummary(summary);
@@ -957,6 +959,13 @@ const HomeScreenView = () => {
         <View style={styles.container}>
             <View style={styles.header}>
                 <View style={styles.logoRow}>
+                    <TouchableOpacity
+                        style={styles.hdrIconBtn}
+                        activeOpacity={0.7}
+                        onPress={() => setIsSideDrawerOpen(true)}
+                    >
+                        <MaterialCommunityIcons name="menu" size={20} color={colors.primaryDark} />
+                    </TouchableOpacity>
                     <Text style={styles.logoText}>BachatBazaar</Text>
                     <View style={styles.proBadge}>
                         <Text style={styles.proText}>PRO</Text>
@@ -1186,6 +1195,8 @@ const HomeScreenView = () => {
                     onDismiss={dismissRequest}
                 />
             ) : null}
+
+            <HomeSideDrawer visible={isSideDrawerOpen} onClose={() => setIsSideDrawerOpen(false)} />
         </View>
     );
 };

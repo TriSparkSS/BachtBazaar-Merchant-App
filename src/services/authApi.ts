@@ -5,6 +5,7 @@ export type Merchant = {
   _id: string;
   phone: string;
   isVerified: boolean;
+  isBlueTickEnabled?: boolean;
   isBlocked?: boolean;
   status?: string;
   role?: string;

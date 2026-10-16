@@ -31,7 +31,11 @@ import { ActiveOffersSkeleton } from './HomeSkeletons';
 import MyPersonalGoalsSection from './MyPersonalGoalsSection';
 import { MerchantGoal } from '../../../../../services/goalApi';
 import DisplayableImage from '../../../../../components/DisplayableImage';
-import { getOfferThumbnailDisplayUri } from '../../../../../helpers/offerMediaUtils';
+import {
+    formatOfferApprovalStatus,
+    getOfferApprovalBadgeColors,
+    getOfferThumbnailDisplayUri,
+} from '../../../../../helpers/offerMediaUtils';
 
 const { width } = Dimensions.get('window');
 const MAX_ACTIVE_OFFERS = 5;
@@ -316,7 +320,7 @@ const HomeTasks = ({
                             <View key={offer._id} style={styles.offerCard}>
                                 <TouchableOpacity activeOpacity={0.9} onPress={() => openOfferDetail(offer)}>
                                     {thumbnailUri ? (
-                                        <DisplayableImage uri={thumbnailUri} style={styles.offerImg} resizeMode="cover" />
+                                        <DisplayableImage uri={thumbnailUri} style={styles.offerImg} resizeMode="contain" />
                                     ) : (
                                         <View style={[styles.offerImg, styles.offerImgPlaceholder]}>
                                             <MaterialCommunityIcons name="image-outline" size={24} color="#94A3B8" />
@@ -330,6 +334,24 @@ const HomeTasks = ({
                                             {offerPaused ? (
                                                 <View style={styles.pausedPill}>
                                                     <Text style={styles.pausedPillText}>PAUSED</Text>
+                                                </View>
+                                            ) : formatOfferApprovalStatus(offer.approval_status) ? (
+                                                <View
+                                                    style={[
+                                                        styles.approvalPill,
+                                                        {
+                                                            backgroundColor: getOfferApprovalBadgeColors(offer.approval_status).bg,
+                                                        },
+                                                    ]}
+                                                >
+                                                    <Text
+                                                        style={[
+                                                            styles.approvalPillText,
+                                                            { color: getOfferApprovalBadgeColors(offer.approval_status).color },
+                                                        ]}
+                                                    >
+                                                        {formatOfferApprovalStatus(offer.approval_status)}
+                                                    </Text>
                                                 </View>
                                             ) : null}
                                         </View>
@@ -573,6 +595,15 @@ const styles = StyleSheet.create({
         fontSize: 9,
         fontWeight: '800',
         color: '#B45309',
+    },
+    approvalPill: {
+        borderRadius: 6,
+        paddingHorizontal: 6,
+        paddingVertical: 2,
+    },
+    approvalPillText: {
+        fontSize: 9,
+        fontWeight: '800',
     },
     offerEnds: {
         fontSize: 11,

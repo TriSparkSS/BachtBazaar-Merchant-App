@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
     ActivityIndicator,
+    Modal,
     Platform,
+    Pressable,
     StyleSheet,
     Text,
     View,
@@ -12,6 +14,7 @@ import {
     ScrollView,
     Dimensions,
 } from 'react-native';
+import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import ScreenSafeArea from '../../../components/ScreenSafeArea';
 import DisplayableImage from '../../../components/DisplayableImage';
 import BrandingMediaPreview from '../../../components/BrandingMediaPreview';
@@ -29,7 +32,7 @@ import { useAppContext } from '../../../context/AppContext';
 import { asLocalUploadImageFile } from '../../../services/apiClient';
 import { fetchShopHoursRequest, ShopOpeningHours, updateMerchantShopRequest, updateShopHoursRequest } from '../../../services/merchantApi';
 import { appAlert } from '../../../services/dialogService';
-import { validateImageUnderOneMb } from '../../../helpers/fileValidation';
+import { preparePickedFileUnderOneMb } from '../../../helpers/imageCompression';
 import {
     clearFieldError,
     formatMissingFieldsAlert,
@@ -37,6 +40,7 @@ import {
     validateFieldChecks,
 } from '../../../helpers/formValidationUtils';
 import { isShopBusinessAddressComplete } from '../../../helpers/addressUtils';
+import { dateToApiTime, timeStringToDate } from '../../../helpers/deliveryTimeUtils';
 
 const { width } = Dimensions.get('window');
 
@@ -119,6 +123,8 @@ const FinalizingDetailsView = () => {
     const [loadingHours, setLoadingHours] = useState(false);
     const [isEditingHours, setIsEditingHours] = useState(false);
     const [isSavingHours, setIsSavingHours] = useState(false);
+    const [hoursTimePicker, setHoursTimePicker] = useState<{ day: DayKey; field: 'open' | 'close' } | null>(null);
+    const [hoursPickerDraft, setHoursPickerDraft] = useState(() => timeStringToDate('09:00'));
     const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
     const [showValidationBanner, setShowValidationBanner] = useState(false);
     const hasExistingLogo = Boolean(storeBrandingDraft.logoUploaded);
@@ -232,13 +238,12 @@ const FinalizingDetailsView = () => {
             const [file] = await pick({ type: [types.images], copyTo: 'cachesDirectory' });
             const pickedFile: any = file;
             const normalizedFile = { ...pickedFile, uri: pickedFile.fileCopyUri || pickedFile.uri };
-            const imageValidation = validateImageUnderOneMb(normalizedFile);
-            if (!imageValidation.valid) {
-                appAlert('Image too large', imageValidation.message);
-                return;
-            }
-            setLogo(normalizedFile);
-            saveStoreBrandingDraft({ logo: normalizedFile });
+            const preparedFile = await preparePickedFileUnderOneMb(
+                normalizedFile,
+                normalizedFile.name || `shop-logo-${Date.now()}.jpg`,
+            );
+            setLogo(preparedFile);
+            saveStoreBrandingDraft({ logo: preparedFile });
             setFieldErrors((prev) => clearFieldError(prev, 'logo'));
         } catch (err) {
             if (isErrorWithCode(err) && err.code === errorCodes.OPERATION_CANCELED) {
@@ -254,13 +259,12 @@ const FinalizingDetailsView = () => {
             const [file] = await pick({ type: [types.images], copyTo: 'cachesDirectory' });
             const pickedFile: any = file;
             const normalizedFile = { ...pickedFile, uri: pickedFile.fileCopyUri || pickedFile.uri };
-            const imageValidation = validateImageUnderOneMb(normalizedFile);
-            if (!imageValidation.valid) {
-                appAlert('Image too large', imageValidation.message);
-                return;
-            }
-            setBanner(normalizedFile);
-            saveStoreBrandingDraft({ banner: normalizedFile });
+            const preparedFile = await preparePickedFileUnderOneMb(
+                normalizedFile,
+                normalizedFile.name || `shop-banner-${Date.now()}.jpg`,
+            );
+            setBanner(preparedFile);
+            saveStoreBrandingDraft({ banner: preparedFile });
             setFieldErrors((prev) => clearFieldError(prev, 'banner'));
         } catch (err) {
             if (isErrorWithCode(err) && err.code === errorCodes.OPERATION_CANCELED) {
@@ -366,6 +370,47 @@ const FinalizingDetailsView = () => {
         }
     };
 
+    const closeHoursTimePicker = () => {
+        setHoursTimePicker(null);
+    };
+
+    const openHoursTimePicker = (dayKey: DayKey, field: 'open' | 'close') => {
+        const current =
+            openingHours[dayKey][field] || (field === 'close' ? '21:00' : '09:00');
+        setHoursPickerDraft(timeStringToDate(current));
+        setHoursTimePicker({ day: dayKey, field });
+    };
+
+    const applyHoursPickedTime = (date: Date) => {
+        if (!hoursTimePicker) {
+            return;
+        }
+        const nextValue = dateToApiTime(date);
+        setOpeningHours((prev) => ({
+            ...prev,
+            [hoursTimePicker.day]: {
+                ...prev[hoursTimePicker.day],
+                [hoursTimePicker.field]: nextValue,
+            },
+        }));
+        closeHoursTimePicker();
+    };
+
+    const handleHoursAndroidPickerChange = (event: DateTimePickerEvent, date?: Date) => {
+        if (event.type === 'dismissed') {
+            closeHoursTimePicker();
+            return;
+        }
+        if (event.type === 'set' && date) {
+            applyHoursPickedTime(date);
+            return;
+        }
+        closeHoursTimePicker();
+    };
+
+    const hoursPickerTitle =
+        hoursTimePicker?.field === 'close' ? 'Select closing time' : 'Select opening time';
+
     const OpeningHoursRow = ({ dayKey, day }: { dayKey: DayKey; day: string }) => (
         <View style={styles.hoursRow}>
             <Text style={styles.hoursDay}>{day}</Text>
@@ -391,18 +436,15 @@ const FinalizingDetailsView = () => {
             </TouchableOpacity>
 
             {isEditingHours && !openingHours[dayKey].isClosed ? (
-                <TextInput
-                    value={openingHours[dayKey].open || ''}
-                    onChangeText={(value) =>
-                        setOpeningHours((prev) => ({
-                            ...prev,
-                            [dayKey]: { ...prev[dayKey], open: value.replace(/[^\d:]/g, '').slice(0, 5) },
-                        }))
-                    }
-                    placeholder="09:00"
-                    keyboardType="numbers-and-punctuation"
+                <TouchableOpacity
                     style={styles.hoursTimeInput}
-                />
+                    activeOpacity={0.85}
+                    onPress={() => openHoursTimePicker(dayKey, 'open')}
+                >
+                    <Text style={styles.hoursTimeInputText} numberOfLines={1}>
+                        {formatDisplayTime(openingHours[dayKey].open)}
+                    </Text>
+                </TouchableOpacity>
             ) : (
                 <Text style={styles.hoursTime}>
                     {openingHours[dayKey].isClosed ? '—' : formatDisplayTime(openingHours[dayKey].open)}
@@ -410,18 +452,15 @@ const FinalizingDetailsView = () => {
             )}
 
             {isEditingHours && !openingHours[dayKey].isClosed ? (
-                <TextInput
-                    value={openingHours[dayKey].close || ''}
-                    onChangeText={(value) =>
-                        setOpeningHours((prev) => ({
-                            ...prev,
-                            [dayKey]: { ...prev[dayKey], close: value.replace(/[^\d:]/g, '').slice(0, 5) },
-                        }))
-                    }
-                    placeholder="21:00"
-                    keyboardType="numbers-and-punctuation"
+                <TouchableOpacity
                     style={styles.hoursTimeInput}
-                />
+                    activeOpacity={0.85}
+                    onPress={() => openHoursTimePicker(dayKey, 'close')}
+                >
+                    <Text style={styles.hoursTimeInputText} numberOfLines={1}>
+                        {formatDisplayTime(openingHours[dayKey].close)}
+                    </Text>
+                </TouchableOpacity>
             ) : (
                 <Text style={styles.hoursTime}>
                     {openingHours[dayKey].isClosed ? '—' : formatDisplayTime(openingHours[dayKey].close)}
@@ -498,11 +537,12 @@ const FinalizingDetailsView = () => {
                         <View style={styles.logoContainer}>
                             <View style={styles.logoCircle}>
                                 {logo?.uri ? (
-                                    <DisplayableImage uri={toAbsoluteMediaUrl(logo.uri)} style={styles.logoImage} resizeMode="cover" />
+                                    <DisplayableImage uri={toAbsoluteMediaUrl(logo.uri)} style={styles.logoImage} resizeMode="contain" />
                                 ) : (
                                     <Image 
                                         source={{ uri: 'https://cdn-icons-png.flaticon.com/512/3135/3135715.png' }} 
                                         style={styles.logoImage} 
+                                        resizeMode="contain"
                                     />
                                 )}
                             </View>
@@ -598,6 +638,7 @@ const FinalizingDetailsView = () => {
                             <Image 
                                 source={{ uri: 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?w=100' }} 
                                 style={styles.guidelineImg} 
+                                resizeMode="contain"
                             />
                             <MaterialCommunityIcons name="checkbox-marked" size={20} color="#10B981" />
                             <View>
@@ -609,6 +650,7 @@ const FinalizingDetailsView = () => {
                             <Image 
                                 source={{ uri: 'https://images.unsplash.com/photo-1472851294608-062f824d29cc?w=100' }} 
                                 style={styles.guidelineImg} 
+                                resizeMode="contain"
                             />
                             <MaterialCommunityIcons name="checkbox-marked" size={20} color="#10B981" />
                             <View>
@@ -624,6 +666,7 @@ const FinalizingDetailsView = () => {
                                     <Image 
                                         source={{ uri: 'https://images.unsplash.com/photo-1567401893414-76b7b1e5a7a5?w=200' }} 
                                         style={styles.compareImg} 
+                                        resizeMode="contain"
                                     />
                                     <View style={[styles.compareBadge, { backgroundColor: '#EF4444' }]}>
                                         <Feather name="x" size={12} color="white" />
@@ -639,6 +682,7 @@ const FinalizingDetailsView = () => {
                                     <Image 
                                         source={{ uri: 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?w=200' }} 
                                         style={styles.compareImg} 
+                                        resizeMode="contain"
                                     />
                                     <View style={[styles.compareBadge, { backgroundColor: '#10B981' }]}>
                                         <Feather name="check" size={12} color="white" />
@@ -667,7 +711,6 @@ const FinalizingDetailsView = () => {
                                 value={description}
                                 onChangeText={(value) => {
                                     setDescription(value);
-                                    saveStoreBrandingDraft({ description: value });
                                     if (value.trim()) {
                                         setFieldErrors((prev) => clearFieldError(prev, 'description'));
                                     }
@@ -749,6 +792,50 @@ const FinalizingDetailsView = () => {
                 </TouchableOpacity>
                 <Text style={styles.termsText}>By finishing, you agree to our Merchant Terms of Service</Text>
             </ScreenFooter>
+
+            {Platform.OS === 'android' && hoursTimePicker ? (
+                <DateTimePicker
+                    value={hoursPickerDraft}
+                    mode="time"
+                    is24Hour
+                    display="default"
+                    onChange={handleHoursAndroidPickerChange}
+                />
+            ) : null}
+
+            {Platform.OS === 'ios' ? (
+                <Modal
+                    visible={Boolean(hoursTimePicker)}
+                    transparent
+                    animationType="slide"
+                    onRequestClose={closeHoursTimePicker}
+                >
+                    <Pressable style={styles.hoursPickerBackdrop} onPress={closeHoursTimePicker} />
+                    <View style={styles.hoursPickerSheet}>
+                        <View style={styles.hoursPickerHeader}>
+                            <TouchableOpacity onPress={closeHoursTimePicker} hitSlop={12}>
+                                <Text style={styles.hoursPickerActionMuted}>Cancel</Text>
+                            </TouchableOpacity>
+                            <Text style={styles.hoursPickerTitle}>{hoursPickerTitle}</Text>
+                            <TouchableOpacity onPress={() => applyHoursPickedTime(hoursPickerDraft)} hitSlop={12}>
+                                <Text style={styles.hoursPickerAction}>Done</Text>
+                            </TouchableOpacity>
+                        </View>
+                        <DateTimePicker
+                            value={hoursPickerDraft}
+                            mode="time"
+                            is24Hour
+                            display="spinner"
+                            themeVariant="light"
+                            onChange={(_event, date) => {
+                                if (date) {
+                                    setHoursPickerDraft(date);
+                                }
+                            }}
+                        />
+                    </View>
+                </Modal>
+            ) : null}
         </ScreenSafeArea>
     );
 };
@@ -1116,15 +1203,54 @@ const styles = StyleSheet.create({
     },
     hoursTimeInput: {
         width: '25%',
-        fontSize: 11,
-        color: colors.darkGray,
-        textAlign: 'center',
         backgroundColor: colors.white,
         borderWidth: 1,
         borderColor: '#E2E8F0',
         borderRadius: 8,
-        paddingVertical: 6,
-        paddingHorizontal: 4,
+        paddingVertical: 8,
+        paddingHorizontal: 6,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    hoursTimeInputText: {
+        fontSize: 11,
+        fontWeight: '700',
+        color: colors.darkGray,
+        textAlign: 'center',
+    },
+    hoursPickerBackdrop: {
+        flex: 1,
+        backgroundColor: 'rgba(15, 23, 42, 0.35)',
+    },
+    hoursPickerSheet: {
+        backgroundColor: colors.white,
+        paddingBottom: 24,
+        borderTopLeftRadius: 18,
+        borderTopRightRadius: 18,
+    },
+    hoursPickerHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        borderBottomWidth: 1,
+        borderBottomColor: '#E2E8F0',
+    },
+    hoursPickerTitle: {
+        fontSize: 14,
+        fontWeight: '800',
+        color: '#1B202D',
+    },
+    hoursPickerAction: {
+        fontSize: 14,
+        fontWeight: '800',
+        color: colors.primary,
+    },
+    hoursPickerActionMuted: {
+        fontSize: 14,
+        fontWeight: '700',
+        color: '#64748B',
     },
     hoursLoading: {
         paddingVertical: 16,

@@ -9,6 +9,7 @@ import com.facebook.react.ReactNativeApplicationEntryPoint.loadReactNative
 import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
 import com.facebook.react.modules.systeminfo.AndroidInfoHelpers
 import com.bachatbazaarseller.location.BachatDeviceLocationPackage
+import com.bachatbazaarseller.share.BachatSharePackage
 import com.bachatbazaarseller.voice.BachatVoiceRecorderPackage
 
 class MainApplication : Application(), ReactApplication {
@@ -20,6 +21,7 @@ class MainApplication : Application(), ReactApplication {
         PackageList(this).packages.apply {
           add(BachatDeviceLocationPackage())
           add(BachatVoiceRecorderPackage())
+          add(BachatSharePackage())
         },
     )
   }

@@ -26,12 +26,13 @@ import {
 } from '../../../../services/merchantApi';
 import { canToggleOfferPause, isOfferPaused } from './bannerFlow/bannerFlowUtils';
 import { encodeOfferQrDisplayValue } from '../../../../helpers/offerQrCode';
+import { resolveJournalShopId } from '../../../../helpers/customerJournalUtils';
 import { useAppContext } from '../../../../context/AppContext';
 import { formatMetricCount } from '../../../../helpers/analytics';
 import { saveImageToGallery } from '../../../../helpers/saveImageToGallery';
 import { appAlert } from '../../../../services/dialogService';
 import { formatOfferDiscountDisplay } from '../../../../helpers/offerDiscountDisplay';
-import { getOfferThumbnailDisplayUri } from '../../../../helpers/offerMediaUtils';
+import { formatOfferApprovalStatus, getOfferThumbnailDisplayUri } from '../../../../helpers/offerMediaUtils';
 
 const shouldShowOfferQr = (displayType?: string) => {
   const normalized = (displayType || '').toLowerCase();
@@ -65,7 +66,7 @@ const BannerDetailScreen = () => {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const banner = route?.params?.banner as MerchantOffer | undefined;
-  const { authToken } = useAppContext();
+  const { authToken, merchant, merchantProfileSnapshot } = useAppContext();
   const qrPreviewRef = useRef<ViewShot>(null);
   const [analyticsSummary, setAnalyticsSummary] = useState<OfferAnalyticsSummary | null>(null);
   const [isAnalyticsLoading, setIsAnalyticsLoading] = useState(false);
@@ -82,7 +83,13 @@ const BannerDetailScreen = () => {
   const [isTogglingPause, setIsTogglingPause] = useState(false);
 
   const thumbnailUri = useMemo(() => getOfferThumbnailDisplayUri(banner), [banner]);
-  const qrValue = useMemo(() => (banner ? encodeOfferQrDisplayValue(banner) : ''), [banner]);
+  const qrValue = useMemo(
+    () =>
+      banner
+        ? encodeOfferQrDisplayValue(banner, resolveJournalShopId(merchantProfileSnapshot, merchant))
+        : '',
+    [banner, merchant, merchantProfileSnapshot],
+  );
   const dateRange = useMemo(() => {
     const start = formatDateLabel(banner?.start_date);
     const end = formatDateLabel(banner?.end_date);
@@ -241,7 +248,7 @@ const BannerDetailScreen = () => {
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         {thumbnailUri ? (
-          <DisplayableImage uri={thumbnailUri} style={styles.bannerImage} resizeMode="cover" />
+          <DisplayableImage uri={thumbnailUri} style={styles.bannerImage} resizeMode="contain" />
         ) : (
           <View style={[styles.bannerImage, styles.bannerPlaceholder]}>
             <MaterialCommunityIcons name="image-outline" size={34} color="#94A3B8" />
@@ -254,6 +261,9 @@ const BannerDetailScreen = () => {
 
           <View style={styles.infoGrid}>
             <InfoPill icon="tag-outline" label="Type" value={resolveOfferTypeLabel(banner.offer_type_id)} />
+            {formatOfferApprovalStatus(banner.approval_status) ? (
+              <InfoPill icon="shield-check-outline" label="Status" value={formatOfferApprovalStatus(banner.approval_status)} />
+            ) : null}
             <InfoPill icon="calendar-range" label="Display" value={(banner.display_type || 'calendar').toUpperCase()} />
             <InfoPill icon="tag-outline" label="Discount" value={discountLabel} />
             <InfoPill icon="ticket-confirmation-outline" label="Winners" value={`${banner.number_of_winners || 0}`} />

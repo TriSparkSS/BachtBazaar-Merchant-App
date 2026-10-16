@@ -14,6 +14,10 @@ import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityI
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { colors } from '../../../../helpers/styles';
 import { formatRupee } from '../../../../helpers/currency';
+import {
+  formatCatalogApprovalStatus,
+  getCatalogApprovalBannerColors,
+} from '../../../../helpers/catalogApprovalStatus';
 import ScreenHeader from '../../../../components/ScreenHeader';
 import { useAppContext } from '../../../../context/AppContext';
 import { appAlert } from '../../../../services/dialogService';
@@ -69,6 +73,7 @@ const ProductGalleryImage = ({ uri }: { uri: string }) => {
       <Image
         source={{ uri: currentUri }}
         style={styles.gridImage}
+        resizeMode="contain"
         onError={() => {
           if (candidateIndex < candidates.length - 1) {
             setCandidateIndex((prev) => prev + 1);
@@ -227,7 +232,34 @@ const ProductDetailScreen = () => {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
       >
-        {thumbnailUri ? <Image source={{ uri: thumbnailUri }} style={styles.thumb} /> : null}
+        {thumbnailUri ? <Image source={{ uri: thumbnailUri }} style={styles.thumb} resizeMode="contain" /> : null}
+
+        {formatCatalogApprovalStatus(productData.approval_status) ? (
+          <View
+            style={[
+              styles.statusBanner,
+              {
+                backgroundColor: getCatalogApprovalBannerColors(productData.approval_status).bg,
+                borderColor: getCatalogApprovalBannerColors(productData.approval_status).border,
+              },
+            ]}
+          >
+            <MaterialCommunityIcons
+              name="information-outline"
+              size={18}
+              color={getCatalogApprovalBannerColors(productData.approval_status).icon}
+            />
+            <Text
+              style={[
+                styles.statusBannerText,
+                { color: getCatalogApprovalBannerColors(productData.approval_status).color },
+              ]}
+            >
+              Status: {formatCatalogApprovalStatus(productData.approval_status)}
+              {productData.rejection_reason ? ` — ${productData.rejection_reason}` : ''}
+            </Text>
+          </View>
+        ) : null}
 
         <View style={styles.card}>
           <Row label="Product Name" value={String(productData.name || '-')} />
@@ -238,6 +270,10 @@ const ProductDetailScreen = () => {
           <Row label="Discounted Price" value={formatRupee(productData.discounted_price ?? 0)} />
           <Row label="Stock" value={String(productData.stock ?? 0)} />
           <Row label="SKU" value={String(productData.sku || '-')} />
+          <Row
+            label="Status"
+            value={formatCatalogApprovalStatus(productData.approval_status) || '-'}
+          />
           <Row label="Active" value={productData.is_active ? 'Yes' : 'No'} />
           <Row label="Featured" value={productData.is_featured ? 'Yes' : 'No'} />
           <Row label="Tags" value={Array.isArray(productData.tags) && productData.tags.length ? productData.tags.join(', ') : '-'} multiline />
@@ -337,6 +373,20 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#111827',
     marginBottom: 10,
+  },
+  statusBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  statusBannerText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    lineHeight: 18,
   },
   imageGrid: {
     flexDirection: 'row',

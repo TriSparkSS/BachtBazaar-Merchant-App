@@ -28,6 +28,10 @@ import {
 } from '../../../../services/merchantApi';
 import { formatRupee } from '../../../../helpers/currency';
 import {
+  formatCatalogApprovalStatus,
+  getCatalogApprovalDotColor,
+} from '../../../../helpers/catalogApprovalStatus';
+import {
   catalogMatchesSubcategoryFilter,
   filterSubcategoriesForShop,
   resolveCatalogRefId,
@@ -59,7 +63,8 @@ const ServiceGridCard = ({
   onOpen: () => void;
   onEdit: () => void;
 }) => {
-  const isLive = item.is_active ?? true;
+  const statusLabel = formatCatalogApprovalStatus(item.approval_status);
+  const dotColor = getCatalogApprovalDotColor(item.approval_status, item.is_active);
   const hasDiscount =
     item.discounted_price != null &&
     item.price != null &&
@@ -70,13 +75,13 @@ const ServiceGridCard = ({
       <TouchableOpacity activeOpacity={0.9} onPress={onOpen}>
         <View style={styles.gridImageWrap}>
           {item.thumbnail ? (
-            <Image source={{ uri: item.thumbnail }} style={styles.gridImage} />
+            <Image source={{ uri: item.thumbnail }} style={styles.gridImage} resizeMode="contain" />
           ) : (
             <View style={[styles.gridImage, styles.gridImagePlaceholder]}>
               <MaterialCommunityIcons name="image-outline" size={22} color="#94A3B8" />
             </View>
           )}
-          <View style={[styles.liveDot, isLive ? styles.liveDotOn : styles.liveDotOff]} />
+          <View style={[styles.liveDot, { backgroundColor: dotColor }]} />
           {item.is_featured ? (
             <View style={styles.featuredBadge}>
               <MaterialCommunityIcons name="star" size={10} color="#92400E" />
@@ -95,6 +100,11 @@ const ServiceGridCard = ({
           <View style={styles.gridMetaRow}>
             <MaterialCommunityIcons name="clock-outline" size={11} color="#64748B" />
             <Text style={styles.gridMetaText}>{item.pricing_type || 'fixed'}</Text>
+            {statusLabel ? (
+              <Text style={[styles.gridStatusText, { color: dotColor }]} numberOfLines={1}>
+                {statusLabel}
+              </Text>
+            ) : null}
           </View>
         </View>
       </TouchableOpacity>
@@ -527,6 +537,13 @@ const styles = StyleSheet.create({
     color: '#64748B',
     fontWeight: '700',
     textTransform: 'capitalize',
+  },
+  gridStatusText: {
+    flex: 1,
+    fontSize: 9,
+    fontWeight: '800',
+    textAlign: 'right',
+    textTransform: 'none',
   },
   emptyWrap: {
     flex: 1,

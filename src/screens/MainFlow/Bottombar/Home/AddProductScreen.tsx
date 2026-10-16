@@ -43,9 +43,7 @@ import {
   Subcategory,
   updateMerchantProductRequest,
 } from '../../../../services/merchantApi';
-import { launchCamera, launchImageLibrary } from 'react-native-image-picker';
-import { validateImageUnderOneMb } from '../../../../helpers/fileValidation';
-import ImageResizer from 'react-native-image-resizer';
+import { pickCompressedImage } from '../../../../helpers/imageCompression';
 import {
   buildCategoryValidationMessage,
   filterSubcategoriesForShop,
@@ -116,20 +114,24 @@ const AddProductScreen = () => {
   const route = useRoute<any>();
   const { authToken, shopDraft } = useAppContext();
   const editingProduct = route?.params?.product as MerchantProduct | undefined;
+  const requestDraft = route?.params?.requestDraft as
+    | { name?: string; description?: string; price?: string }
+    | undefined;
   const isEditMode = Boolean(editingProduct?._id);
 
-  const [name, setName] = useState(String(editingProduct?.name || ''));
-  const [description, setDescription] = useState(String(editingProduct?.description || ''));
+  const [name, setName] = useState(String(editingProduct?.name || requestDraft?.name || ''));
+  const [description, setDescription] = useState(
+    String(editingProduct?.description || requestDraft?.description || ''),
+  );
   const [categoryId, setCategoryId] = useState(
     resolveIdValue(editingProduct?.category_id) || shopDraft.categoryId || '',
   );
   const [subcategoryId, setSubcategoryId] = useState(
     resolveIdValue(editingProduct?.subcategory_id) || shopDraft.subCategoryId || shopDraft.subCategory || '',
   );
-  const [price, setPrice] = useState(String(editingProduct?.price ?? ''));
+  const [price, setPrice] = useState(String(editingProduct?.price ?? requestDraft?.price ?? ''));
   const [discountedPrice, setDiscountedPrice] = useState(String(editingProduct?.discounted_price ?? ''));
   const [stock, setStock] = useState(String(editingProduct?.stock ?? ''));
-  const [sku, setSku] = useState(String(editingProduct?.sku || ''));
   const [thumbnail, setThumbnail] = useState(resolveImageUri(editingProduct?.thumbnail));
   const [images, setImages] = useState<string[]>(
     Array.isArray(editingProduct?.images)
@@ -318,7 +320,6 @@ const AddProductScreen = () => {
       Boolean(price.trim()),
       Boolean(discountedPrice.trim()),
       Boolean(stock.trim()),
-      Boolean(sku.trim()),
       Boolean(thumbnail),
       images.length > 0,
     ];
@@ -332,7 +333,6 @@ const AddProductScreen = () => {
     price,
     discountedPrice,
     stock,
-    sku,
     thumbnail,
     images.length,
   ]);
@@ -405,44 +405,12 @@ const AddProductScreen = () => {
   }, [authToken, resolvedCategoryId, shopDraft, subcategoryId]);
 
   const pickSingleImage = async (mode: PickMode) => {
-    const pickerFn = mode === 'camera' ? launchCamera : launchImageLibrary;
-    const result = await pickerFn({
-      mediaType: 'photo',
-      selectionLimit: 1,
-      quality: 1,
-      includeBase64: false,
-    });
-
-    const asset = result.assets?.[0];
-    if (!asset?.uri) {
-      return null;
-    }
-
-    const normalizedImage = {
-      uri: asset.uri,
-      type: asset.type || 'image/jpeg',
-      name: asset.fileName || `product-${Date.now()}.jpg`,
-      fileSize: asset.fileSize,
-    };
-
-    const validation = validateImageUnderOneMb(normalizedImage);
-    if (!validation.valid) {
-      appAlert('Image too large', validation.message || 'Please select image less than 1 MB.');
-      return null;
-    }
-
     try {
-      const resized = await ImageResizer.createResizedImage(
-        asset.uri,
-        1280,
-        1280,
-        'JPEG',
-        75,
-        0,
-      );
-      return resized.uri;
-    } catch (error) {
-      return asset.uri;
+      const picked = await pickCompressedImage(mode, `product-${Date.now()}.jpg`);
+      return picked?.uri || null;
+    } catch {
+      appAlert('Image failed', 'Unable to prepare this image. Please try another photo.');
+      return null;
     }
   };
 
@@ -552,11 +520,6 @@ const AddProductScreen = () => {
       return;
     }
 
-    if (!sku.trim()) {
-      appAlert('Missing SKU', 'Please enter SKU.');
-      return;
-    }
-
     if (!selectedSuggestionId) {
       if (!thumbnail.trim()) {
         appAlert('Missing thumbnail', 'Please select thumbnail image.');
@@ -585,7 +548,7 @@ const AddProductScreen = () => {
         price: priceNumber,
         discounted_price: discountedPriceNumber,
         stock: stockNumber,
-        sku: sku.trim(),
+        sku: editingProduct?.sku?.trim() || `SKU-${Date.now()}`,
         thumbnail: thumbnail.trim(),
         images,
         tags: parsedTags,
@@ -601,7 +564,7 @@ const AddProductScreen = () => {
           suggestion_id: selectedSuggestionId,
           price: priceNumber,
           stock: stockNumber,
-          sku: sku.trim(),
+          sku: `SKU-${Date.now()}`,
         });
       } else {
         await createMerchantProductRequest(authToken, payload);
@@ -719,7 +682,7 @@ const AddProductScreen = () => {
                     onPress={() => applyCatalogSuggestion(item)}
                   >
                     {item.thumbnail ? (
-                      <Image source={{ uri: toAbsoluteMediaUrl(item.thumbnail) }} style={styles.suggestionThumb} />
+                      <Image source={{ uri: toAbsoluteMediaUrl(item.thumbnail) }} style={styles.suggestionThumb} resizeMode="contain" />
                     ) : (
                       <View style={[styles.suggestionThumb, styles.suggestionThumbPlaceholder]}>
                         <MaterialCommunityIcons name="package-variant" size={18} color="#94A3B8" />
@@ -830,29 +793,15 @@ const AddProductScreen = () => {
               </View>
             ) : null}
 
-            <View style={styles.priceRow}>
-              <View style={styles.priceCol}>
-                <Field
-                  label="Stock Qty"
-                  required
-                  icon="package-variant-closed"
-                  value={stock}
-                  onChangeText={setStock}
-                  placeholder="50"
-                  keyboardType="numeric"
-                />
-              </View>
-              <View style={styles.priceCol}>
-                <Field
-                  label="SKU Code"
-                  required
-                  icon="barcode"
-                  value={sku}
-                  onChangeText={setSku}
-                  placeholder="TEA-GRN-001"
-                />
-              </View>
-            </View>
+            <Field
+              label="Stock Qty"
+              required
+              icon="package-variant-closed"
+              value={stock}
+              onChangeText={setStock}
+              placeholder="50"
+              keyboardType="numeric"
+            />
           </SectionCard>
 
           <SectionCard
@@ -863,7 +812,7 @@ const AddProductScreen = () => {
             <Text style={styles.helperLabel}>Cover Thumbnail</Text>
             {thumbnail ? (
               <View style={styles.thumbnailCard}>
-                <Image source={{ uri: thumbnail }} style={styles.thumbnailPreview} />
+                <Image source={{ uri: thumbnail }} style={styles.thumbnailPreview} resizeMode="contain" />
                 <View style={styles.thumbnailOverlay}>
                   <TouchableOpacity style={styles.overlayBtn} onPress={() => selectThumbnail('gallery')}>
                     <MaterialCommunityIcons name="image-edit-outline" size={16} color="#fff" />
@@ -896,7 +845,7 @@ const AddProductScreen = () => {
             <View style={styles.previewGrid}>
               {images.map((uri, index) => (
                 <View key={`${uri}-${index}`} style={styles.previewCard}>
-                  <Image source={{ uri }} style={styles.previewImage} />
+                  <Image source={{ uri }} style={styles.previewImage} resizeMode="contain" />
                   <View style={styles.previewIndex}>
                     <Text style={styles.previewIndexText}>{index + 1}</Text>
                   </View>
@@ -1043,7 +992,7 @@ const AddProductScreen = () => {
                 onPress={() => applyCatalogSuggestion(item)}
               >
                 {item.thumbnail ? (
-                  <Image source={{ uri: toAbsoluteMediaUrl(item.thumbnail) }} style={styles.suggestionThumb} />
+                  <Image source={{ uri: toAbsoluteMediaUrl(item.thumbnail) }} style={styles.suggestionThumb} resizeMode="contain" />
                 ) : (
                   <View style={[styles.suggestionThumb, styles.suggestionThumbPlaceholder]}>
                     <MaterialCommunityIcons name="package-variant" size={18} color="#94A3B8" />

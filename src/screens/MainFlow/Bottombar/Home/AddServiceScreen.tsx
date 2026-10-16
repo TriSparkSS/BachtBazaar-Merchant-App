@@ -38,9 +38,7 @@ import {
   Subcategory,
   updateMerchantServiceRequest,
 } from '../../../../services/merchantApi';
-import { launchCamera, launchImageLibrary } from 'react-native-image-picker';
-import { validateImageUnderOneMb } from '../../../../helpers/fileValidation';
-import ImageResizer from 'react-native-image-resizer';
+import { pickCompressedImage } from '../../../../helpers/imageCompression';
 import {
   buildCategoryValidationMessage,
   filterSubcategoriesForShop,
@@ -142,16 +140,21 @@ const AddServiceScreen = () => {
   const route = useRoute<any>();
   const { authToken, shopDraft } = useAppContext();
   const editingService = route?.params?.service as MerchantService | undefined;
+  const requestDraft = route?.params?.requestDraft as
+    | { name?: string; description?: string; price?: string }
+    | undefined;
   const isEditMode = Boolean(editingService?._id);
   const initialProvider = useMemo(() => initProviderFromService(editingService), [editingService]);
 
-  const [name, setName] = useState(String(editingService?.name || ''));
-  const [description, setDescription] = useState(String(editingService?.description || ''));
+  const [name, setName] = useState(String(editingService?.name || requestDraft?.name || ''));
+  const [description, setDescription] = useState(
+    String(editingService?.description || requestDraft?.description || ''),
+  );
   const [categoryId, setCategoryId] = useState(resolveIdValue(editingService?.category_id) || shopDraft.categoryId || '');
   const [subcategoryId, setSubcategoryId] = useState(
     resolveIdValue(editingService?.subcategory_id) || shopDraft.subCategoryId || shopDraft.subCategory || '',
   );
-  const [price, setPrice] = useState(String(editingService?.price ?? ''));
+  const [price, setPrice] = useState(String(editingService?.price ?? requestDraft?.price ?? ''));
   const [discountedPrice, setDiscountedPrice] = useState(String(editingService?.discounted_price ?? ''));
   const [pricingType, setPricingType] = useState<ServicePricingType>(editingService?.pricing_type || 'fixed');
   const [thumbnail, setThumbnail] = useState(resolveImageUri(editingService?.thumbnail));
@@ -399,32 +402,12 @@ const AddServiceScreen = () => {
   }, [authToken, resolvedCategoryId, shopDraft, subcategoryId]);
 
   const pickSingleImage = async (mode: PickMode) => {
-    const pickerFn = mode === 'camera' ? launchCamera : launchImageLibrary;
-    const result = await pickerFn({
-      mediaType: 'photo',
-      selectionLimit: 1,
-      quality: 1,
-      includeBase64: false,
-    });
-    const asset = result.assets?.[0];
-    if (!asset?.uri) return null;
-
-    const normalizedImage = {
-      uri: asset.uri,
-      type: asset.type || 'image/jpeg',
-      name: asset.fileName || `service-${Date.now()}.jpg`,
-      fileSize: asset.fileSize,
-    };
-    const validation = validateImageUnderOneMb(normalizedImage);
-    if (!validation.valid) {
-      appAlert('Image too large', validation.message || 'Please select image less than 1 MB.');
-      return null;
-    }
     try {
-      const resized = await ImageResizer.createResizedImage(asset.uri, 1280, 1280, 'JPEG', 75, 0);
-      return resized.uri;
+      const picked = await pickCompressedImage(mode, `service-${Date.now()}.jpg`);
+      return picked?.uri || null;
     } catch {
-      return asset.uri;
+      appAlert('Image failed', 'Unable to prepare this image. Please try another photo.');
+      return null;
     }
   };
 
@@ -689,6 +672,7 @@ const AddServiceScreen = () => {
                     <Image
                       source={{ uri: toAbsoluteMediaUrl(item.image || item.thumbnail) }}
                       style={styles.suggestionThumb}
+                      resizeMode="contain"
                     />
                   ) : (
                     <View style={[styles.suggestionThumb, styles.suggestionThumbPlaceholder]}>
@@ -779,7 +763,7 @@ const AddServiceScreen = () => {
               </TouchableOpacity>
             </View>
             {providerImage ? (
-              <Image source={{ uri: providerImage }} style={styles.providerPhotoPreview} />
+              <Image source={{ uri: providerImage }} style={styles.providerPhotoPreview} resizeMode="contain" />
             ) : (
               <Text style={styles.manualMediaHint}>Add a photo of the person who will deliver this service.</Text>
             )}
@@ -851,7 +835,7 @@ const AddServiceScreen = () => {
                 <Text style={styles.imagePickerText}>Gallery</Text>
               </TouchableOpacity>
             </View>
-            {thumbnail ? <Image source={{ uri: thumbnail }} style={styles.thumbnailPreview} /> : null}
+            {thumbnail ? <Image source={{ uri: thumbnail }} style={styles.thumbnailPreview} resizeMode="contain" /> : null}
           </View>
 
           <View style={[styles.fieldWrap, selectedSuggestionId && styles.fieldDisabled]}>
@@ -881,7 +865,7 @@ const AddServiceScreen = () => {
               <View style={styles.previewGrid}>
                 {images.map((uri, index) => (
                   <View key={`${uri}-${index}`} style={styles.previewCard}>
-                    <Image source={{ uri }} style={styles.previewImage} />
+                    <Image source={{ uri }} style={styles.previewImage} resizeMode="contain" />
                     <View style={styles.previewActions}>
                       <TouchableOpacity style={styles.smallActionBtn} onPress={() => replaceServiceImage(index, 'gallery')}>
                         <MaterialCommunityIcons name="pencil-outline" size={14} color={colors.white} />
@@ -973,7 +957,7 @@ const AddServiceScreen = () => {
                 onPress={() => applyCatalogSuggestion(item)}
               >
                 {item.image || item.thumbnail ? (
-                  <Image source={{ uri: toAbsoluteMediaUrl(item.image || item.thumbnail) }} style={styles.suggestionThumb} />
+                  <Image source={{ uri: toAbsoluteMediaUrl(item.image || item.thumbnail) }} style={styles.suggestionThumb} resizeMode="contain" />
                 ) : (
                   <View style={[styles.suggestionThumb, styles.suggestionThumbPlaceholder]}>
                     <MaterialCommunityIcons name="hammer-wrench" size={18} color="#94A3B8" />

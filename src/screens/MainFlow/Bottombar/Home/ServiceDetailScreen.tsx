@@ -28,6 +28,10 @@ import {
   Subcategory,
 } from '../../../../services/merchantApi';
 import { parseSpecificationsFromProduct } from '../../../../helpers/catalogSpecificationsUtils';
+import {
+  formatCatalogApprovalStatus,
+  getCatalogApprovalBannerColors,
+} from '../../../../helpers/catalogApprovalStatus';
 
 const resolveImageUri = (value: any): string => {
   const toAbsolute = (uri: string) => {
@@ -71,6 +75,7 @@ const ServiceGalleryImage = ({ uri }: { uri: string }) => {
       <Image
         source={{ uri: currentUri }}
         style={styles.gridImage}
+        resizeMode="contain"
         onError={() => {
           if (candidateIndex < candidates.length - 1) {
             setCandidateIndex((prev) => prev + 1);
@@ -276,13 +281,30 @@ const ServiceDetailScreen = () => {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
       >
-        {thumbnailUri ? <Image source={{ uri: thumbnailUri }} style={styles.thumb} /> : null}
+        {thumbnailUri ? <Image source={{ uri: thumbnailUri }} style={styles.thumb} resizeMode="contain" /> : null}
 
-        {serviceData.approval_status ? (
-          <View style={[styles.statusBanner, styles.statusBannerPending]}>
-            <MaterialCommunityIcons name="information-outline" size={18} color="#92400E" />
-            <Text style={styles.statusBannerText}>
-              Approval: {titleCase(serviceData.approval_status)}
+        {formatCatalogApprovalStatus(serviceData.approval_status) ? (
+          <View
+            style={[
+              styles.statusBanner,
+              {
+                backgroundColor: getCatalogApprovalBannerColors(serviceData.approval_status).bg,
+                borderColor: getCatalogApprovalBannerColors(serviceData.approval_status).border,
+              },
+            ]}
+          >
+            <MaterialCommunityIcons
+              name="information-outline"
+              size={18}
+              color={getCatalogApprovalBannerColors(serviceData.approval_status).icon}
+            />
+            <Text
+              style={[
+                styles.statusBannerText,
+                { color: getCatalogApprovalBannerColors(serviceData.approval_status).color },
+              ]}
+            >
+              Status: {formatCatalogApprovalStatus(serviceData.approval_status)}
               {serviceData.rejection_reason ? ` — ${serviceData.rejection_reason}` : ''}
             </Text>
           </View>
@@ -298,6 +320,10 @@ const ServiceDetailScreen = () => {
           <Row label="Price" value={formatRupee(serviceData.price ?? 0)} />
           <Row label="Offer / Discounted Price" value={formatRupee(serviceData.discounted_price ?? 0)} />
           <Row label="Pricing Type" value={titleCase(serviceData.pricing_type || 'fixed')} />
+          <Row
+            label="Status"
+            value={formatCatalogApprovalStatus(serviceData.approval_status) || '-'}
+          />
           <Row label="Active" value={serviceData.is_active ? 'Yes' : 'No'} />
           <Row label="Featured" value={serviceData.is_featured ? 'Yes' : 'No'} />
           <Row

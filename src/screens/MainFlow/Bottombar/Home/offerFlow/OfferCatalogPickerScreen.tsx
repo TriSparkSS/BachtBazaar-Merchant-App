@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -21,13 +21,17 @@ import {
   MerchantProduct,
   MerchantService,
 } from '../../../../../services/merchantApi';
-import { filterCatalogByCategory, getItemThumbnailUri } from './merchantItemMode';
+import { getItemThumbnailUri, resolveCatalogKind } from './merchantItemMode';
 import { formatRupee } from './rewardTypeUtils';
 import { appAlert } from '../../../../../services/dialogService';
 
 export type CatalogPickerResult = {
   kind: 'product' | 'service';
   id: string;
+  name?: string;
+  thumbnail?: string;
+  price?: number;
+  description?: string;
 };
 
 type CatalogItem = {
@@ -66,62 +70,72 @@ const resolveAssetUrl = (url?: string) => {
 const OfferCatalogPickerScreen = () => {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
-  const { authToken } = useAppContext();
+  const { authToken, shopDraft } = useAppContext();
 
-  const catalogType = (route?.params?.catalogType || 'product') as 'product' | 'service';
+  const catalogType = (route?.params?.catalogType || resolveCatalogKind(shopDraft)) as 'product' | 'service';
   const selectedId = String(route?.params?.selectedId || '');
   const title = route?.params?.title || (catalogType === 'service' ? 'Select Service' : 'Select Product');
-  const preloadedProducts = (route?.params?.preloadedProducts || []) as MerchantProduct[];
-  const preloadedServices = (route?.params?.preloadedServices || []) as MerchantService[];
   const onSelect = route?.params?.onSelect as ((result: CatalogPickerResult) => void) | undefined;
 
   const [search, setSearch] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [items, setItems] = useState<CatalogItem[]>([]);
 
-  const loadCatalog = useCallback(async () => {
-    if (!authToken) {
-      setItems([]);
-      setIsLoading(false);
-      return;
-    }
+  useEffect(() => {
+    let cancelled = false;
 
-    try {
-      setIsLoading(true);
+    const loadCatalog = async () => {
+      if (!authToken) {
+        if (!cancelled) {
+          setItems([]);
+          setIsLoading(false);
+        }
+        return;
+      }
 
-      if (catalogType === 'service') {
-        if (preloadedServices.length) {
-          setItems(preloadedServices.map(mapService));
+      const preloadedProducts = Array.isArray(route?.params?.preloadedProducts)
+        ? (route.params.preloadedProducts as MerchantProduct[])
+        : [];
+      const preloadedServices = Array.isArray(route?.params?.preloadedServices)
+        ? (route.params.preloadedServices as MerchantService[])
+        : [];
+
+      try {
+        if (!cancelled) {
+          setIsLoading(true);
+        }
+
+        if (catalogType === 'service') {
+          const response = await fetchMerchantServicesRequest(authToken);
+          if (cancelled) return;
+          const services = response?.services?.length ? response.services : preloadedServices;
+          setItems(services.map(mapService));
           return;
         }
-        const response = await fetchMerchantServicesRequest(authToken);
-        const services = filterCatalogByCategory(response?.services || [], undefined, undefined);
-        setItems(services.map(mapService));
-        return;
+
+        const response = await fetchMerchantProductsRequest(authToken);
+        if (cancelled) return;
+        const products = response?.products?.length ? response.products : preloadedProducts;
+        setItems(products.map(mapProduct));
+      } catch (error: any) {
+        if (cancelled) return;
+        setItems([]);
+        appAlert(
+          catalogType === 'service' ? 'Services error' : 'Products error',
+          error?.message || `Unable to load ${catalogType === 'service' ? 'services' : 'products'} right now.`,
+        );
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
       }
+    };
 
-      if (preloadedProducts.length) {
-        setItems(preloadedProducts.map(mapProduct));
-        return;
-      }
-
-      const response = await fetchMerchantProductsRequest(authToken);
-      const products = filterCatalogByCategory(response?.products || [], undefined, undefined);
-      setItems(products.map(mapProduct));
-    } catch (error: any) {
-      setItems([]);
-      appAlert(
-        catalogType === 'service' ? 'Services error' : 'Products error',
-        error?.message || `Unable to load ${catalogType === 'service' ? 'services' : 'products'} right now.`,
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  }, [authToken, catalogType, preloadedProducts, preloadedServices]);
-
-  useEffect(() => {
     loadCatalog();
-  }, [loadCatalog]);
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken, catalogType, route?.params?.preloadedProducts, route?.params?.preloadedServices]);
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -134,7 +148,14 @@ const OfferCatalogPickerScreen = () => {
   }, [items, search]);
 
   const handleSelect = (item: CatalogItem) => {
-    onSelect?.({ kind: item.kind, id: item.id });
+    onSelect?.({
+      kind: item.kind,
+      id: item.id,
+      name: item.name,
+      thumbnail: getItemThumbnailUri(item as any, resolveAssetUrl) || undefined,
+      price: item.price,
+      description: item.description,
+    });
     navigation.goBack();
   };
 
@@ -149,7 +170,7 @@ const OfferCatalogPickerScreen = () => {
         activeOpacity={0.85}
       >
         {thumb ? (
-          <Image source={{ uri: thumb }} style={styles.thumb} />
+          <Image source={{ uri: thumb }} style={styles.thumb} resizeMode="contain" />
         ) : (
           <View style={styles.thumbFallback}>
             <MaterialCommunityIcons
@@ -160,18 +181,21 @@ const OfferCatalogPickerScreen = () => {
           </View>
         )}
         <View style={styles.rowBody}>
-          <Text style={styles.rowTitle} numberOfLines={1}>
+          <Text style={styles.rowTitle} numberOfLines={2}>
             {item.name}
           </Text>
           {!!item.description ? (
-            <Text style={styles.rowDesc} numberOfLines={2}>
+            <Text style={styles.rowDesc} numberOfLines={1}>
               {item.description}
             </Text>
           ) : null}
           <Text style={styles.rowPrice}>{formatRupee(item.price)}</Text>
         </View>
         {isSelected ? (
-          <MaterialCommunityIcons name="check-circle" size={22} color="#2563EB" />
+          <View style={styles.selectedChip}>
+            <MaterialCommunityIcons name="check" size={12} color="#fff" />
+            <Text style={styles.selectedChipText}>Selected</Text>
+          </View>
         ) : (
           <MaterialCommunityIcons name="chevron-right" size={20} color="#CBD5E1" />
         )}
@@ -269,15 +293,25 @@ const styles = StyleSheet.create({
     padding: 12,
   },
   rowSelected: { borderColor: '#93C5FD', backgroundColor: '#EFF6FF' },
-  thumb: { width: 56, height: 56, borderRadius: 12, backgroundColor: '#E2E8F0' },
+  thumb: { width: 64, height: 64, borderRadius: 14, backgroundColor: '#E2E8F0' },
   thumbFallback: {
-    width: 56,
-    height: 56,
-    borderRadius: 12,
+    width: 64,
+    height: 64,
+    borderRadius: 14,
     backgroundColor: '#F1F5F9',
     alignItems: 'center',
     justifyContent: 'center',
   },
+  selectedChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#2563EB',
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+  },
+  selectedChipText: { fontSize: 10, fontWeight: '800', color: '#fff' },
   rowBody: { flex: 1 },
   rowTitle: { fontSize: 15, fontWeight: '800', color: '#111827' },
   rowDesc: { fontSize: 12, color: '#64748B', marginTop: 2, lineHeight: 16 },

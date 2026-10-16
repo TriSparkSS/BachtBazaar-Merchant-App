@@ -34,7 +34,7 @@ import {
   validateOfferStep,
 } from './offerFlow/offerFlowValidation';
 import {
-  filterCatalogByCategory,
+  getItemThumbnailUri,
   MerchantItemMode,
   resolveMerchantItemModeWithCategories,
 } from './offerFlow/merchantItemMode';
@@ -236,6 +236,7 @@ const AddOfferScreen = () => {
   const [editedBannerUri, setEditedBannerUri] = useState('');
   const [pickedTemplateUri, setPickedTemplateUri] = useState('');
   const [pickedTemplateFile, setPickedTemplateFile] = useState<CroppedImageFile | null>(null);
+  const [isCustomImage, setIsCustomImage] = useState(false);
   const [editorLayers, setEditorLayers] = useState<any[]>([]);
   const [editorOverlayOpacity, setEditorOverlayOpacity] = useState(0.08);
 
@@ -277,13 +278,34 @@ const AddOfferScreen = () => {
     [selectedGalleryTemplateId],
   );
 
+  const catalogOfferImageUri = useMemo(() => {
+    const item =
+      merchantItemMode === 'service'
+        ? services.find((entry) => entry._id === selectedServiceId)
+        : products.find((entry) => entry._id === selectedProductId);
+    if (!item) return '';
+    return getItemThumbnailUri(item, resolveAssetUrl);
+  }, [merchantItemMode, products, services, selectedProductId, selectedServiceId]);
+
   const selectedTemplateUri = useMemo(() => {
+    if (entryType === 'offer') {
+      if (isCustomImage && pickedTemplateUri) return pickedTemplateUri;
+      return catalogOfferImageUri || pickedTemplateUri;
+    }
     if (pickedTemplateUri) return pickedTemplateUri;
     if (templateSource === 'dynamic' && selectedTemplate) {
       return resolveTemplateUrl(selectedTemplate.url);
     }
     return selectedGalleryTemplateUri;
-  }, [pickedTemplateUri, templateSource, selectedTemplate, selectedGalleryTemplateUri]);
+  }, [
+    isCustomImage,
+    pickedTemplateUri,
+    catalogOfferImageUri,
+    templateSource,
+    selectedTemplate,
+    selectedGalleryTemplateUri,
+    entryType,
+  ]);
 
   const selectedRewardType = useMemo(
     () => rewardTypes.find((r) => (r.value || r._id) === rewardType) || null,
@@ -403,6 +425,8 @@ const AddOfferScreen = () => {
     editedBannerUri,
     customImageUri,
     selectedTemplateUri,
+    catalogOfferImageUri,
+    isCustomImage,
     enforceScratchOfferDateRules: isScratchOfferMode,
   });
 
@@ -550,10 +574,10 @@ const AddOfferScreen = () => {
     const minPurchaseNo = Number(minimumPurchase) || 0;
     const discountNo = Number(discountPercent);
     const winnersNo = winnerLimit;
+    const isFlatDiscount =
+      rewardCategory === 'flat_discount' || rewardCategory === 'flat_amount';
     const needsDiscountValue =
-      rewardCategory === 'percentage' ||
-      rewardCategory === 'flat_discount' ||
-      rewardCategory === 'flat_amount';
+      rewardCategory === 'percentage' || isFlatDiscount;
     if (needsDiscountValue && (!Number.isFinite(discountNo) || discountNo <= 0)) {
       appAlert('Invalid discount', 'Please enter a valid discount value.');
       setStep(2);
@@ -566,8 +590,9 @@ const AddOfferScreen = () => {
     }
 
     const thumbnailUri = editedBannerUri || customImageUri || selectedTemplateUri;
+    const usingCatalogImage = isScratchOfferMode && !isCustomImage && Boolean(catalogOfferImageUri);
     const thumbnailPayload: CroppedImageFile | { uri: string; name: string; type: string } | null =
-      pickedTemplateFile ||
+      (isCustomImage ? pickedTemplateFile : null) ||
       (thumbnailUri
         ? {
             uri: thumbnailUri,
@@ -576,7 +601,12 @@ const AddOfferScreen = () => {
           }
         : null);
     if (!thumbnailPayload?.uri) {
-      appAlert('Missing offer image', 'Please select a template or add an offer image before continuing.');
+      appAlert(
+        'Missing offer image',
+        catalogOfferImageUri
+          ? 'Please keep the product image or add a camera/gallery photo.'
+          : 'Please add a camera or gallery photo. No product image is available.',
+      );
       setStep(3);
       return null;
     }
@@ -607,7 +637,8 @@ const AddOfferScreen = () => {
       startDate: getDateForApi(startDateValue),
       endDate: getDateForApi(endDateValue),
       minimumPurchaseAmount: minPurchaseNo,
-      discountPercentage: needsDiscountValue ? discountNo : 1,
+      discountPercentage: isFlatDiscount ? 0 : needsDiscountValue ? discountNo : 1,
+      discountValue: isFlatDiscount ? discountNo : undefined,
       numberOfWinners: winnersNo,
       onlyForWalkInCustomers: onlyWalkIn,
       qrRedemptionRequired: qrRequired,
@@ -615,6 +646,11 @@ const AddOfferScreen = () => {
       termsAndConditions: attachTermsEnabled ? termsText.trim() : undefined,
       latitude: coords.latitude,
       longitude: coords.longitude,
+      productId: selectedProductId || selectedServiceId || undefined,
+      categoryId: selectedCategoryId || shopDraft.categoryId || undefined,
+      isCustomImage: isScratchOfferMode ? !usingCatalogImage : undefined,
+      redeemTimeHours: Number(autoVisibleHours) || undefined,
+      claimLimit: winnersNo,
     };
   };
 
@@ -940,9 +976,21 @@ const AddOfferScreen = () => {
   const applyPickedOfferImage = (cropped: CroppedImageFile) => {
     setPickedTemplateFile(cropped);
     setPickedTemplateUri(cropped.uri);
+    setIsCustomImage(true);
     setCustomImageUri('');
     setTemplateSource('upload');
     setSelectedTemplateId('');
+    setEditedBannerUri('');
+    setEditorLayers([]);
+    clearFieldError('bannerImage');
+  };
+
+  const useCatalogProductImage = () => {
+    if (!catalogOfferImageUri) return;
+    setIsCustomImage(false);
+    setPickedTemplateFile(null);
+    setPickedTemplateUri(catalogOfferImageUri);
+    setCustomImageUri('');
     setEditedBannerUri('');
     setEditorLayers([]);
     clearFieldError('bannerImage');
@@ -1100,23 +1148,8 @@ const AddOfferScreen = () => {
     loadSubcategories();
   }, [authToken, selectedCategoryId, isBannerMode, allowedSubcategoryIds, allowedSubcategoryNames, selectedSubcategoryId]);
 
-  const filteredProducts = useMemo(
-    () => filterCatalogByCategory(products, selectedCategoryId, selectedSubcategoryId),
-    [products, selectedCategoryId, selectedSubcategoryId],
-  );
-
-  const filteredServices = useMemo(
-    () => filterCatalogByCategory(services, selectedCategoryId, selectedSubcategoryId),
-    [services, selectedCategoryId, selectedSubcategoryId],
-  );
-  const selectableProducts = useMemo(
-    () => (filteredProducts.length ? filteredProducts : products),
-    [filteredProducts, products],
-  );
-  const selectableServices = useMemo(
-    () => (filteredServices.length ? filteredServices : services),
-    [filteredServices, services],
-  );
+  const selectableProducts = products;
+  const selectableServices = services;
 
   const selectedOfferTypeId = useMemo(() => {
     return rewardTypes.find((r) => (r.value || r._id) === rewardType)?._id || '';
@@ -1229,11 +1262,18 @@ const AddOfferScreen = () => {
   };
 
   useEffect(() => {
-    if (step === 3) {
+    if (step === 3 && !isScratchOfferMode) {
       loadTemplates();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, authToken, selectedCategoryId, selectedSubcategoryId, selectedOfferTypeId]);
+  }, [step, authToken, selectedCategoryId, selectedSubcategoryId, selectedOfferTypeId, isScratchOfferMode]);
+
+  useEffect(() => {
+    if (!isScratchOfferMode) return;
+    setIsCustomImage(false);
+    setPickedTemplateFile(null);
+    setEditedBannerUri('');
+  }, [selectedProductId, selectedServiceId, isScratchOfferMode]);
 
   useEffect(() => {
     setEditedBannerUri('');
@@ -1297,7 +1337,7 @@ const AddOfferScreen = () => {
           }}
         >
           {iconUri ? (
-            <Image source={{ uri: iconUri }} style={styles.rewardIconImage} />
+            <Image source={{ uri: iconUri }} style={styles.rewardIconImage} resizeMode="contain" />
           ) : (
             <View style={[styles.rewardIcon, selected && styles.rewardIconActive]}>
               <MaterialCommunityIcons
@@ -1364,7 +1404,8 @@ const AddOfferScreen = () => {
     }
   };
 
-  const showDynamicTemplateOverlays = templateSource === 'dynamic' && !editedBannerUri;
+  const showDynamicTemplateOverlays =
+    !isScratchOfferMode && templateSource === 'dynamic' && !editedBannerUri;
 
   const OfferMobilePreview = () => (
     <View style={styles.phonePreviewOuter}>
@@ -1376,13 +1417,13 @@ const AddOfferScreen = () => {
           <View style={styles.offerWidePreview}>
             {editedBannerUri || selectedTemplateUri ? (
               editedBannerUri ? (
-                <Image source={{ uri: editedBannerUri }} style={styles.offerWideImage} resizeMode="cover" />
+                <Image source={{ uri: editedBannerUri }} style={styles.offerWideImage} resizeMode="contain" />
               ) : (
                 <DisplayableImage
                   uri={selectedTemplateUri}
                   style={styles.offerWideImage}
                   containerStyle={styles.offerWideImage}
-                  resizeMode="cover"
+                  resizeMode="contain"
                 />
               )
             ) : (
@@ -1430,6 +1471,7 @@ const AddOfferScreen = () => {
                         height: imageSize * 0.5,
                       },
                     ]}
+                    resizeMode="contain"
                   />
                 ) : null}
               </>
@@ -1599,7 +1641,7 @@ const AddOfferScreen = () => {
               {selectedSubOfferType ? (
                 <View style={styles.selectedSubtypeBanner}>
                   {!!resolveAssetUrl(selectedSubOfferType.icon) && (
-                    <Image source={{ uri: resolveAssetUrl(selectedSubOfferType.icon) }} style={styles.selectedSubtypeImage} />
+                    <Image source={{ uri: resolveAssetUrl(selectedSubOfferType.icon) }} style={styles.selectedSubtypeImage} resizeMode="contain" />
                   )}
                   <View style={{ flex: 1 }}>
                     <Text style={styles.selectedSubtypeTitle}>{selectedSubOfferType.label}</Text>
@@ -1791,6 +1833,43 @@ const AddOfferScreen = () => {
                 </View>
               ) : null}
 
+              {isScratchOfferMode ? (
+                <>
+                  <Text style={styles.fieldLabel}>Offer Image</Text>
+                  <Text style={styles.previewHintText}>
+                    {catalogOfferImageUri
+                      ? 'Using the selected product image. You can replace it with a 1:1 camera or gallery photo.'
+                      : 'No product image available. Add a 1:1 camera or gallery photo.'}
+                  </Text>
+                  <View style={styles.bannerSizeCompact}>
+                    <View style={styles.bannerSizeCompactPreview} />
+                    <Text style={styles.bannerSizeCompactText}>1:1 square · no title or text on the image</Text>
+                  </View>
+                  <View style={styles.imageSourceRow}>
+                    <TouchableOpacity style={styles.imageSourceBtn} onPress={pickBannerImageFromCamera}>
+                      <MaterialCommunityIcons name="camera-outline" size={18} color={colors.white} />
+                      <Text style={styles.imageSourceBtnText}>Camera</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.imageSourceBtn} onPress={pickBannerImageFromGallery}>
+                      <MaterialCommunityIcons name="image-outline" size={18} color={colors.white} />
+                      <Text style={styles.imageSourceBtnText}>Gallery</Text>
+                    </TouchableOpacity>
+                  </View>
+                  {isCustomImage && catalogOfferImageUri ? (
+                    <TouchableOpacity style={styles.skipBtn} onPress={useCatalogProductImage}>
+                      <Text style={styles.skipBtnText}>Use product image</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  <Text style={[styles.fieldLabel, { marginTop: 8 }]}>Live Offer Preview</Text>
+                  {isCustomImage ? (
+                    <Text style={styles.previewHintText}>
+                      Camera and gallery photos are cropped to 1:1. Title and text are not shown on the image.
+                    </Text>
+                  ) : null}
+                  <OfferMobilePreview />
+                </>
+              ) : (
+                <>
               <View style={styles.optionalRow}>
                 <Text style={styles.fieldLabel}>Suggested Templates</Text>
                 <TouchableOpacity style={styles.skipBtn} onPress={loadTemplates}>
@@ -1823,7 +1902,7 @@ const AddOfferScreen = () => {
                         uri={resolveTemplateUrl(tpl.url)}
                         style={styles.scratchImage}
                         containerStyle={styles.scratchImage}
-                        resizeMode="cover"
+                        resizeMode="contain"
                       />
                     </TouchableOpacity>
                   ))}
@@ -1867,6 +1946,8 @@ const AddOfferScreen = () => {
                 </Text>
               ) : null}
               <OfferMobilePreview />
+                </>
+              )}
             </View>
           ) : null}
 

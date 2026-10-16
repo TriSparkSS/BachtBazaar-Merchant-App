@@ -313,17 +313,21 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
       return;
     }
 
-    AsyncStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        authToken,
-        merchant,
-        personalDocumentDraft,
-        businessDocumentDraft,
-        shopDraft,
-        storeBrandingDraft,
-      }),
-    ).catch((error) => console.log('Failed to persist app state', error));
+    const timer = setTimeout(() => {
+      AsyncStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          authToken,
+          merchant,
+          personalDocumentDraft,
+          businessDocumentDraft,
+          shopDraft,
+          storeBrandingDraft,
+        }),
+      ).catch((error) => console.log('Failed to persist app state', error));
+    }, 700);
+
+    return () => clearTimeout(timer);
   }, [isHydrated, authToken, merchant, personalDocumentDraft, businessDocumentDraft, shopDraft, storeBrandingDraft]);
 
   const applyProfileData = useCallback((response: any, fallbackMerchant?: Merchant) => {
@@ -357,6 +361,7 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
           phone: normalizePhone(merchantFromProfile?.phone) || normalizePhone(fallbackMerchant?.phone),
           status: merchantFromProfile?.status ?? fallbackMerchant?.status,
           isVerified: merchantFromProfile?.isVerified ?? fallbackMerchant?.isVerified ?? false,
+          isBlueTickEnabled: merchantFromProfile?.isBlueTickEnabled === true,
           isBlocked: merchantFromProfile?.isBlocked === true,
           rejectedReason: merchantFromProfile?.rejectedReason ?? fallbackMerchant?.rejectedReason ?? null,
         }

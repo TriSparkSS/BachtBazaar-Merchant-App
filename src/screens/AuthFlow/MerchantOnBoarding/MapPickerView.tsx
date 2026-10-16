@@ -1,10 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  PermissionsAndroid,
-  Platform,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -18,6 +17,9 @@ import { colors } from '../../../helpers/styles';
 import ScreenHeader from '../../../components/ScreenHeader';
 import { GOOGLE_MAPS_API_KEY } from '../../../config/maps';
 import { appAlert } from '../../../services/dialogService';
+import { useAppContext } from '../../../context/AppContext';
+import { parseGooglePlaceDetails } from '../../../helpers/addressPlaceUtils';
+import { getCurrentPosition, requestLocationPermission } from '../../../helpers/deviceLocation';
 
 const DEFAULT_REGION: Region = {
   latitude: 18.5204,
@@ -91,38 +93,49 @@ const findCityFromComponents = (components: any[] = []) => {
 
 const MapPickerView = () => {
   const navigation = useNavigation<any>();
+  const { shopDraft, saveShopDraft } = useAppContext();
   const mapRef = useRef<MapView | null>(null);
   const reverseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isProgrammaticMoveRef = useRef(false);
   const lastResolvedRef = useRef<{ latitude: number; longitude: number } | null>(null);
-  const [marker, setMarker] = useState({ latitude: DEFAULT_REGION.latitude, longitude: DEFAULT_REGION.longitude });
+  const initialLat = typeof shopDraft.latitude === 'number' ? shopDraft.latitude : DEFAULT_REGION.latitude;
+  const initialLng = typeof shopDraft.longitude === 'number' ? shopDraft.longitude : DEFAULT_REGION.longitude;
+  const [marker, setMarker] = useState({ latitude: initialLat, longitude: initialLng });
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [hasLocationPermission, setHasLocationPermission] = useState(false);
-  const [address, setAddress] = useState('');
-  const [city, setCity] = useState('');
+  const [address, setAddress] = useState(shopDraft.address || '');
+  const [city, setCity] = useState(shopDraft.city || '');
+  const [shopNumber, setShopNumber] = useState('');
+  const [parsedPlace, setParsedPlace] = useState(() => ({
+    area: shopDraft.area || '',
+    address: shopDraft.address || '',
+    address1: shopDraft.address1 || '',
+    city: shopDraft.city || '',
+    state: shopDraft.state || '',
+    pincode: shopDraft.pincode || '',
+    landmark: shopDraft.landmark || '',
+  }));
   const [isResolving, setIsResolving] = useState(false);
+  const [isLocating, setIsLocating] = useState(true);
   const [isMapMoving, setIsMapMoving] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const bottomSafePadding = useSafeBottomPadding(16);
 
-  const requestLocationPermission = async () => {
-    if (Platform.OS !== 'android') {
-      setHasLocationPermission(true);
-      return true;
-    }
-
-    const granted = await PermissionsAndroid.request(
-      PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-      {
-        title: 'Location access needed',
-        message: 'We use your current location to quickly pick your shop address.',
-        buttonPositive: 'Allow',
-        buttonNegative: 'Deny',
-      },
-    );
-    const isGranted = granted === PermissionsAndroid.RESULTS.GRANTED;
-    setHasLocationPermission(isGranted);
-
-    return isGranted;
+  const applyPlaceResult = (details: Record<string, any>, latitude: number, longitude: number, label?: string) => {
+    const parsed = parseGooglePlaceDetails(details);
+    lastResolvedRef.current = { latitude, longitude };
+    setMarker({ latitude, longitude });
+    setAddress(label || details.formatted_address || parsed.address || '');
+    setCity(parsed.city || findCityFromComponents(details.address_components));
+    setParsedPlace({
+      area: parsed.area,
+      address: parsed.address || details.formatted_address || '',
+      address1: parsed.address1,
+      city: parsed.city,
+      state: parsed.state,
+      pincode: parsed.pincode,
+      landmark: parsed.landmark,
+    });
   };
 
   const reverseGeocode = async (latitude: number, longitude: number) => {
@@ -134,9 +147,7 @@ const MapPickerView = () => {
       const data = await response.json();
       const firstResult = data?.results?.[0];
       if (firstResult) {
-        lastResolvedRef.current = { latitude, longitude };
-        setAddress(firstResult.formatted_address || '');
-        setCity(findCityFromComponents(firstResult.address_components));
+        applyPlaceResult(firstResult, latitude, longitude, firstResult.formatted_address);
       }
     } catch (error) {
       appAlert('Address error', 'Unable to fetch address for selected location.');
@@ -145,9 +156,57 @@ const MapPickerView = () => {
     }
   };
 
+  const moveMapTo = (latitude: number, longitude: number, delta = 0.004) => {
+    const nextRegion: Region = {
+      latitude,
+      longitude,
+      latitudeDelta: delta,
+      longitudeDelta: delta,
+    };
+    isProgrammaticMoveRef.current = true;
+    mapRef.current?.animateToRegion(nextRegion, 500);
+    setTimeout(() => {
+      isProgrammaticMoveRef.current = false;
+    }, 700);
+  };
+
+  const locateCurrentPosition = async (showError = false) => {
+    const granted = await requestLocationPermission();
+    setHasLocationPermission(granted);
+    if (!granted) {
+      if (showError) {
+        appAlert('Permission required', 'Please allow location access so we can pin your current location.');
+      }
+      return null;
+    }
+    try {
+      const coords = await getCurrentPosition();
+      setUserLocation(coords);
+      return coords;
+    } catch (error: any) {
+      if (showError) {
+        appAlert('Location not ready', error?.message || 'Unable to read your current location. Drag the map to your shop.');
+      }
+      return userLocation;
+    }
+  };
+
   useEffect(() => {
-    requestLocationPermission();
-    reverseGeocode(DEFAULT_REGION.latitude, DEFAULT_REGION.longitude);
+    const bootstrap = async () => {
+      setIsLocating(true);
+      const coords = await locateCurrentPosition(false);
+      const target = coords || (typeof shopDraft.latitude === 'number' && typeof shopDraft.longitude === 'number'
+        ? { latitude: shopDraft.latitude, longitude: shopDraft.longitude }
+        : null);
+      if (target) {
+        moveMapTo(target.latitude, target.longitude);
+        await reverseGeocode(target.latitude, target.longitude);
+      } else {
+        await reverseGeocode(DEFAULT_REGION.latitude, DEFAULT_REGION.longitude);
+      }
+      setIsLocating(false);
+    };
+    void bootstrap();
     return () => {
       if (reverseTimerRef.current) {
         clearTimeout(reverseTimerRef.current);
@@ -169,37 +228,54 @@ const MapPickerView = () => {
   };
 
   const centerToCurrentLocation = async () => {
-    const hasPermission = await requestLocationPermission();
-    if (!hasPermission) {
-      appAlert('Permission required', 'Please allow location access to use current location.');
+    const coords = await locateCurrentPosition(true);
+    if (!coords) {
       return;
     }
-    if (!userLocation) {
-      appAlert('Location not ready', 'We are still fetching your location. Please try again in a moment.');
-      return;
-    }
+    moveMapTo(coords.latitude, coords.longitude);
+    await onMapPick(coords.latitude, coords.longitude);
+  };
 
-    const nextRegion: Region = {
-      latitude: userLocation.latitude,
-      longitude: userLocation.longitude,
-      latitudeDelta: 0.01,
-      longitudeDelta: 0.01,
-    };
-    isProgrammaticMoveRef.current = true;
-    mapRef.current?.animateToRegion(nextRegion, 500);
-    setTimeout(() => {
-      isProgrammaticMoveRef.current = false;
-    }, 700);
-    await onMapPick(userLocation.latitude, userLocation.longitude);
+  const confirmLocation = async () => {
+    if (!address.trim()) {
+      appAlert('Address required', 'Please wait for the address to load, or search and drop the pin on your shop.');
+      return;
+    }
+    try {
+      setIsSaving(true);
+      const street = shopNumber.trim()
+        ? `${shopNumber.trim()}, ${parsedPlace.address || address}`
+        : parsedPlace.address || address;
+      await saveShopDraft({
+        area: parsedPlace.area || city,
+        pincode: parsedPlace.pincode,
+        address: street,
+        address1: parsedPlace.address1,
+        landmark: parsedPlace.landmark,
+        city: parsedPlace.city || city,
+        state: parsedPlace.state,
+        latitude: marker.latitude,
+        longitude: marker.longitude,
+      });
+      if (navigation.canGoBack()) {
+        navigation.goBack();
+        return;
+      }
+      navigation.navigate('ShopDetails');
+    } catch (error: any) {
+      appAlert('Address', error?.message || 'Unable to save this location. Please try again.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
     <ScreenSafeArea style={styles.container} edges={['top']}>
-      <ScreenHeader title="Select Shop Address" />
+      <ScreenHeader title="Set shop location" subtitle="Search, drag the map, or use current location" />
 
       <View style={styles.searchContainer}>
         <GooglePlacesAutocomplete
-          placeholder="Search address"
+          placeholder="Search area, shop, or landmark"
           minLength={2}
           debounce={250}
           listViewDisplayed="auto"
@@ -217,21 +293,14 @@ const MapPickerView = () => {
           onPress={(data, details = null) => {
             const location = details?.geometry?.location;
             if (!location) return;
-            const nextRegion: Region = {
-              latitude: location.lat,
-              longitude: location.lng,
-              latitudeDelta: 0.01,
-              longitudeDelta: 0.01,
-            };
-            isProgrammaticMoveRef.current = true;
-            mapRef.current?.animateToRegion(nextRegion, 500);
-            setTimeout(() => {
-              isProgrammaticMoveRef.current = false;
-            }, 700);
-            setMarker({ latitude: location.lat, longitude: location.lng });
-            setAddress(details?.formatted_address || data.description || '');
-            setCity(findCityFromComponents(details?.address_components));
-            lastResolvedRef.current = { latitude: location.lat, longitude: location.lng };
+            moveMapTo(location.lat, location.lng);
+            if (details) {
+              applyPlaceResult(details, location.lat, location.lng, details.formatted_address || data.description);
+            } else {
+              setMarker({ latitude: location.lat, longitude: location.lng });
+              setAddress(data.description || '');
+              lastResolvedRef.current = { latitude: location.lat, longitude: location.lng };
+            }
           }}
           styles={{
             textInput: styles.searchInput,
@@ -270,55 +339,63 @@ const MapPickerView = () => {
       />
 
       <View pointerEvents="none" style={styles.centerPinWrapper}>
-        <View style={styles.pinShadow} />
-        <View style={styles.pinBody}>
-          <Feather name="map-pin" size={24} color={colors.white} />
+        <View style={[styles.pinShadow, isMapMoving && styles.pinShadowLifted]} />
+        <View style={[styles.pinBody, isMapMoving && styles.pinBodyLifted]}>
+          <Feather name="map-pin" size={22} color={colors.white} />
         </View>
       </View>
 
       <View style={styles.mapHintBubble}>
         <Text style={styles.mapHintText}>
-          {isMapMoving ? 'Keep moving map to adjust pin' : 'Drag map to place pin at exact shop location'}
+          {isLocating
+            ? 'Finding your current location…'
+            : isMapMoving
+              ? 'Release to drop the pin here'
+              : 'Drag the map to place the pin on your shop'}
         </Text>
       </View>
 
       <TouchableOpacity style={styles.currentLocationBtn} onPress={centerToCurrentLocation}>
         <Feather name="crosshair" size={18} color={colors.white} />
-        <Text style={styles.currentLocationText}>{hasLocationPermission ? 'Use current location' : 'Allow location access'}</Text>
+        <Text style={styles.currentLocationText}>
+          {hasLocationPermission ? 'Use current location' : 'Allow location'}
+        </Text>
       </TouchableOpacity>
 
       <View style={[styles.bottomCard, { paddingBottom: bottomSafePadding }]}>
         <View style={styles.addressRow}>
           <Feather name="map-pin" size={18} color={colors.primary} />
           <View style={{ flex: 1 }}>
-            <Text style={styles.addressTitle}>Selected Address</Text>
-            <Text style={styles.addressText}>{address || 'Tap on map to select address'}</Text>
-            <Text style={styles.cityText}>{city ? `City: ${city}` : 'City: Not detected yet'}</Text>
+            <Text style={styles.addressTitle}>Pinned location</Text>
+            <Text style={styles.addressText}>{address || 'Move the map to your shop'}</Text>
+            <Text style={styles.cityText}>
+              {city ? `${city}${parsedPlace.pincode ? ` · ${parsedPlace.pincode}` : ''}` : 'Detecting area…'}
+            </Text>
           </View>
-          {isResolving ? <ActivityIndicator color={colors.primary} /> : null}
+          {isResolving || isLocating ? <ActivityIndicator color={colors.primary} /> : null}
         </View>
 
+        <TextInput
+          style={styles.shopNumberInput}
+          value={shopNumber}
+          onChangeText={setShopNumber}
+          placeholder="Shop no. / floor / landmark (optional)"
+          placeholderTextColor="#94A3B8"
+        />
+
         <TouchableOpacity
-          style={styles.confirmBtn}
-          onPress={() => {
-            if (!address) {
-              appAlert('Address required', 'Please pick a valid map location.');
-              return;
-            }
-            navigation.navigate({
-              name: 'ShopDetails',
-              params: {
-                selectedAddress: address,
-                selectedCity: city,
-                selectedLatitude: marker.latitude,
-                selectedLongitude: marker.longitude,
-              },
-              merge: true,
-            });
-          }}
+          style={[styles.confirmBtn, (!address || isSaving) && styles.confirmBtnDisabled]}
+          onPress={confirmLocation}
+          disabled={!address || isSaving}
+          activeOpacity={0.9}
         >
-          <Text style={styles.confirmText}>Use This Address</Text>
+          {isSaving ? (
+            <ActivityIndicator color={colors.white} />
+          ) : (
+            <Text style={styles.confirmText}>Confirm location</Text>
+          )}
         </TouchableOpacity>
+        <Text style={styles.nextHint}>Next: capture your shop front photo from this spot (within 100 m).</Text>
       </View>
     </ScreenSafeArea>
   );
@@ -384,9 +461,9 @@ const styles = StyleSheet.create({
   },
   pinBody: {
     position: 'absolute',
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
@@ -395,6 +472,32 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.2,
     shadowRadius: 6,
     elevation: 8,
+  },
+  pinBodyLifted: {
+    transform: [{ translateY: -10 }],
+  },
+  pinShadowLifted: {
+    opacity: 0.35,
+    transform: [{ scaleX: 1.2 }],
+  },
+  shopNumberInput: {
+    marginTop: 12,
+    height: 46,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 12,
+    fontSize: 14,
+    color: '#0F172A',
+    backgroundColor: '#F8FAFC',
+  },
+  confirmBtnDisabled: { opacity: 0.6 },
+  nextHint: {
+    marginTop: 8,
+    fontSize: 12,
+    color: '#64748B',
+    textAlign: 'center',
+    fontWeight: '600',
   },
   mapHintBubble: {
     position: 'absolute',

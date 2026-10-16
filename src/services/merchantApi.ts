@@ -441,7 +441,7 @@ type CreateProductPayload = {
   price: number;
   discounted_price: number;
   stock: number;
-  sku: string;
+  sku?: string;
   thumbnail: string;
   images: string[];
   tags: string[];
@@ -522,6 +522,8 @@ export type MerchantProduct = {
   specifications?: ProductSpecification[];
   is_active?: boolean;
   is_featured?: boolean;
+  approval_status?: string;
+  rejection_reason?: string | null;
   createdAt?: string;
   updatedAt?: string;
 };
@@ -577,7 +579,7 @@ type UpdateProductPayload = {
   price: number;
   discounted_price: number;
   stock: number;
-  sku: string;
+  sku?: string;
   thumbnail: string;
   images: string[];
   tags: string[];
@@ -715,7 +717,9 @@ export const createMerchantProductRequest = async (token: string, payload: Creat
   formData.append('price', String(payload.price));
   formData.append('discounted_price', String(payload.discounted_price));
   formData.append('stock', String(payload.stock));
-  formData.append('sku', payload.sku);
+  if (payload.sku?.trim()) {
+    formData.append('sku', payload.sku.trim());
+  }
   formData.append('is_active', String(payload.is_active));
   formData.append('is_featured', String(payload.is_featured));
   (payload.tags || []).forEach((tag) => formData.append('tags', tag));
@@ -1172,6 +1176,7 @@ export type MerchantOfferFormInput = {
   endDate: string;
   minimumPurchaseAmount: number;
   discountPercentage: number;
+  discountValue?: number;
   numberOfWinners: number;
   onlyForWalkInCustomers?: boolean;
   qrRedemptionRequired?: boolean;
@@ -1179,6 +1184,12 @@ export type MerchantOfferFormInput = {
   termsAndConditions?: string;
   latitude: number;
   longitude: number;
+  productId?: string;
+  categoryId?: string;
+  isCustomImage?: boolean;
+  redeemTimeHours?: number;
+  claimLimit?: number;
+  isTextShown?: boolean;
 };
 
 const appendOfferThumbnail = async (formData: FormData, input: any) => {
@@ -1240,6 +1251,7 @@ const buildMerchantOfferFormData = async ({
   endDate,
   minimumPurchaseAmount,
   discountPercentage,
+  discountValue,
   numberOfWinners,
   onlyForWalkInCustomers,
   qrRedemptionRequired,
@@ -1247,6 +1259,12 @@ const buildMerchantOfferFormData = async ({
   termsAndConditions,
   latitude,
   longitude,
+  productId,
+  categoryId,
+  isCustomImage,
+  redeemTimeHours,
+  claimLimit,
+  isTextShown,
 }: Omit<MerchantOfferFormInput, 'token'>) => {
   const formData = new FormData();
   await appendOfferThumbnail(formData, thumbnail);
@@ -1260,7 +1278,11 @@ const buildMerchantOfferFormData = async ({
   formData.append('start_date', startDate);
   formData.append('end_date', endDate);
   formData.append('minimum_purchase_amount', String(minimumPurchaseAmount));
-  formData.append('discount_percentage', String(discountPercentage));
+  if (discountValue != null && Number.isFinite(discountValue)) {
+    formData.append('discount_value', String(discountValue));
+  } else {
+    formData.append('discount_percentage', String(discountPercentage));
+  }
   formData.append('number_of_winners', String(numberOfWinners));
   if (typeof onlyForWalkInCustomers === 'boolean') {
     formData.append('only_for_walk_in_customers', String(onlyForWalkInCustomers));
@@ -1276,6 +1298,24 @@ const buildMerchantOfferFormData = async ({
   }
   formData.append('lat', String(latitude));
   formData.append('lng', String(longitude));
+  if (productId?.trim()) {
+    formData.append('product_id', productId.trim());
+  }
+  if (categoryId?.trim()) {
+    formData.append('category_id', categoryId.trim());
+  }
+  if (typeof isCustomImage === 'boolean') {
+    formData.append('isCustomImage', String(isCustomImage));
+  }
+  if (redeemTimeHours != null && Number.isFinite(redeemTimeHours)) {
+    formData.append('redeem_time_hours', String(redeemTimeHours));
+  }
+  if (claimLimit != null && Number.isFinite(claimLimit)) {
+    formData.append('claim_limit', String(claimLimit));
+  }
+  if (typeof isTextShown === 'boolean') {
+    formData.append('is_text_shown', String(isTextShown));
+  }
   return formData;
 };
 
@@ -1291,6 +1331,7 @@ export const createMerchantOfferRequest = ({
   endDate,
   minimumPurchaseAmount,
   discountPercentage,
+  discountValue,
   numberOfWinners,
   onlyForWalkInCustomers,
   qrRedemptionRequired,
@@ -1298,6 +1339,12 @@ export const createMerchantOfferRequest = ({
   termsAndConditions,
   latitude,
   longitude,
+  productId,
+  categoryId,
+  isCustomImage,
+  redeemTimeHours,
+  claimLimit,
+  isTextShown,
 }: MerchantOfferFormInput) =>
   buildMerchantOfferFormData({
     thumbnail,
@@ -1310,6 +1357,7 @@ export const createMerchantOfferRequest = ({
     endDate,
     minimumPurchaseAmount,
     discountPercentage,
+    discountValue,
     numberOfWinners,
     onlyForWalkInCustomers,
     qrRedemptionRequired,
@@ -1317,17 +1365,26 @@ export const createMerchantOfferRequest = ({
     termsAndConditions,
     latitude,
     longitude,
+    productId,
+    categoryId,
+    isCustomImage,
+    redeemTimeHours,
+    claimLimit,
+    isTextShown,
   }).then((formData) =>
-    apiRequest<{ success: boolean; message: string; data?: Record<string, any> }>(`${API_ROOT}/offers`, {
-      method: 'POST',
-      body: formData,
-      token,
-      isFormData: true,
-      extraHeaders: {
-        'x-client-id': PRODUCT_CLIENT_ID,
-        'x-client-secret': PRODUCT_CLIENT_SECRET,
+    apiRequest<{ success: boolean; message: string; data?: Record<string, any>; approval_status?: string }>(
+      displayType === 'all' ? `${API_ROOT}/offers/all` : `${API_ROOT}/offers`,
+      {
+        method: 'POST',
+        body: formData,
+        token,
+        isFormData: true,
+        extraHeaders: {
+          'x-client-id': PRODUCT_CLIENT_ID,
+          'x-client-secret': PRODUCT_CLIENT_SECRET,
+        },
       },
-    }),
+    ),
   );
 
 export const createCalendarOfferRequest = async ({
@@ -1408,6 +1465,9 @@ export type MerchantOffer = {
   title?: string;
   description?: string;
   thumbnail?: string;
+  approval_status?: string;
+  isCustomImage?: boolean;
+  is_text_shown?: boolean;
   minimum_purchase_amount?: number;
   discount_percentage?: number;
   discount_value?: number | null;
@@ -1421,6 +1481,9 @@ export type MerchantOffer = {
   paused_at?: string;
   pause_reason?: string;
   is_deleted?: boolean;
+  shop_id?: string | { _id?: string };
+  shopId?: string | { _id?: string };
+  shop?: { _id?: string; id?: string };
   createdAt?: string;
   updatedAt?: string;
 };
@@ -1513,6 +1576,7 @@ export const saveOfferDraftRequest = (input: MerchantOfferFormInput) =>
     endDate: input.endDate,
     minimumPurchaseAmount: input.minimumPurchaseAmount,
     discountPercentage: input.discountPercentage,
+    discountValue: input.discountValue,
     numberOfWinners: input.numberOfWinners,
     onlyForWalkInCustomers: input.onlyForWalkInCustomers,
     qrRedemptionRequired: input.qrRedemptionRequired,
@@ -1520,6 +1584,12 @@ export const saveOfferDraftRequest = (input: MerchantOfferFormInput) =>
     termsAndConditions: input.termsAndConditions,
     latitude: input.latitude,
     longitude: input.longitude,
+    productId: input.productId,
+    categoryId: input.categoryId,
+    isCustomImage: input.isCustomImage,
+    redeemTimeHours: input.redeemTimeHours,
+    claimLimit: input.claimLimit,
+    isTextShown: input.isTextShown,
   }).then((formData) =>
     apiRequest<{ success: boolean; message?: string; data?: OfferDraft }>(`${API_ROOT}/draft/offers`, {
       method: 'POST',
@@ -1873,13 +1943,15 @@ export const createMerchantServiceFromSuggestionRequest = async (
 
 export const createMerchantProductFromSuggestionRequest = (
   token: string,
-  payload: { suggestion_id: string; price: number; stock: number; sku: string },
+  payload: { suggestion_id: string; price: number; stock: number; sku?: string },
 ) => {
   const body = new URLSearchParams();
   body.append('suggestion_id', payload.suggestion_id);
   body.append('price', String(payload.price));
   body.append('stock', String(payload.stock));
-  body.append('sku', payload.sku.trim());
+  if (payload.sku?.trim()) {
+    body.append('sku', payload.sku.trim());
+  }
 
   return apiRequest<{ success: boolean; message?: string; autoApproved?: boolean; product?: MerchantProduct }>(
     'https://bachatbazaar.tech/api/merchant/products',
@@ -1996,6 +2068,7 @@ export const createBannerRequest = ({
   longitude,
   bannerTypeId,
   termsAndConditions,
+  isTextShown,
 }: {
   token: string;
   title: string;
@@ -2009,6 +2082,7 @@ export const createBannerRequest = ({
   longitude: number;
   bannerTypeId: string;
   termsAndConditions?: string;
+  isTextShown?: boolean;
 }) => {
   const createRequest = async () => {
     const formData = new FormData();
@@ -2022,6 +2096,9 @@ export const createBannerRequest = ({
     formData.append('lat', String(latitude));
     formData.append('lng', String(longitude));
     formData.append('banner_type_id', bannerTypeId);
+    if (typeof isTextShown === 'boolean') {
+      formData.append('is_text_shown', String(isTextShown));
+    }
     if (termsAndConditions?.trim()) {
       formData.append('terms_and_conditions', termsAndConditions.trim());
     }
@@ -2233,18 +2310,28 @@ export const submitMerchantBidRequest = ({
   offerPrice,
   additionalOfferNotes,
   quickTemplateIds = [],
+  productId,
+  serviceId,
 }: {
   token: string;
   requestId: string;
   offerPrice: number;
   additionalOfferNotes?: string;
   quickTemplateIds?: string[];
+  productId?: string;
+  serviceId?: string;
 }) => {
   const params = new URLSearchParams();
   params.append('requestId', requestId);
   params.append('offerPrice', String(offerPrice));
   if (additionalOfferNotes?.trim()) {
     params.append('additionalOfferNotes', additionalOfferNotes.trim());
+  }
+  if (productId?.trim()) {
+    params.append('product_id', productId.trim());
+  }
+  if (serviceId?.trim()) {
+    params.append('service_id', serviceId.trim());
   }
   quickTemplateIds.forEach((templateId) => {
     if (templateId) {
@@ -2355,6 +2442,25 @@ export const redeemOfferMerchantRequest = (token: string, offerId: string, userI
       isUrlEncoded: true,
     },
   );
+};
+
+export const trackMerchantRedeemClickRequest = (
+  token: string,
+  payload: { offerId: string; userId: string; shopId?: string },
+) => {
+  const params = new URLSearchParams();
+  params.append('userId', payload.userId);
+  params.append('offerId', payload.offerId);
+  if (payload.shopId) {
+    params.append('shopId', payload.shopId);
+  }
+
+  return apiRequest<{ success: boolean; message?: string }>(`${API_ROOT}/click/merchant/redeem`, {
+    method: 'POST',
+    token,
+    body: params.toString(),
+    isUrlEncoded: true,
+  });
 };
 
 export type MerchantStatsOverview = {
@@ -2617,22 +2723,34 @@ const normalizeDailyBreakdown = (entries?: MerchantAnalyticsDailyPoint[]) => {
 };
 
 export const fetchMerchantAnalyticsRequest = (token: string, days: number) =>
-  apiRequest<MerchantAnalyticsResponse>(`${MERCHANT_API_BASE}/analytics?days=${days}`, {
-    method: 'GET',
-    token,
-  }).then((response) => ({
-    ...response,
-    timeframeDays: Number(response.timeframeDays ?? days),
-    summary: {
-      totalViewers: Number(response.summary?.totalViewers ?? 0),
-      offerClicks: Number(response.summary?.offerClicks ?? 0),
-      redeems: Number(response.summary?.redeems ?? 0),
-      footfall: Number(response.summary?.footfall ?? 0),
-      conversionRates: response.summary?.conversionRates,
-      merchantStatsOverview: response.summary?.merchantStatsOverview,
+  apiRequest<MerchantAnalyticsResponse & { summary?: Record<string, any> }>(
+    `${API_ROOT}/shop/analytics/overview?days=${days}`,
+    {
+      method: 'GET',
+      token,
     },
-    dailyBreakdown: normalizeDailyBreakdown(response.dailyBreakdown),
-  }));
+  ).then((response) => {
+    const raw = (response.summary || {}) as Record<string, any>;
+    const shopClicks = Number(raw.totalShopClicks ?? raw.totalViewers ?? 0);
+    const offerClicks = Number(raw.totalOfferClicks ?? raw.offerClicks ?? 0);
+    const redeems = Number(raw.totalRedeems ?? raw.redeems ?? 0);
+    return {
+      ...response,
+      timeframeDays: Number(response.timeframeDays ?? days),
+      summary: {
+        totalViewers: shopClicks,
+        offerClicks,
+        redeems,
+        footfall: redeems,
+        conversionRates: {
+          clickToRedeem: raw.clickToRedeemRate || raw.conversionRates?.clickToRedeem || '0%',
+          redeemToClaimFootfall: raw.conversionRates?.redeemToClaimFootfall || '100%',
+        },
+        merchantStatsOverview: raw.merchantStatsOverview,
+      },
+      dailyBreakdown: normalizeDailyBreakdown(response.dailyBreakdown),
+    };
+  });
 
 export const fetchTopPerformingOffersRequest = (token: string, days?: number) => {
   const query = days != null ? `?days=${days}` : '';

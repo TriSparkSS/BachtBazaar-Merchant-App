@@ -32,6 +32,16 @@ export const resolveMerchantItemModeWithCategories = (
   return normalizeItemMode(match?.type);
 };
 
+export const resolveCatalogKind = (
+  shopDraft: ShopDraftLike,
+  categories: Category[] = [],
+): 'product' | 'service' => {
+  const mode = categories.length
+    ? resolveMerchantItemModeWithCategories(shopDraft, categories)
+    : resolveMerchantItemModeFromDraft(shopDraft);
+  return mode === 'service' ? 'service' : 'product';
+};
+
 export const getItemThumbnailUri = (
   item: { thumbnail?: string; image?: string; images?: string[] },
   resolveAssetUrl: (url?: string) => string,

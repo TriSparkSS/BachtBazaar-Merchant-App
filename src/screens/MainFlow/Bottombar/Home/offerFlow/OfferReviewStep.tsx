@@ -146,7 +146,7 @@ const OfferReviewStep = ({
     return (
       <View style={styles.itemChip}>
         {thumb ? (
-          <Image source={{ uri: thumb }} style={styles.itemChipImage} />
+          <Image source={{ uri: thumb }} style={styles.itemChipImage} resizeMode="contain" />
         ) : (
           <View style={styles.itemChipImageFallback}>
             <MaterialCommunityIcons

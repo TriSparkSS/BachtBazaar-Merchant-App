@@ -18,11 +18,10 @@ import Feather from 'react-native-vector-icons/Feather';
 import { colors, fonts, screenWidth } from '../../../helpers/styles';
 import ScreenHeader from '../../../components/ScreenHeader';
 import { useNavigation } from '@react-navigation/native';
-import { launchImageLibrary } from 'react-native-image-picker';
+import { pickCompressedImage } from '../../../helpers/imageCompression';
 import { useAppContext } from '../../../context/AppContext';
 import { updateMerchantProfileRequest } from '../../../services/merchantApi';
 import { appAlert } from '../../../services/dialogService';
-import { validateImageUnderOneMb } from '../../../helpers/fileValidation';
 import { toAbsoluteMediaUrl } from '../../../helpers/mediaUrl';
 import { resolveProfileImageUri } from '../../../helpers/profileDocumentUtils';
 import {
@@ -160,34 +159,11 @@ const EditProfileView = () => {
 
     const pickProfileImage = async () => {
         try {
-            const result = await launchImageLibrary({
-                mediaType: 'photo',
-                selectionLimit: 1,
-                quality: 0.6,
-                maxWidth: 1280,
-                maxHeight: 1280,
-                includeBase64: false,
-            });
-
-            const asset = result.assets?.[0];
-            if (!asset?.uri) {
+            const picked = await pickCompressedImage('gallery', `profile-${Date.now()}.jpg`);
+            if (!picked?.uri) {
                 return;
             }
-
-            const normalizedImage = {
-                uri: asset.uri,
-                type: asset.type || 'image/jpeg',
-                name: asset.fileName || `profile-${Date.now()}.jpg`,
-                fileSize: asset.fileSize,
-            };
-
-            const imageValidation = validateImageUnderOneMb(normalizedImage);
-            if (!imageValidation.valid) {
-                appAlert('Image too large', imageValidation.message);
-                return;
-            }
-
-            setNewProfileImage(normalizedImage);
+            setNewProfileImage(picked);
         } catch (err) {
             appAlert('Image failed', 'Unable to select profile image right now.');
         }

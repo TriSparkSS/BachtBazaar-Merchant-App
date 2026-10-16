@@ -21,7 +21,6 @@ import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityI
 import { ScreenBackButton } from '../../../../components/ScreenHeader';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { pickOfferSquareImageOrNull } from '../../../../helpers/pickOfferSquareImage';
-import { validateImageUnderOneMb } from '../../../../helpers/fileValidation';
 import { appAlert } from '../../../../services/dialogService';
 import { resolveDisplayableImageUri } from '../../../../helpers/resolveDisplayableImageUri';
 import { computeCanvasSize, getImageDimensions } from '../../../../helpers/templateCanvasUtils';
@@ -536,16 +535,6 @@ const OfferTemplateEditorScreen = () => {
   // ── Image picker ───────────────────────────────────────────────────────────
   const applyPickedEditorImage = useCallback(
     (uri: string, replace: boolean) => {
-      const valid = validateImageUnderOneMb({
-        uri,
-        type: 'image/jpeg',
-        name: `offer-image-${Date.now()}.jpg`,
-      });
-      if (!valid.valid) {
-        appAlert('Image too large', valid.message || 'Please choose image below 1MB.');
-        return;
-      }
-
       if (replace && selectedLayer?.type === 'image') {
         updateLayer(selectedLayer.id, { uri });
         return;
@@ -791,6 +780,7 @@ const OfferTemplateEditorScreen = () => {
                   borderRadius: layer.radius ?? 12,
                   opacity: layer.opacity ?? 1,
                 }}
+                resizeMode="contain"
               />
               {active && !isSavingBanner && <ResizeDot />}
             </View>
@@ -972,7 +962,7 @@ const OfferTemplateEditorScreen = () => {
           <Image
             source={{ uri: templateUri }}
             style={StyleSheet.absoluteFillObject}
-            resizeMode={isQrMode ? 'contain' : 'cover'}
+            resizeMode="contain"
           />
           <View
             style={[
