@@ -143,11 +143,20 @@ export const updatePasswordRequest = (token: string, oldPassword: string, newPas
     token,
   });
 
-export const forgotPasswordRequest = (token: string, newPassword: string) =>
-  apiRequest<{ success: boolean; message?: string }>('https://bachatbazaar.tech/api/merchant/auth/forgot-password', {
-    method: 'POST',
-    body: { token, newPassword },
-  });
+export const forgotPasswordRequest = (token: string, newPassword: string) => {
+  const params = new URLSearchParams();
+  params.append('newPassword', newPassword);
+
+  return apiRequest<{ success: boolean; message?: string }>(
+    'https://bachatbazaar.tech/api/merchant/auth/forgot-password',
+    {
+      method: 'POST',
+      token,
+      body: params.toString(),
+      isUrlEncoded: true,
+    },
+  );
+};
 
 export const formatPhoneForDisplay = (phone: string) => {
   const digits = normalizePhoneForApi(phone);
