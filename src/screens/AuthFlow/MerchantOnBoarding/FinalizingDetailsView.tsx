@@ -84,6 +84,24 @@ const normalizeDay = (day: ShopOpeningHours[DayKey]) => ({
     isClosed: Boolean(day?.isClosed),
 });
 
+const isLocalMediaUri = (uri?: string) => /^(file:|content:)/i.test(String(uri || ''));
+
+const resolveDraftMedia = (localFile: any, remoteUrl?: string) => {
+    if (isLocalMediaUri(localFile?.uri)) {
+        return localFile;
+    }
+    if (isLocalMediaUri(remoteUrl)) {
+        return { uri: remoteUrl };
+    }
+    if (localFile?.uri) {
+        return localFile;
+    }
+    if (remoteUrl) {
+        return { uri: remoteUrl };
+    }
+    return null;
+};
+
 const formatDisplayTime = (time?: string) => {
     if (!time) {
         return '—';
@@ -133,22 +151,18 @@ const FinalizingDetailsView = () => {
 
     useFocusEffect(
         React.useCallback(() => {
-            if (storeBrandingDraft.logoUrl) {
-                setLogo({ uri: storeBrandingDraft.logoUrl });
-            } else if (storeBrandingDraft.logo?.uri) {
-                setLogo(storeBrandingDraft.logo);
+            const nextLogo = resolveDraftMedia(storeBrandingDraft.logo, storeBrandingDraft.logoUrl);
+            if (nextLogo?.uri) {
+                setLogo(nextLogo);
             }
-            if (storeBrandingDraft.bannerUrl) {
-                setBanner({ uri: storeBrandingDraft.bannerUrl });
-            } else if (storeBrandingDraft.banner?.uri) {
-                setBanner(storeBrandingDraft.banner);
+            const nextBanner = resolveDraftMedia(storeBrandingDraft.banner, storeBrandingDraft.bannerUrl);
+            if (nextBanner?.uri) {
+                setBanner(nextBanner);
             }
-            const nextStoreFront =
-                storeBrandingDraft.storeFrontImage?.uri
-                    ? storeBrandingDraft.storeFrontImage
-                    : storeBrandingDraft.storeFrontUrl
-                      ? { uri: storeBrandingDraft.storeFrontUrl }
-                      : null;
+            const nextStoreFront = resolveDraftMedia(
+                storeBrandingDraft.storeFrontImage,
+                storeBrandingDraft.storeFrontUrl,
+            );
             if (nextStoreFront?.uri) {
                 setStoreFront(nextStoreFront);
             }
@@ -242,8 +256,9 @@ const FinalizingDetailsView = () => {
                 normalizedFile,
                 normalizedFile.name || `shop-logo-${Date.now()}.jpg`,
             );
-            setLogo(preparedFile);
-            saveStoreBrandingDraft({ logo: preparedFile });
+            const nextLogo = { ...preparedFile, previewKey: Date.now() };
+            setLogo(nextLogo);
+            void saveStoreBrandingDraft({ logo: nextLogo, logoUrl: '' });
             setFieldErrors((prev) => clearFieldError(prev, 'logo'));
         } catch (err) {
             if (isErrorWithCode(err) && err.code === errorCodes.OPERATION_CANCELED) {
@@ -263,8 +278,9 @@ const FinalizingDetailsView = () => {
                 normalizedFile,
                 normalizedFile.name || `shop-banner-${Date.now()}.jpg`,
             );
-            setBanner(preparedFile);
-            saveStoreBrandingDraft({ banner: preparedFile });
+            const nextBanner = { ...preparedFile, previewKey: Date.now() };
+            setBanner(nextBanner);
+            void saveStoreBrandingDraft({ banner: nextBanner, bannerUrl: '' });
             setFieldErrors((prev) => clearFieldError(prev, 'banner'));
         } catch (err) {
             if (isErrorWithCode(err) && err.code === errorCodes.OPERATION_CANCELED) {
@@ -537,7 +553,12 @@ const FinalizingDetailsView = () => {
                         <View style={styles.logoContainer}>
                             <View style={styles.logoCircle}>
                                 {logo?.uri ? (
-                                    <DisplayableImage uri={toAbsoluteMediaUrl(logo.uri)} style={styles.logoImage} resizeMode="contain" />
+                                    <DisplayableImage
+                                        key={String(logo.previewKey || logo.uri)}
+                                        uri={toAbsoluteMediaUrl(logo.uri)}
+                                        style={styles.logoImage}
+                                        resizeMode="contain"
+                                    />
                                 ) : (
                                     <Image 
                                         source={{ uri: 'https://cdn-icons-png.flaticon.com/512/3135/3135715.png' }} 
@@ -613,6 +634,7 @@ const FinalizingDetailsView = () => {
                         <TouchableOpacity style={[styles.bannerUploadBox, fieldErrors.banner && styles.uploadBoxError]} onPress={pickBanner}>
                             {banner?.uri ? (
                                 <BrandingMediaPreview
+                                    key={String(banner.previewKey || banner.uri)}
                                     uri={banner.uri}
                                     demoSource={DEMO_SHOP_BANNER}
                                     imageStyle={styles.bannerImage}
