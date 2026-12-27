@@ -175,7 +175,7 @@ const HomeSideDrawer = ({ visible, onClose }: Props) => {
       requestAnimationFrame(() => navigation.navigate(route, params));
     };
     if (requiresActive) {
-      runIfAccountActive(accountAccess.isActive, open);
+      runIfAccountActive(accountAccess, open);
       return;
     }
     open();
@@ -226,7 +226,7 @@ const HomeSideDrawer = ({ visible, onClose }: Props) => {
       setIsSavingQr(true);
       const uri = await captureQr();
       const safeShopName = shopName.replace(/[^\w\-]+/g, '_').slice(0, 24) || 'store';
-      await saveImageToGallery(uri, `bachatbazaar_store_qr_${safeShopName}_${Date.now()}.png`);
+      await saveImageToGallery(uri, `nearet_store_qr_${safeShopName}_${Date.now()}.png`);
       appAlert('Saved to gallery', 'Your store QR image has been saved.');
     } catch (error: any) {
       appAlert('Download failed', error?.message || 'Unable to save QR code right now.');
@@ -363,9 +363,9 @@ const HomeSideDrawer = ({ visible, onClose }: Props) => {
     },
     {
       key: 'about',
-      label: 'About Bachat Bazaar',
+      label: 'About NearEt',
       icon: 'information-outline',
-      onPress: () => go('LegalDocumentScreen', { slug: 'about-us', title: 'About Bachat Bazaar' }),
+      onPress: () => go('LegalDocumentScreen', { slug: 'about-us', title: 'About NearEt' }),
     },
   ];
 

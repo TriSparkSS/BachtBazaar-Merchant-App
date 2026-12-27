@@ -133,13 +133,7 @@ export const getDefaultReviveDraft = (
   };
 };
 
-export const getCalendarEndDateForApi = (startKey: string) => {
-  const start = parseYmdDate(startKey);
-  if (!start) return startKey;
-  const end = new Date(start);
-  end.setDate(start.getDate() + 1);
-  return toLocalYmd(end);
-};
+export const getCalendarEndDateForApi = (startKey: string) => startKey;
 
 export const findFirstValidCalendarDate = (
   liveOffers: MerchantOffer[],

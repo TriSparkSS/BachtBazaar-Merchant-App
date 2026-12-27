@@ -36,6 +36,7 @@ import {
   isSameProductSubtype,
   isWithPurchaseSubtype,
   RewardCategory,
+  subtypeToken,
 } from './rewardTypeUtils';
 import { getItemThumbnailUri, MerchantItemMode } from './merchantItemMode';
 import SelectDropdown from './SelectDropdown';
@@ -69,6 +70,7 @@ export type RewardSetupState = {
   percentageMode: 'flat' | 'upto';
   flatDiscountScope: 'cart' | 'product';
   customRewardName: string;
+  extraProductIds: string[];
 };
 
 type Props = {
@@ -81,6 +83,7 @@ type Props = {
   selectableServices: MerchantService[];
   isLoadingTargetData: boolean;
   resolveAssetUrl: (url?: string) => string;
+  productImages?: Record<string, string>;
   onOfferLabelChange?: (label: string) => void;
   merchantItemMode: MerchantItemMode;
   fieldErrors?: OfferFieldErrors;
@@ -96,6 +99,7 @@ const OfferRewardSetupStep = ({
   selectableServices,
   isLoadingTargetData,
   resolveAssetUrl,
+  productImages = {},
   onOfferLabelChange,
   merchantItemMode,
   fieldErrors = {},
@@ -105,6 +109,9 @@ const OfferRewardSetupStep = ({
   const [previewInfoOpen, setPreviewInfoOpen] = useState(false);
   const category = getRewardCategory(selectedRewardType);
   const theme = getCategoryTheme(category);
+
+  const imageForItem = (item: { _id: string }) =>
+    productImages[item._id] || getItemThumbnailUri(item as any, resolveAssetUrl);
 
   const selectedSubOfferType = useMemo(
     () => subOfferTypes.find((item) => item._id === state.selectedSubOfferTypeId) || null,
@@ -402,12 +409,19 @@ const OfferRewardSetupStep = ({
   );
 
   const catalogTypeForMode = merchantItemMode === 'service' ? 'service' : 'product';
+  const subtypeText = subtypeToken(selectedSubOfferType);
+  const isEntireBillPercentage =
+    category === 'percentage' &&
+    (subtypeText.includes('entire') ||
+      subtypeText.includes('bill') ||
+      (state.percentageMode === 'flat' && !subtypeText.includes('product') && !subtypeText.includes('item')));
 
   const openCatalogPicker = (
     selectedProductId: string,
     selectedServiceId: string,
     title: string,
     onPicked: (result: CatalogPickerResult) => void,
+    options?: { allowMultiple?: boolean; selectedIds?: string[]; onSelectMany?: (results: CatalogPickerResult[]) => void },
   ) => {
     if (merchantItemMode === 'unknown') return;
     navigation.navigate('OfferCatalogPickerScreen', {
@@ -417,6 +431,9 @@ const OfferRewardSetupStep = ({
       preloadedProducts: selectableProducts,
       preloadedServices: selectableServices,
       onSelect: onPicked,
+      allowMultiple: options?.allowMultiple,
+      selectedIds: options?.selectedIds,
+      onSelectMany: options?.onSelectMany,
     });
   };
 
@@ -456,9 +473,9 @@ const OfferRewardSetupStep = ({
 
         {selectedItem ? (
           <View style={styles.selectedItemCard}>
-            {getItemThumbnailUri(selectedItem as any, resolveAssetUrl) ? (
+            {imageForItem(selectedItem) ? (
               <Image
-                source={{ uri: getItemThumbnailUri(selectedItem as any, resolveAssetUrl) }}
+                source={{ uri: imageForItem(selectedItem) }}
                 style={styles.itemImage}
                 resizeMode="contain"
               />
@@ -496,6 +513,59 @@ const OfferRewardSetupStep = ({
           </TouchableOpacity>
         )}
         {errorMessage ? <Text style={styles.fieldErrorText}>{errorMessage}</Text> : null}
+      </View>
+    );
+  };
+
+  const renderMultiProductPicker = () => {
+    const selected = selectableProducts.filter((product) => state.extraProductIds.includes(product._id));
+    return (
+      <View style={styles.sectionGap}>
+        <SectionHeader
+          title="Select Products"
+          infoText="Choose one or more products for this entire-bill offer. Customers see these in the offer preview."
+        />
+        {selected.map((product) => (
+          <View key={product._id} style={styles.selectedItemCard}>
+            {imageForItem(product) ? (
+              <Image
+                source={{ uri: imageForItem(product) }}
+                style={styles.itemImage}
+                resizeMode="contain"
+              />
+            ) : (
+              <View style={styles.itemImageFallback}>
+                <MaterialCommunityIcons name="package-variant" size={22} color="#94A3B8" />
+              </View>
+            )}
+            <View style={{ flex: 1 }}>
+              <Text style={styles.itemTitle}>{product.name}</Text>
+              <Text style={styles.itemPrice}>{formatRupee(product.discounted_price ?? product.price ?? 0)}</Text>
+            </View>
+            <TouchableOpacity
+              style={styles.changeBtn}
+              onPress={() =>
+                onChange({ extraProductIds: state.extraProductIds.filter((id) => id !== product._id) })
+              }
+            >
+              <Text style={styles.changeBtnText}>Remove</Text>
+            </TouchableOpacity>
+          </View>
+        ))}
+        <TouchableOpacity
+          style={styles.addItemBtn}
+          onPress={() =>
+            openCatalogPicker('', '', 'Select products', () => undefined, {
+              allowMultiple: true,
+              selectedIds: state.extraProductIds,
+              onSelectMany: (results) =>
+                onChange({ extraProductIds: Array.from(new Set(results.map((item) => item.id))) }),
+            })
+          }
+        >
+          <MaterialCommunityIcons name="plus-circle-outline" size={18} color={theme.accent} />
+          <Text style={[styles.addItemBtnText, { color: theme.accent }]}>Select products</Text>
+        </TouchableOpacity>
       </View>
     );
   };
@@ -703,6 +773,7 @@ const OfferRewardSetupStep = ({
         ? renderSubtypeCards('Discount Type', 'Choose how you want to give the percentage discount.')
         : null}
       {category === 'percentage' && subOfferTypes.length === 0 ? renderPercentageExtras() : null}
+      {isEntireBillPercentage ? renderMultiProductPicker() : null}
 
       {category === 'flat_discount' && subOfferTypes.length > 0
         ? renderSubtypeCards(
@@ -730,6 +801,8 @@ const OfferRewardSetupStep = ({
               : 'Select the option that matches your offer.',
           )
         : null}
+
+      {category === 'flat_discount' && state.flatDiscountScope === 'cart' ? renderMultiProductPicker() : null}
 
       {category === 'flat_discount' && state.flatDiscountScope === 'product'
         ? renderProductPicker(

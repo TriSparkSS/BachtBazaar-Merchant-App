@@ -11,20 +11,35 @@ import {
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import Feather from 'react-native-vector-icons/Feather';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import ScreenSafeArea from '../../../../components/ScreenSafeArea';
 import ScreenHeader from '../../../../components/ScreenHeader';
 import MerchantBlueTick from '../../../../components/MerchantBlueTick';
 import { colors } from '../../../../helpers/styles';
 import { useAppContext } from '../../../../context/AppContext';
 import { updatePasswordRequest } from '../../../../services/authApi';
-import { deleteMerchantAccountRequest } from '../../../../services/merchantApi';
+import { deleteMerchantAccountRequest, submitMerchantEditRequest } from '../../../../services/merchantApi';
 import { appAlert } from '../../../../services/dialogService';
 import { performMerchantLogout } from '../../../../helpers/merchantLogout';
+import {
+  editRequestStatusLabel,
+  editRequestStatusMessage,
+  formatBlueTickStatus,
+  runIfCanEditMerchant,
+} from '../../../../helpers/editRequest';
+import { clearEditWizard, EDIT_WIZARD_PARAMS } from '../../../../helpers/editWizard';
 
 const AccountSettingsScreen = () => {
   const navigation = useNavigation<any>();
-  const { merchant, authToken, clearSession } = useAppContext();
+  const {
+    merchant,
+    authToken,
+    clearSession,
+    accountAccess,
+    refreshMerchantProfile,
+    updateMerchant,
+  } = useAppContext();
+  const [isRequestingEdit, setIsRequestingEdit] = useState(false);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -116,6 +131,42 @@ const AccountSettingsScreen = () => {
     );
   };
 
+  useFocusEffect(
+    React.useCallback(() => {
+      if (!authToken) {
+        return;
+      }
+      void refreshMerchantProfile();
+    }, [authToken, refreshMerchantProfile]),
+  );
+
+  const handleSendEditRequest = async () => {
+    if (!authToken) {
+      appAlert('Session expired', 'Please login again.');
+      return;
+    }
+    try {
+      setIsRequestingEdit(true);
+      await submitMerchantEditRequest(authToken);
+      if (merchant) {
+        await updateMerchant({
+          ...merchant,
+          editRequestStatus: 'pending',
+          editRequest: { ...(merchant.editRequest || {}), status: 'pending' },
+        });
+      }
+      await refreshMerchantProfile();
+      appAlert(
+        'Edit request sent',
+        'Waiting for admin review. After it is allowed, you can edit personal details, store details, and documents.',
+      );
+    } catch (error: any) {
+      appAlert('Request failed', error?.message || 'Unable to send edit request right now.');
+    } finally {
+      setIsRequestingEdit(false);
+    }
+  };
+
   const handleLogout = () => {
     appAlert('Logout', 'Are you sure you want to logout from your account?', [
       { text: 'Cancel', style: 'cancel' },
@@ -129,27 +180,61 @@ const AccountSettingsScreen = () => {
     ]);
   };
 
-  const menuItems = [
-    {
-      key: 'edit-profile',
-      label: 'Edit Profile',
-      subtitle: 'Update personal and merchant profile',
-      icon: 'account-edit-outline',
-      onPress: () => navigation.navigate('EditProfile'),
-    },
+  const startEditWizard = () => {
+    runIfCanEditMerchant(accountAccess, () => {
+      clearEditWizard();
+      navigation.navigate('EditProfile', EDIT_WIZARD_PARAMS);
+    });
+  };
+
+  const profileMenuItems = accountAccess.isSetupComplete
+    ? [
+        {
+          key: 'edit-details',
+          label: 'Edit details',
+          subtitle: 'Personal, store, branding, then optional documents — submitted together at the end',
+          icon: 'pencil-box-outline',
+          onPress: startEditWizard,
+        },
+      ]
+    : [
+        {
+          key: 'edit-profile',
+          label: 'Personal details',
+          subtitle: 'Name, phone, city, gender and photo',
+          icon: 'account-edit-outline',
+          onPress: () => navigation.navigate('EditProfile'),
+        },
+        {
+          key: 'store',
+          label: 'Store details',
+          subtitle: 'Shop info, address, photos and hours',
+          icon: 'storefront-outline',
+          onPress: () => navigation.navigate('ShopDetails'),
+        },
+        {
+          key: 'personal-docs',
+          label: 'Personal documents',
+          subtitle: 'Aadhaar or PAN for verification tick',
+          icon: 'card-account-details-outline',
+          onPress: () => navigation.navigate('MerchantOnBoarding'),
+        },
+        {
+          key: 'business-docs',
+          label: 'Business documents',
+          subtitle: 'GST, Udyam, license and related files',
+          icon: 'file-document-outline',
+          onPress: () => navigation.navigate('BusinessDocumentation'),
+        },
+      ];
+
+  const accountMenuItems = [
     {
       key: 'change-password',
       label: 'Change Password',
       subtitle: 'Update your login password',
       icon: 'lock-outline',
       onPress: () => setShowPasswordModal(true),
-    },
-    {
-      key: 'documents',
-      label: 'Edit Documents',
-      subtitle: 'Manage verification documents',
-      icon: 'file-document-outline',
-      onPress: () => navigation.navigate('MerchantOnBoarding'),
     },
     {
       key: 'logout',
@@ -169,6 +254,19 @@ const AccountSettingsScreen = () => {
     },
   ];
 
+  const blueTickEnabled = merchant?.isBlueTickEnabled === true;
+  const blueTickStatusText = formatBlueTickStatus(merchant?.blueTickStatus);
+  const blueTickReason = merchant?.blueTickReason || merchant?.adminVerification?.blueTickReason || merchant?.rejectedReason;
+  const editLabel = editRequestStatusLabel(accountAccess.editRequestStatus);
+  const editMessage = editRequestStatusMessage({
+    status: accountAccess.editRequestStatus,
+    adminNotes: merchant?.editRequest?.adminNotes,
+  });
+  const showSendRequest =
+    accountAccess.isSetupComplete &&
+    !accountAccess.canEditProfile &&
+    !accountAccess.editRequestPending;
+
   return (
     <ScreenSafeArea style={styles.container}>
       <ScreenHeader title="Account" subtitle="Manage your merchant account" />
@@ -185,14 +283,86 @@ const AccountSettingsScreen = () => {
             </View>
             <Text style={styles.summarySub}>{profileEmail}</Text>
             <Text style={styles.summarySub}>{profilePhone}</Text>
+            <Text style={styles.summarySub}>
+              {accountAccess.isActive ? 'Account active' : accountAccess.statusLabel}
+            </Text>
           </View>
         </View>
 
+        <View style={[styles.statusCard, blueTickEnabled ? styles.statusCardOk : styles.statusCardMuted]}>
+          <MaterialCommunityIcons
+            name={blueTickEnabled ? 'check-decagram' : 'check-decagram-outline'}
+            size={22}
+            color={blueTickEnabled ? '#74B3F8' : '#64748B'}
+          />
+          <View style={styles.statusBody}>
+            <Text style={styles.statusTitle}>Verification tick {blueTickEnabled ? 'enabled' : blueTickStatusText}</Text>
+            <Text style={styles.statusText}>
+              {blueTickReason
+                ? blueTickReason
+                : blueTickEnabled
+                  ? 'Your verification tick is visible on your profile.'
+                  : `Status: ${blueTickStatusText}. Add personal and business documents to apply.`}
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.statusCard}>
+          <MaterialCommunityIcons name="pencil-box-outline" size={22} color="#9A3412" />
+          <View style={styles.statusBody}>
+            <Text style={styles.statusTitle}>{editLabel}</Text>
+            <Text style={styles.statusText}>{editMessage}</Text>
+            {showSendRequest ? (
+              <TouchableOpacity
+                style={styles.requestBtn}
+                onPress={handleSendEditRequest}
+                disabled={isRequestingEdit}
+              >
+                {isRequestingEdit ? (
+                  <ActivityIndicator color="#fff" size="small" />
+                ) : (
+                  <Text style={styles.requestBtnText}>Send edit request</Text>
+                )}
+              </TouchableOpacity>
+            ) : null}
+            {accountAccess.editRequestPending ? (
+              <Text style={styles.waitingText}>Waiting for administrator review.</Text>
+            ) : null}
+            {accountAccess.canEditProfile && accountAccess.isSetupComplete ? (
+              <Text style={styles.waitingText}>
+                Use Edit details to update every section, then all changes are submitted together.
+              </Text>
+            ) : null}
+          </View>
+        </View>
+
+        <Text style={styles.sectionLabel}>Profile & documents</Text>
         <View style={styles.menuCard}>
-          {menuItems.map((item, index) => (
+          {profileMenuItems.map((item, index) => (
             <TouchableOpacity
               key={item.key}
-              style={[styles.menuItem, index < menuItems.length - 1 && styles.menuItemBorder]}
+              style={[styles.menuItem, index < profileMenuItems.length - 1 && styles.menuItemBorder]}
+              activeOpacity={0.85}
+              onPress={item.onPress}
+            >
+              <View style={styles.menuIconWrap}>
+                <MaterialCommunityIcons name={item.icon as any} size={20} color={colors.primary} />
+              </View>
+              <View style={styles.menuBody}>
+                <Text style={styles.menuLabel}>{item.label}</Text>
+                <Text style={styles.menuSub}>{item.subtitle}</Text>
+              </View>
+              <MaterialCommunityIcons name="chevron-right" size={18} color="#94A3B8" />
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        <Text style={styles.sectionLabel}>Account</Text>
+        <View style={styles.menuCard}>
+          {accountMenuItems.map((item, index) => (
+            <TouchableOpacity
+              key={item.key}
+              style={[styles.menuItem, index < accountMenuItems.length - 1 && styles.menuItemBorder]}
               activeOpacity={0.85}
               onPress={item.onPress}
               disabled={item.key === 'delete-account' && isDeletingAccount}
@@ -305,6 +475,46 @@ const styles = StyleSheet.create({
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   summaryTitle: { flexShrink: 1, fontSize: 16, fontWeight: '800', color: '#0F172A' },
   summarySub: { fontSize: 13, color: '#64748B' },
+  statusCard: {
+    flexDirection: 'row',
+    gap: 10,
+    backgroundColor: '#FFF7ED',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#FED7AA',
+    padding: 14,
+    alignItems: 'flex-start',
+  },
+  statusCardOk: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#BFDBFE',
+  },
+  statusCardMuted: {
+    backgroundColor: '#F8FAFC',
+    borderColor: '#E2E8F0',
+  },
+  statusBody: { flex: 1, gap: 6 },
+  statusTitle: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
+  statusText: { fontSize: 12, color: '#475569', lineHeight: 17 },
+  waitingText: { fontSize: 12, fontWeight: '700', color: '#9A3412' },
+  requestBtn: {
+    alignSelf: 'flex-start',
+    backgroundColor: colors.primary,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginTop: 4,
+  },
+  requestBtnText: { color: '#fff', fontSize: 12, fontWeight: '800' },
+  sectionLabel: {
+    marginTop: 4,
+    marginLeft: 4,
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#64748B',
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+  },
   menuCard: {
     backgroundColor: '#fff',
     borderRadius: 16,

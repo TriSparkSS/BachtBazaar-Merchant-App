@@ -1,31 +1,72 @@
-import { ActivityIndicator, StyleSheet, Text, View, Image, TextInput, TouchableOpacity, ScrollView } from 'react-native'
+import { ActivityIndicator, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
 import React, { useState } from 'react'
-import ScreenSafeArea from '../../../components/ScreenSafeArea';
-import { useSafeBottomPadding } from '../../../helpers/safeArea';
-// import Feather from 'react-native-vector-icons/Feather';
-// import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
-import { colors, screenWidth } from '../../../helpers/styles';
+import Feather from 'react-native-vector-icons/Feather';
+import { colors } from '../../../helpers/styles';
 import { useNavigation } from '@react-navigation/native';
 import { StackNavigationProp } from '@react-navigation/stack';
-import CallIcon from '../../../assets/icons/call.svg';
-import DownArrowIcon from '../../../assets/icons/down-arrow.svg';
-import { formatPhoneForDisplay, requestLoginOtp, sendOtpRequest } from '../../../services/authApi';
+import { formatPhoneForDisplay, loginWithPasswordRequest, requestLoginOtp, sendOtpRequest } from '../../../services/authApi';
 import { appAlert } from '../../../services/dialogService';
+import { useSafeBottomPadding } from '../../../helpers/safeArea';
+import { useAppContext } from '../../../context/AppContext';
+import { handleMerchantLoginSession } from '../../../helpers/authLoginNavigation';
+import AuthScreenShell from './AuthScreenShell';
+import { AuthWelcome } from './AuthWelcome';
 
+type AuthTab = 'Login' | 'Sign-up';
+type LoginMode = 'otp' | 'password';
+
+const PhoneField = ({
+    value,
+    onChangeText,
+}: {
+    value: string;
+    onChangeText: (value: string) => void;
+}) => (
+    <View style={styles.inputWrapper}>
+        <View style={styles.countryPicker}>
+            <Text style={styles.flag}>🇮🇳</Text>
+            <Text style={styles.countryCode}>+91</Text>
+            <Feather name="chevron-down" size={14} color="#64748B" />
+        </View>
+        <View style={styles.verticalDivider} />
+        <TextInput
+            placeholder="Enter mobile number"
+            placeholderTextColor="#94A3B8"
+            style={styles.input}
+            keyboardType="phone-pad"
+            value={value}
+            onChangeText={onChangeText}
+            maxLength={14}
+        />
+    </View>
+);
 
 const LoginView = () => {
     const navigation = useNavigation<StackNavigationProp<any>>();
-    const [activeTab, setActiveTab] = useState<'Login' | 'Sign-up'>('Login');
+    const { setSession } = useAppContext();
+    const [activeTab, setActiveTab] = useState<AuthTab>('Login');
+    const [loginMode, setLoginMode] = useState<LoginMode>('otp');
     const [phoneNumber, setPhoneNumber] = useState('');
+    const [password, setPassword] = useState('');
+    const [showPassword, setShowPassword] = useState(false);
     const [isSendingOtp, setIsSendingOtp] = useState(false);
-    const scrollBottomPadding = useSafeBottomPadding(40);
+    const [isLoggingIn, setIsLoggingIn] = useState(false);
+    const [isSendingForgotOtp, setIsSendingForgotOtp] = useState(false);
+    const scrollBottomPadding = useSafeBottomPadding(28);
 
     const normalizedPhone = phoneNumber.replace(/\D/g, '').slice(-10);
 
+    const requirePhone = () => {
+        if (normalizedPhone.length === 10) {
+            return true;
+        }
+        appAlert('Invalid phone number', 'Please enter a valid 10-digit mobile number.');
+        return false;
+    };
+
     const handleSendOTP = async () => {
         try {
-            if (normalizedPhone.length !== 10) {
-                appAlert('Invalid phone number', 'Please enter a valid 10-digit mobile number.');
+            if (!requirePhone()) {
                 return;
             }
 
@@ -57,321 +98,403 @@ const LoginView = () => {
         }
     };
 
-    const handleLoginWithPassword = () => {
-        if (normalizedPhone.length !== 10) {
-            appAlert('Invalid phone number', 'Please enter a valid 10-digit mobile number.');
-            return;
-        }
+    const handlePasswordLogin = async () => {
+        try {
+            if (!requirePhone()) {
+                return;
+            }
+            if (!password) {
+                appAlert('Missing password', 'Please enter your password.');
+                return;
+            }
 
-        navigation.navigate('PasswordLogin', { phoneNumber: normalizedPhone });
+            setIsLoggingIn(true);
+            const response = await loginWithPasswordRequest(normalizedPhone, password);
+            const sessionStatus = await setSession(response.token, response.merchant);
+            await handleMerchantLoginSession({
+                sessionStatus,
+            });
+        } catch (error: any) {
+            appAlert('Login failed', error?.message || 'Unable to log in with password.');
+        } finally {
+            setIsLoggingIn(false);
+        }
+    };
+
+    const handleForgotPassword = async () => {
+        try {
+            if (!requirePhone()) {
+                return;
+            }
+
+            setIsSendingForgotOtp(true);
+            const otpCheck = await requestLoginOtp(normalizedPhone);
+            if (!otpCheck.exists) {
+                appAlert('Account not found', 'This mobile number is not registered.');
+                return;
+            }
+
+            navigation.navigate('VerifyOTP', {
+                phoneNumber: formatPhoneForDisplay(normalizedPhone),
+                rawPhoneNumber: normalizedPhone,
+                flow: 'forgot',
+            });
+        } catch (error: any) {
+            appAlert('OTP failed', error?.message || 'Unable to send OTP right now. Please try again.');
+        } finally {
+            setIsSendingForgotOtp(false);
+        }
+    };
+
+    const openLegal = (slug: string, title: string) => {
+        navigation.navigate('LegalDocumentScreen', { slug, title });
+    };
+
+    const showGoogle = () => {
+        appAlert('Google sign-in', 'Google sign-in is not available yet. Continue with your mobile number.');
     };
 
     return (
-        <ScreenSafeArea style={styles.container} edges={['top']}>
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}>
-                {/* Logo & Brand Section */}
-                <View style={styles.brandContainer}>
-                    <Image
-                        source={require('../../../assets/logo.png')}
-                        style={styles.logo}
-                        resizeMode="contain"
-                    />
-                    <Text style={styles.brandName}>Bacht Bazaar</Text>
-                    <Text style={styles.tagline}>“Lets brings yours offers live today”</Text>
-                </View>
+        <AuthScreenShell bottomPadding={scrollBottomPadding}>
+            <AuthWelcome />
 
-                {/* Header Section */}
-                <View style={styles.header}>
-                    <Text style={styles.title}>
-                        {activeTab === 'Login' ? 'Login to your Account' : 'Create your Account'}
-                    </Text>
-                    <Text style={styles.subtitle}>
-                        {activeTab === 'Login' 
-                            ? 'Enter your phone number to log in' 
-                            : 'Enter your phone number to sign up'}
-                    </Text>
-                </View>
+            <View style={styles.tabContainer}>
+                <TouchableOpacity
+                    style={[styles.tab, activeTab === 'Login' && styles.activeTab]}
+                    onPress={() => setActiveTab('Login')}
+                >
+                    <Text style={[styles.tabText, activeTab === 'Login' && styles.activeTabText]}>Log in</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                    style={[styles.tab, activeTab === 'Sign-up' && styles.activeTab]}
+                    onPress={() => setActiveTab('Sign-up')}
+                >
+                    <Text style={[styles.tabText, activeTab === 'Sign-up' && styles.activeTabText]}>Sign up</Text>
+                </TouchableOpacity>
+            </View>
 
-                {/* Main Card */}
-                <View style={styles.card}>
-                    {/* Tabs */}
-                    <View style={styles.tabContainer}>
-                        <TouchableOpacity
-                            style={[styles.tab, activeTab === 'Login' && styles.activeTab]}
-                            onPress={() => setActiveTab('Login')}
-                        >
-                            <Text style={[styles.tabText, activeTab === 'Login' && styles.activeTabText]}>Login</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                            style={[styles.tab, activeTab === 'Sign-up' && styles.activeTab]}
-                            onPress={() => setActiveTab('Sign-up')}
-                        >
-                            <Text style={[styles.tabText, activeTab === 'Sign-up' && styles.activeTabText]}>Sign-up</Text>
-                        </TouchableOpacity>
-                    </View>
-
-                    {/* Form Section */}
-                    <View style={styles.formSection}>
-                        <Text style={styles.label}>Phone Number</Text>
-                        <View style={styles.inputWrapper}>
-                            {/* Country Selector */}
-                            <TouchableOpacity style={styles.countryPicker}>
-                                <Text style={styles.flag}>🇮🇳</Text>
-                                <Text style={styles.countryCode}>+91</Text>
-                                <DownArrowIcon width={12} height={12} fill={colors.lighterGray} />
-                               
-                            </TouchableOpacity>
-
-                            {/* Divider Line */}
-                            <View style={styles.verticalDivider} />
-
-                            {/* Phone Input */}
-                            <View style={styles.phoneInputContainer}>
-                                <CallIcon width={18} height={18} fill={colors.lighterGray} style={styles.phoneIcon} />
-                                <TextInput
-                                    placeholder="98765 43210"
-                                    placeholderTextColor={colors.lighterGray}
-                                    style={styles.input}
-                                    keyboardType="phone-pad"
-                                    value={phoneNumber}
-                                    onChangeText={setPhoneNumber}
-                                />
-                            </View>
+            {activeTab === 'Sign-up' ? (
+                <>
+                    <Text style={styles.formTitle}>Create your Account</Text>
+                    <View style={styles.floatField}>
+                        <View style={styles.floatLabelChip}>
+                            <Text style={styles.floatLabel}>Mobile number</Text>
                         </View>
-
-                        {/* Send OTP Button */}
-                        <TouchableOpacity
-                            style={[styles.primaryButton, isSendingOtp && styles.disabledButton]}
-                            onPress={handleSendOTP}
-                            disabled={isSendingOtp}
-                        >
-                            {isSendingOtp ? (
-                                <ActivityIndicator color={colors.white} />
-                            ) : (
+                        <PhoneField value={phoneNumber} onChangeText={setPhoneNumber} />
+                    </View>
+                    <TouchableOpacity
+                        style={[styles.primaryButton, isSendingOtp && styles.disabledButton]}
+                        onPress={handleSendOTP}
+                        disabled={isSendingOtp}
+                    >
+                        {isSendingOtp ? (
+                            <ActivityIndicator color={colors.white} />
+                        ) : (
+                            <View style={styles.buttonRow}>
                                 <Text style={styles.primaryButtonText}>Send OTP</Text>
-                            )}
-                        </TouchableOpacity>
-
-                        {/* Log in with password Button (Hidden in sign-up) */}
-                        {activeTab === 'Login' && (
-                            <TouchableOpacity style={styles.secondaryButton} onPress={handleLoginWithPassword}>
-                                <Text style={styles.secondaryButtonText}>Log in with password</Text>
-                            </TouchableOpacity>
+                                <Feather name="arrow-right" size={18} color="#FFFFFF" />
+                            </View>
                         )}
-
-                        {/* Footer Links */}
-                        <View style={styles.footer}>
-                            <Text style={styles.footerText}>
-                                By continuing, you agree to our{' '}
-                                <Text
-                                    style={styles.linkText}
-                                    onPress={() => navigation.navigate('LegalDocumentScreen', { slug: 'terms-and-condition', title: 'Terms & Conditions' })}
-                                >
-                                    Terms of Service
-                                </Text>
-                                {' '}&{' '}
-                                <Text
-                                    style={styles.linkText}
-                                    onPress={() => navigation.navigate('LegalDocumentScreen', { slug: 'privacy-policy', title: 'Privacy Policy' })}
-                                >
-                                    Privacy Policy
-                                </Text>
-                            </Text>
-                        </View>
+                    </TouchableOpacity>
+                    <Text style={styles.switchLine}>
+                        Already have an account?{' '}
+                        <Text style={styles.switchLink} onPress={() => setActiveTab('Login')}>Log in</Text>
+                    </Text>
+                </>
+            ) : loginMode === 'password' ? (
+                <>
+                    <Text style={styles.formTitle}>Login with password</Text>
+                    <Text style={styles.formSubtitle}>Enter your registered credentials</Text>
+                    <Text style={styles.label}>Enter your mobile number</Text>
+                    <PhoneField value={phoneNumber} onChangeText={setPhoneNumber} />
+                    <Text style={styles.label}>Password</Text>
+                    <View style={styles.inputWrapper}>
+                        <TextInput
+                            placeholder="Enter password"
+                            placeholderTextColor="#94A3B8"
+                            style={styles.input}
+                            secureTextEntry={!showPassword}
+                            value={password}
+                            onChangeText={setPassword}
+                        />
+                        <TouchableOpacity style={styles.showBtn} onPress={() => setShowPassword((value) => !value)}>
+                            <Text style={styles.showText}>{showPassword ? 'Hide' : 'Show'}</Text>
+                            <Feather name={showPassword ? 'eye-off' : 'eye'} size={16} color="#64748B" />
+                        </TouchableOpacity>
                     </View>
-                </View>
-            </ScrollView>
-        </ScreenSafeArea>
+                    <TouchableOpacity style={styles.forgotBtn} onPress={handleForgotPassword} disabled={isSendingForgotOtp}>
+                        <Text style={styles.forgotText}>{isSendingForgotOtp ? 'Sending...' : 'Forgot password?'}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={[styles.primaryButton, isLoggingIn && styles.disabledButton]}
+                        onPress={handlePasswordLogin}
+                        disabled={isLoggingIn}
+                    >
+                        {isLoggingIn ? (
+                            <ActivityIndicator color={colors.white} />
+                        ) : (
+                            <View style={styles.buttonRow}>
+                                <Text style={styles.primaryButtonText}>Continue to login</Text>
+                                <Feather name="arrow-right" size={18} color="#FFFFFF" />
+                            </View>
+                        )}
+                    </TouchableOpacity>
+                    <Text style={styles.otpSwitch} onPress={() => setLoginMode('otp')}>Or login with OTP</Text>
+                </>
+            ) : (
+                <>
+                    <Text style={styles.formTitle}>Enter your mobile number</Text>
+                    <Text style={styles.formSubtitle}>We'll send you a verification code</Text>
+                    <PhoneField value={phoneNumber} onChangeText={setPhoneNumber} />
+                    <TouchableOpacity
+                        style={[styles.primaryButton, isSendingOtp && styles.disabledButton]}
+                        onPress={handleSendOTP}
+                        disabled={isSendingOtp}
+                    >
+                        {isSendingOtp ? (
+                            <ActivityIndicator color={colors.white} />
+                        ) : (
+                            <View style={styles.buttonRow}>
+                                <Text style={styles.primaryButtonText}>Continue with OTP</Text>
+                                <Feather name="arrow-right" size={18} color="#FFFFFF" />
+                            </View>
+                        )}
+                    </TouchableOpacity>
+                    <View style={styles.safeRow}>
+                        <Feather name="shield" size={13} color="#64748B" />
+                        <Text style={styles.safeText}>Your number is safe with us. We don't share it.</Text>
+                    </View>
+                    <Text style={styles.switchLine}>
+                        Prefer your password?{' '}
+                        <Text style={styles.switchLink} onPress={() => setLoginMode('password')}>Use password</Text>
+                    </Text>
+                </>
+            )}
+
+         
+
+            <Text style={styles.footerText}>
+                By continuing, you agree to our{' '}
+                <Text style={styles.linkText} onPress={() => openLegal('terms-and-condition', 'Terms & Conditions')}>
+                    Terms of Service
+                </Text>
+                {' '}and{' '}
+                <Text style={styles.linkText} onPress={() => openLegal('privacy-policy', 'Privacy Policy')}>
+                    Privacy Policy
+                </Text>
+            </Text>
+        </AuthScreenShell>
     )
 }
 
 export default LoginView
 
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: '#F9FAFB',
-    },
-    scrollContent: {
-        alignItems: 'center',
-    },
-    brandContainer: {
-        alignItems: 'center',
-        marginTop: 40,
-        marginBottom: 30,
-    },
-    logo: {
-        width: 80,
-        height: 80,
-        marginBottom: 10,
-    },
-    brandName: {
-        fontSize: 24,
-        fontWeight: 'bold',
-        color: colors.primary,
-    },
-    tagline: {
-        fontSize: 14,
-        color: colors.darkGray,
-        marginTop: 5,
-        // fontStyle: '',
-    },
-    header: {
-        alignItems: 'center',
-        marginBottom: 25,
-    },
-    title: {
-        fontSize: 26,
-        fontWeight: '700',
-        color: colors.black,
-        marginBottom: 8,
-    },
-    subtitle: {
-        fontSize: 16,
-        color: colors.lightGray,
-    },
-    card: {
-        width: screenWidth * 0.9,
-        backgroundColor: colors.white,
-        borderRadius: 24,
-        padding: 20,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 10 },
-        shadowOpacity: 0.1,
-        shadowRadius: 20,
-        elevation: 10,
-        marginBottom: 20,
-    },
     tabContainer: {
+        marginTop: 18,
         flexDirection: 'row',
-        backgroundColor: '#F0F2F5',
-        borderRadius: 16,
+        backgroundColor: '#E7EEF8',
+        borderRadius: 28,
         padding: 4,
-        marginBottom: 24,
     },
     tab: {
         flex: 1,
-        paddingVertical: 12,
+        paddingVertical: 11,
         alignItems: 'center',
-        borderRadius: 12,
+        borderRadius: 24,
     },
     activeTab: {
-        backgroundColor: colors.white,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05,
-        shadowRadius: 4,
-        elevation: 2,
+        backgroundColor: colors.primary,
     },
     tabText: {
-        fontSize: 16,
+        fontSize: 15,
         fontWeight: '600',
-        color: colors.lighterGray,
+        color: '#64748B',
     },
     activeTabText: {
-        color: colors.primary,
+        color: '#FFFFFF',
     },
-    formSection: {
-        width: '100%',
+    formTitle: {
+        marginTop: 20,
+        fontSize: 18,
+        fontWeight: '700',
+        color: '#0F172A',
+    },
+    formSubtitle: {
+        marginTop: 4,
+        marginBottom: 14,
+        fontSize: 13,
+        fontWeight: '400',
+        color: '#64748B',
     },
     label: {
-        fontSize: 14,
-        fontWeight: '600',
-        color: colors.darkGray,
+        fontSize: 13,
+        fontWeight: '500',
+        color: '#334155',
         marginBottom: 8,
-        marginLeft: 4,
+    },
+    floatField: {
+        marginTop: 18,
+    },
+    floatLabelChip: {
+        position: 'absolute',
+        top: -8,
+        left: 14,
+        zIndex: 2,
+        backgroundColor: '#F7F5FB',
+        paddingHorizontal: 6,
+    },
+    floatLabel: {
+        fontSize: 12,
+        fontWeight: '500',
+        color: '#64748B',
     },
     inputWrapper: {
         flexDirection: 'row',
         alignItems: 'center',
+        backgroundColor: '#FFFFFF',
         borderWidth: 1,
-        borderColor: '#E5E7EB',
-        borderRadius: 12,
-        height: 56,
-        marginBottom: 30,
+        borderColor: '#E2E8F0',
+        borderRadius: 14,
+        height: 52,
+        marginBottom: 14,
         paddingHorizontal: 12,
     },
     countryPicker: {
         flexDirection: 'row',
         alignItems: 'center',
-        paddingRight: 8,
+        gap: 4,
     },
     flag: {
-        fontSize: 18,
-        marginRight: 6,
+        fontSize: 16,
     },
     countryCode: {
-        fontSize: 16,
-        fontWeight: '500',
-        color: colors.black,
-        marginRight: 4,
+        fontSize: 14,
+        fontWeight: '600',
+        color: '#0F172A',
     },
     verticalDivider: {
         width: 1,
-        height: '60%',
-        backgroundColor: '#E5E7EB',
-        marginHorizontal: 12,
-    },
-    phoneInputContainer: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-    },
-    phoneIcon: {
-        marginRight: 10,
+        height: 22,
+        backgroundColor: '#E2E8F0',
+        marginHorizontal: 10,
     },
     input: {
         flex: 1,
-        fontSize: 16,
-        color: colors.black,
+        fontSize: 15,
+        fontWeight: '500',
+        color: '#0F172A',
+        padding: 0,
+    },
+    showBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        marginLeft: 8,
+    },
+    showText: {
+        fontSize: 13,
+        fontWeight: '600',
+        color: '#64748B',
+    },
+    forgotBtn: {
+        alignSelf: 'flex-end',
+        marginTop: -6,
+        marginBottom: 14,
+    },
+    forgotText: {
+        fontSize: 13,
+        fontWeight: '600',
+        color: colors.primary,
     },
     primaryButton: {
         backgroundColor: colors.primary,
-        borderRadius: 30,
-        height: 56,
+        borderRadius: 14,
+        height: 52,
         justifyContent: 'center',
         alignItems: 'center',
-        marginBottom: 16,
-        shadowColor: '#2563EB',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.3,
-        shadowRadius: 8,
-        elevation: 6,
     },
     disabledButton: {
         opacity: 0.7,
     },
+    buttonRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
     primaryButtonText: {
-        fontSize: 18,
-        fontWeight: 'bold',
+        fontSize: 16,
+        fontWeight: '700',
         color: colors.white,
     },
-    secondaryButton: {
-        backgroundColor: colors.white,
-        borderRadius: 30,
-        height: 56,
+    safeRow: {
+        marginTop: 12,
+        flexDirection: 'row',
+        alignItems: 'center',
         justifyContent: 'center',
-        alignItems: 'center',
-        borderWidth: 1.5,
-        borderColor: colors.primary,
-        marginBottom: 30,
+        gap: 6,
     },
-    secondaryButtonText: {
-        fontSize: 18,
-        fontWeight: '600',
+    safeText: {
+        fontSize: 12,
+        color: '#64748B',
+    },
+    switchLine: {
+        marginTop: 16,
+        textAlign: 'center',
+        fontSize: 14,
+        color: '#475569',
+    },
+    switchLink: {
         color: colors.primary,
+        fontWeight: '700',
     },
-    footer: {
+    otpSwitch: {
+        marginTop: 16,
+        textAlign: 'center',
+        fontSize: 15,
+        fontWeight: '700',
+        color: '#1E293B',
+    },
+    continueWith: {
+        marginTop: 8,
+        textAlign: 'center',
+        fontSize: 13,
+        color: '#94A3B8',
+    },
+    googleButton: {
+        marginTop: 12,
+        height: 50,
+        borderRadius: 14,
+        backgroundColor: '#FFFFFF',
+        flexDirection: 'row',
         alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        shadowColor: '#94A3B8',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.16,
+        shadowRadius: 10,
+        elevation: 2,
+    },
+    googleMark: {
+        fontSize: 18,
+        fontWeight: '700',
+        color: '#4285F4',
+    },
+    googleText: {
+        fontSize: 15,
+        fontWeight: '600',
+        color: '#334155',
     },
     footerText: {
-        fontSize: 13,
-        color: colors.lightGray,
+        marginTop: 16,
+        fontSize: 12,
+        lineHeight: 18,
+        color: '#94A3B8',
         textAlign: 'center',
-        lineHeight: 20,
     },
     linkText: {
         color: colors.primary,
-        fontWeight: 'bold',
+        fontWeight: '600',
     },
 });

@@ -1,4 +1,4 @@
-const API_HOST = 'https://bachatbazaar.tech';
+import { API_HOST } from '../config/env';
 
 export const toAbsoluteMediaUrl = (value?: string | null): string => {
   if (!value || typeof value !== 'string') return '';

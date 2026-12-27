@@ -1,31 +1,52 @@
 import { Merchant } from '../services/authApi';
+import {
+  editRequestStatusMessage,
+  isEditAllowedStatus,
+  parseEditRequestInfo,
+} from './editRequest';
+
+export type AccountGate =
+  | 'none'
+  | 'complete_profile'
+  | 'waiting_approval'
+  | 'edit_locked'
+  | 'rejected'
+  | 'blocked';
 
 export type AccountAccessState = {
   isActive: boolean;
   isVerified: boolean;
   isBlocked: boolean;
   isSetupComplete: boolean;
+  canEditProfile: boolean;
+  editRequestPending: boolean;
+  editRequestStatus: string;
+  gate: AccountGate;
   status: string;
   message: string;
   statusLabel: string;
 };
 
-const INACTIVE_STATUSES = new Set(['rejected', 'banned', 'blocked', 'suspended', 'inactive']);
+const BLOCKED_STATUSES = new Set(['rejected', 'banned', 'blocked', 'suspended']);
 
 const defaultAccess: AccountAccessState = {
   isActive: false,
   isVerified: false,
   isBlocked: false,
   isSetupComplete: false,
+  canEditProfile: true,
+  editRequestPending: false,
+  editRequestStatus: 'not_applied',
+  gate: 'complete_profile',
   status: '',
-  message: 'Your account is not active. Please wait for verification.',
-  statusLabel: 'Not active',
+  message: 'Complete your profile to use merchant features.',
+  statusLabel: 'Complete profile',
 };
 
 const normalizeStatus = (status?: string | null) => String(status || '').trim().toLowerCase();
 
 export const isInactiveMerchantStatus = (status?: string | null) =>
-  INACTIVE_STATUSES.has(normalizeStatus(status));
+  BLOCKED_STATUSES.has(normalizeStatus(status));
 
 export const resolveAccountAccess = ({
   merchant,
@@ -41,78 +62,102 @@ export const resolveAccountAccess = ({
   }
 
   const status = normalizeStatus(merchant.status);
-  const isStatusInactive = isInactiveMerchantStatus(status);
-  const isBlocked = merchant.isBlocked === true || isStatusInactive;
   const isComplete = Boolean(isSetupComplete);
+  const editInfo = parseEditRequestInfo(merchant.editRequest || merchant.editRequestStatus);
+  const editRequestPending = editInfo.status === 'pending' || editInfo.status === 'requested';
+  const canEditProfile = !isComplete || isEditAllowedStatus(editInfo.status);
+  const isBlockedFlag = merchant.isBlocked === true || status === 'banned' || status === 'blocked';
 
-  const isVerified =
-    !isStatusInactive &&
-    status === 'verified' &&
-    merchant.isVerified === true;
-
-  const isActive = isVerified && !isBlocked;
+  const withEdit = (access: Omit<AccountAccessState, 'canEditProfile' | 'editRequestPending' | 'editRequestStatus'>): AccountAccessState => ({
+    ...access,
+    canEditProfile,
+    editRequestPending,
+    editRequestStatus: editInfo.status,
+  });
 
   if (status === 'rejected') {
-    return {
+    return withEdit({
       isActive: false,
       isVerified: false,
       isBlocked: true,
       isSetupComplete: isComplete,
+      gate: 'rejected',
       status,
       statusLabel: 'Rejected',
       message:
         merchant.rejectedReason?.trim() ||
         'Your account has been rejected. Please contact support.',
-    };
+    });
   }
 
-  if (merchant.isBlocked === true || status === 'banned' || status === 'blocked') {
-    return {
+  if (isBlockedFlag) {
+    return withEdit({
       isActive: false,
       isVerified: false,
       isBlocked: true,
       isSetupComplete: isComplete,
+      gate: 'blocked',
       status,
       statusLabel: 'Blocked',
       message: 'Your account has been blocked. Please contact support.',
-    };
+    });
   }
 
-  if (status === 'suspended' || status === 'inactive') {
-    return {
+  if (status === 'suspended') {
+    return withEdit({
       isActive: false,
       isVerified: false,
       isBlocked: true,
       isSetupComplete: isComplete,
+      gate: 'blocked',
       status,
       statusLabel: 'Inactive',
       message: 'Your account is not active. Please contact support.',
-    };
+    });
   }
 
-  if (!isVerified) {
-    const pendingAdmin = adminVerified === true && status !== 'verified';
+  if (!isComplete) {
     return {
       isActive: false,
       isVerified: false,
       isBlocked: false,
-      isSetupComplete: isComplete,
+      isSetupComplete: false,
+      canEditProfile: true,
+      editRequestPending,
+      editRequestStatus: editInfo.status,
+      gate: 'complete_profile',
       status,
-      statusLabel: pendingAdmin ? 'Pending review' : 'Not verified',
-      message:
-        status === 'pending'
-          ? 'Your account is pending admin verification.'
-          : 'Your account is not active. Please wait for admin verification.',
+      statusLabel: 'Complete profile',
+      message: 'Complete your profile to use merchant features.',
     };
   }
 
-  return {
+  const isVerified =
+    status === 'verified' &&
+    merchant.isVerified === true &&
+    adminVerified !== false;
+
+  if (!isVerified) {
+    return withEdit({
+      isActive: false,
+      isVerified: false,
+      isBlocked: false,
+      isSetupComplete: isComplete,
+      gate: 'waiting_approval',
+      status,
+      statusLabel: 'Waiting for admin approval',
+      message: 'Your profile is complete. Waiting for admin approval before merchant features are enabled.',
+    });
+  }
+
+  return withEdit({
     isActive: true,
     isVerified: true,
     isBlocked: false,
     isSetupComplete: isComplete,
+    gate: 'none',
     status,
     statusLabel: 'Active',
-    message: '',
-  };
+    message: canEditProfile ? '' : editRequestStatusMessage(editInfo),
+  });
 };

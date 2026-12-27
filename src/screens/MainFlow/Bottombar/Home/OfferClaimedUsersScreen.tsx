@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -18,16 +18,21 @@ import { colors } from '../../../../helpers/styles';
 import { useAppContext } from '../../../../context/AppContext';
 import {
   fetchOfferAnalyticsRequest,
+  fetchOfferReviewsRequest,
+  OfferAnalyticsResponse,
+  OfferClickDay,
   OfferUserActivity,
 } from '../../../../services/merchantApi';
 
-type ActivityTabKey = 'claimed' | 'redeem' | 'click' | 'footfall';
+type ActivityTabKey = 'claimed' | 'redeem' | 'click' | 'footfall' | 'review';
+type OfferReviewRow = Awaited<ReturnType<typeof fetchOfferReviewsRequest>>['reviews'][number];
 
 const ACTIVITY_TABS: Array<{ key: ActivityTabKey; label: string; icon: string }> = [
   { key: 'claimed', label: 'Claimed', icon: 'account-check-outline' },
   { key: 'redeem', label: 'Redeem', icon: 'ticket-confirmation-outline' },
   { key: 'click', label: 'Click', icon: 'cursor-default-click-outline' },
   { key: 'footfall', label: 'Footfall', icon: 'store-check-outline' },
+  { key: 'review', label: 'Reviews', icon: 'star-outline' },
 ];
 
 const EMPTY_COPY: Record<ActivityTabKey, { title: string; subtitle: string }> = {
@@ -46,6 +51,10 @@ const EMPTY_COPY: Record<ActivityTabKey, { title: string; subtitle: string }> = 
   footfall: {
     title: 'No footfall visits yet',
     subtitle: 'Customers who visit your store for this offer will appear here.',
+  },
+  review: {
+    title: 'No reviews yet',
+    subtitle: 'Customers who review this offer will appear here.',
   },
 };
 
@@ -88,6 +97,7 @@ const resolveUserProfile = (entry: OfferUserActivity) => {
       id: typeof profile === 'string' ? profile : '',
       name: typeof profile === 'string' ? profile : 'Customer',
       phone: '',
+      email: '',
       avatarUri: null as string | null,
     };
   }
@@ -96,6 +106,7 @@ const resolveUserProfile = (entry: OfferUserActivity) => {
     id: profile._id || '',
     name: profile.name?.trim() || 'Customer',
     phone: profile.phone?.trim() || '',
+    email: profile.email?.trim() || '',
     avatarUri: resolveProfileImageUri(profile.profileImage),
   };
 };
@@ -104,6 +115,7 @@ const matchesActivityTab = (entry: OfferUserActivity, tab: ActivityTabKey) => {
   if (tab === 'claimed') return Boolean(entry.hasClaimed);
   if (tab === 'redeem') return Boolean(entry.hasRedeemed);
   if (tab === 'click') return Boolean(entry.hasClicked);
+  if (tab === 'review') return false;
   return Boolean(entry.hasVisitedFootfall);
 };
 
@@ -139,6 +151,7 @@ const UserActivityRow = ({
       <View style={styles.userBody}>
         <Text style={styles.userName}>{profile.name}</Text>
         {profile.phone ? <Text style={styles.userPhone}>{profile.phone}</Text> : null}
+        {profile.email ? <Text style={styles.userPhone}>{profile.email}</Text> : null}
         <Text style={styles.userMeta}>
           {meta.label}: {formatDateTimeLabel(meta.value)}
         </Text>
@@ -147,20 +160,66 @@ const UserActivityRow = ({
   );
 };
 
+const ReviewCustomerRow = ({ review, isLast }: { review: OfferReviewRow; isLast: boolean }) => (
+  <View style={[styles.userRow, !isLast && styles.userRowDivider]}>
+    {review.avatar ? (
+      <Image source={{ uri: review.avatar }} style={styles.avatar} />
+    ) : (
+      <View style={styles.avatarPlaceholder}>
+        <MaterialCommunityIcons name="account" size={22} color="#64748B" />
+      </View>
+    )}
+    <View style={styles.userBody}>
+      <Text style={styles.userName}>{review.author}</Text>
+      <Text style={styles.userMeta}>
+        {review.rating} star{review.rating === 1 ? '' : 's'}
+        {review.verified ? ' · Verified' : ''}
+        {review.createdAt ? ` · ${formatDateTimeLabel(review.createdAt)}` : ''}
+      </Text>
+      {review.title ? <Text style={styles.userPhone}>{review.title}</Text> : null}
+      {review.comment ? <Text style={styles.userPhone}>{review.comment}</Text> : null}
+      {review.tags.length ? <Text style={styles.userPhone}>{review.tags.join(' · ')}</Text> : null}
+    </View>
+  </View>
+);
+
+const readClickPage = (analytics: OfferAnalyticsResponse | null) => {
+  const page = analytics?.clickedUsers;
+  if (!page || Array.isArray(page) || !Array.isArray(page.data)) {
+    return { data: [] as OfferUserActivity[], total: 0, page: 1, totalPages: 1 };
+  }
+  return {
+    data: page.data as OfferUserActivity[],
+    total: Number(page.total || page.data.length),
+    page: Number(page.page || 1),
+    totalPages: Number(page.totalPages || 1),
+  };
+};
+
+const readClickDays = (analytics: OfferAnalyticsResponse | null): OfferClickDay[] => {
+  if (!Array.isArray(analytics?.dailyBreakdown)) return [];
+  return analytics.dailyBreakdown.filter(
+    (day): day is OfferClickDay => Boolean(day) && typeof day === 'object' && 'clickedUsers' in day,
+  );
+};
+
 const OfferClaimedUsersScreen = () => {
   const route = useRoute<any>();
   const offerId = route?.params?.offerId as string | undefined;
   const offerTitle = route?.params?.offerTitle as string | undefined;
   const { authToken } = useAppContext();
-  const [userActivity, setUserActivity] = useState<OfferUserActivity[]>([]);
-  const [activeTab, setActiveTab] = useState<ActivityTabKey>('claimed');
+  const [analytics, setAnalytics] = useState<OfferAnalyticsResponse | null>(null);
+  const [reviews, setReviews] = useState<OfferReviewRow[]>([]);
+  const [activeTab, setActiveTab] = useState<ActivityTabKey>('click');
   const [isLoading, setIsLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const didPickInitialTab = useRef(false);
 
   const loadUsers = useCallback(
     async (refresh = false) => {
       if (!authToken || !offerId) {
-        setUserActivity([]);
+        setAnalytics(null);
+        setReviews([]);
         return;
       }
 
@@ -170,10 +229,29 @@ const OfferClaimedUsersScreen = () => {
         } else {
           setIsLoading(true);
         }
-        const response = await fetchOfferAnalyticsRequest(authToken, offerId);
-        setUserActivity(response.userActivity || []);
+        const [response, reviewResponse] = await Promise.all([
+          fetchOfferAnalyticsRequest(authToken, offerId),
+          fetchOfferReviewsRequest(authToken, offerId).catch(() => null),
+        ]);
+        setAnalytics(response);
+        setReviews(reviewResponse?.reviews || []);
+        if (!didPickInitialTab.current) {
+          didPickInitialTab.current = true;
+          const activity = response.userActivity || [];
+          const hasClicks = Number(response.summary?.totalClicks || 0) > 0 || activity.some((entry) => entry.hasClicked);
+          if (hasClicks) {
+            setActiveTab('click');
+          } else if ((reviewResponse?.reviews.length || 0) > 0) {
+            setActiveTab('review');
+          } else if (activity.some((entry) => entry.hasClaimed)) {
+            setActiveTab('claimed');
+          } else {
+            setActiveTab('click');
+          }
+        }
       } catch {
-        setUserActivity([]);
+        setAnalytics(null);
+        setReviews([]);
       } finally {
         setIsLoading(false);
         setIsRefreshing(false);
@@ -186,20 +264,32 @@ const OfferClaimedUsersScreen = () => {
     loadUsers();
   }, [loadUsers]);
 
+  const userActivity = analytics?.userActivity || [];
+  const summary = analytics?.summary;
+  const clickPage = readClickPage(analytics);
+  const clickDays = readClickDays(analytics);
+  const clickers = clickPage.data.length > 0
+    ? clickPage.data
+    : userActivity.filter((entry) => entry.hasClicked);
+
   const tabCounts = useMemo(
     () => ({
-      claimed: userActivity.filter((entry) => matchesActivityTab(entry, 'claimed')).length,
-      redeem: userActivity.filter((entry) => matchesActivityTab(entry, 'redeem')).length,
-      click: userActivity.filter((entry) => matchesActivityTab(entry, 'click')).length,
-      footfall: userActivity.filter((entry) => matchesActivityTab(entry, 'footfall')).length,
+      claimed: Number(summary?.totalClaims || userActivity.filter((entry) => matchesActivityTab(entry, 'claimed')).length),
+      redeem: Number(summary?.totalRedeems || userActivity.filter((entry) => matchesActivityTab(entry, 'redeem')).length),
+      click: Number(summary?.uniqueUsersCount || clickers.length),
+      footfall: Number(summary?.totalFootfall || userActivity.filter((entry) => matchesActivityTab(entry, 'footfall')).length),
+      review: reviews.length,
     }),
-    [userActivity],
+    [clickers.length, reviews.length, summary?.totalClaims, summary?.totalFootfall, summary?.totalRedeems, summary?.uniqueUsersCount, userActivity],
   );
 
-  const filteredUsers = useMemo(
-    () => userActivity.filter((entry) => matchesActivityTab(entry, activeTab)),
-    [userActivity, activeTab],
-  );
+  const visibleTabs = ACTIVITY_TABS.filter((tab) => tab.key === 'click' || tab.key === 'review' || tabCounts[tab.key] > 0);
+
+  const filteredUsers = useMemo(() => {
+    if (activeTab === 'click') return clickers;
+    if (activeTab === 'review') return [];
+    return userActivity.filter((entry) => matchesActivityTab(entry, activeTab));
+  }, [activeTab, clickers, userActivity]);
 
   if (!offerId) {
     return (
@@ -216,18 +306,33 @@ const OfferClaimedUsersScreen = () => {
     <ScreenSafeArea style={styles.container}>
       <ScreenHeader title="Offer Customers" />
 
-      {offerTitle ? (
+      {offerTitle || analytics?.offer?.title ? (
         <View style={styles.offerBanner}>
           <MaterialCommunityIcons name="ticket-confirmation-outline" size={18} color={colors.primaryDark} />
           <Text style={styles.offerBannerText} numberOfLines={2}>
-            {offerTitle}
+            {offerTitle || analytics?.offer?.title}
           </Text>
         </View>
       ) : null}
 
+      <View style={styles.summaryRow}>
+        <View style={styles.summaryCard}>
+          <Text style={styles.summaryValue}>{Number(summary?.totalClicks || 0)}</Text>
+          <Text style={styles.summaryLabel}>Clicks</Text>
+        </View>
+        <View style={styles.summaryCard}>
+          <Text style={styles.summaryValue}>{Number(summary?.uniqueUsersCount || clickers.length)}</Text>
+          <Text style={styles.summaryLabel}>Unique users</Text>
+        </View>
+        <View style={styles.summaryCard}>
+          <Text style={styles.summaryValue}>{Number(summary?.activeDaysCount || clickDays.length)}</Text>
+          <Text style={styles.summaryLabel}>Active days</Text>
+        </View>
+      </View>
+
       <View style={styles.tabsWrap}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabRow}>
-          {ACTIVITY_TABS.map((tab) => {
+          {visibleTabs.map((tab) => {
             const active = activeTab === tab.key;
             const count = tabCounts[tab.key];
             return (
@@ -256,6 +361,26 @@ const OfferClaimedUsersScreen = () => {
         <View style={styles.centerWrap}>
           <ActivityIndicator size="small" color={colors.primary} />
         </View>
+      ) : activeTab === 'review' ? (
+        <FlatList
+          data={reviews}
+          keyExtractor={(item) => item.id}
+          style={styles.list}
+          contentContainerStyle={reviews.length === 0 ? styles.emptyList : styles.listContent}
+          refreshControl={
+            <RefreshControl refreshing={isRefreshing} onRefresh={() => loadUsers(true)} colors={[colors.primary]} />
+          }
+          ListEmptyComponent={
+            <View style={styles.emptyState}>
+              <MaterialCommunityIcons name="account-off-outline" size={36} color="#94A3B8" />
+              <Text style={styles.emptyTitle}>{EMPTY_COPY.review.title}</Text>
+              <Text style={styles.emptySubtitle}>{EMPTY_COPY.review.subtitle}</Text>
+            </View>
+          }
+          renderItem={({ item, index }) => (
+            <ReviewCustomerRow review={item} isLast={index === reviews.length - 1} />
+          )}
+        />
       ) : (
         <FlatList
           data={filteredUsers}
@@ -267,6 +392,24 @@ const OfferClaimedUsersScreen = () => {
           contentContainerStyle={filteredUsers.length === 0 ? styles.emptyList : styles.listContent}
           refreshControl={
             <RefreshControl refreshing={isRefreshing} onRefresh={() => loadUsers(true)} colors={[colors.primary]} />
+          }
+          ListHeaderComponent={
+            activeTab === 'click' && clickDays.length > 0 ? (
+              <View style={styles.daySummary}>
+                {clickDays.map((day, index) => (
+                  <Text key={`${day.date || index}`} style={styles.daySummaryText}>
+                    {formatDateTimeLabel(day.date).replace(/,.*/, '')}: {day.totalClicks} click{day.totalClicks === 1 ? '' : 's'} · {day.uniqueUsersCount} user{day.uniqueUsersCount === 1 ? '' : 's'}
+                  </Text>
+                ))}
+              </View>
+            ) : null
+          }
+          ListFooterComponent={
+            activeTab === 'click' && clickPage.total > filteredUsers.length ? (
+              <Text style={styles.pageNote}>
+                Showing {filteredUsers.length} of {clickPage.total} clicked users.
+              </Text>
+            ) : null
           }
           ListEmptyComponent={
             <View style={styles.emptyState}>
@@ -321,6 +464,50 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: '#1E3A8A',
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginHorizontal: 14,
+    marginBottom: 10,
+  },
+  summaryCard: {
+    flex: 1,
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+  },
+  summaryValue: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  summaryLabel: {
+    marginTop: 2,
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#64748B',
+    textAlign: 'center',
+  },
+  daySummary: {
+    marginBottom: 8,
+    gap: 4,
+  },
+  daySummaryText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1E3A8A',
+  },
+  pageNote: {
+    marginTop: 10,
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#64748B',
+    textAlign: 'center',
   },
   tabsWrap: {
     paddingHorizontal: 14,

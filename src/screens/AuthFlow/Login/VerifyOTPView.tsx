@@ -6,21 +6,18 @@ import {
     Image,
     TextInput,
     TouchableOpacity,
-    Pressable,
     ScrollView,
     KeyboardAvoidingView,
+    Keyboard,
     Platform,
-    InteractionManager,
 } from 'react-native';
 import ScreenSafeArea from '../../../components/ScreenSafeArea';
 import { useSafeBottomPadding } from '../../../helpers/safeArea';
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useCallback, useRef, useState, useEffect } from 'react';
 import Feather from 'react-native-vector-icons/Feather';
 import { ScreenBackButton } from '../../../components/ScreenHeader';
 import { colors, screenWidth } from '../../../helpers/styles';
-import { useNavigation, useRoute, CommonActions } from '@react-navigation/native';
-import SuccessModal from '../../../components/SuccessModal';
-import { navigationRef } from '../../../navigation';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import {
     resendOtpRequest,
     verifyLoginOtpRequest,
@@ -32,49 +29,15 @@ import { handleMerchantLoginSession } from '../../../helpers/authLoginNavigation
 
 const OTP_LENGTH = 4;
 
-/** Defer navigation until after Modal close / layout (avoids failed transitions). */
-const afterModalNavigate = (go: () => void) => {
-    InteractionManager.runAfterInteractions(() => {
-        requestAnimationFrame(() => {
-            setTimeout(go, Platform.OS === 'android' ? 80 : 0);
-        });
-    });
-};
-
-const VerifyOTPView = () => {
-    const navigation = useNavigation<any>();
-    const route = useRoute<any>();
-    const { phoneNumber, rawPhoneNumber, flow } = route.params || {};
-    const phoneForApi = String(rawPhoneNumber || phoneNumber || '').replace(/\D/g, '').slice(-10);
-    const { setSession, clearSession } = useAppContext();
-
-    const [otp, setOtp] = useState('');
-    const [isFocused, setIsFocused] = useState(false);
-    const [caretIndex, setCaretIndex] = useState(0);
-    const [selection, setSelection] = useState<{ start: number; end: number } | undefined>();
-    const [timer, setTimer] = useState(45);
-    const [showSuccess, setShowSuccess] = useState(false);
-    const [isVerifying, setIsVerifying] = useState(false);
+const ResendTimer = ({ onResend }: { onResend: () => Promise<void> }) => {
+    const [secondsLeft, setSecondsLeft] = useState(45);
     const [isResending, setIsResending] = useState(false);
-    const scrollBottomPadding = useSafeBottomPadding(32);
-
-    const otpInputRef = useRef<TextInput | null>(null);
-
-    const filledCount = otp.length;
-    const activeIndex = isFocused
-        ? Math.min(caretIndex, otp.length >= OTP_LENGTH ? OTP_LENGTH - 1 : otp.length)
-        : -1;
 
     useEffect(() => {
         const interval = setInterval(() => {
-            setTimer((prev) => (prev > 0 ? prev - 1 : 0));
+            setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
         }, 1000);
         return () => clearInterval(interval);
-    }, []);
-
-    useEffect(() => {
-        const timerId = setTimeout(() => otpInputRef.current?.focus(), 350);
-        return () => clearTimeout(timerId);
     }, []);
 
     const formatTime = (seconds: number) => {
@@ -83,29 +46,119 @@ const VerifyOTPView = () => {
         return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
     };
 
+    const handlePress = async () => {
+        if (secondsLeft > 0 || isResending) return;
+        try {
+            setIsResending(true);
+            await onResend();
+            setSecondsLeft(45);
+        } catch (error: any) {
+            appAlert('Resend failed', error?.message || 'Unable to resend OTP right now.');
+        } finally {
+            setIsResending(false);
+        }
+    };
+
+    return (
+        <View style={styles.resendContainer}>
+            <Text style={styles.resendLabel}>Didn't receive the code?</Text>
+            <TouchableOpacity disabled={secondsLeft > 0 || isResending} onPress={handlePress}>
+                <Text style={[styles.resendText, secondsLeft > 0 && styles.timerActive]}>
+                    {secondsLeft > 0
+                        ? `Resend in ${formatTime(secondsLeft)}`
+                        : isResending
+                          ? 'Resending...'
+                          : 'Resend code'}
+                </Text>
+            </TouchableOpacity>
+        </View>
+    );
+};
+
+const VerifyOTPView = () => {
+    const navigation = useNavigation<any>();
+    const route = useRoute<any>();
+    const { phoneNumber, rawPhoneNumber, flow } = route.params || {};
+    const phoneForApi = String(rawPhoneNumber || phoneNumber || '').replace(/\D/g, '').slice(-10);
+    const { setSession } = useAppContext();
+
+    const [otp, setOtp] = useState('');
+    const [isFocused, setIsFocused] = useState(false);
+    const [isVerifying, setIsVerifying] = useState(false);
+    const scrollBottomPadding = useSafeBottomPadding(32);
+
+    const otpInputRef = useRef<TextInput | null>(null);
+    const keyboardVisibleRef = useRef(false);
+    const reopenKeyboardTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const filledCount = otp.length;
+    const activeIndex = isFocused ? Math.min(otp.length, OTP_LENGTH - 1) : -1;
+
+    useEffect(() => {
+        const showSub = Keyboard.addListener('keyboardDidShow', () => {
+            keyboardVisibleRef.current = true;
+        });
+        const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+            keyboardVisibleRef.current = false;
+        });
+        return () => {
+            showSub.remove();
+            hideSub.remove();
+            if (reopenKeyboardTimer.current) {
+                clearTimeout(reopenKeyboardTimer.current);
+            }
+        };
+    }, []);
+
+    const focusOtpInput = useCallback((forceKeyboard = false) => {
+        const input = otpInputRef.current;
+        if (!input) return;
+        const keyboardHidden = !keyboardVisibleRef.current;
+        if (forceKeyboard && input.isFocused() && keyboardHidden) {
+            input.blur();
+            if (reopenKeyboardTimer.current) clearTimeout(reopenKeyboardTimer.current);
+            reopenKeyboardTimer.current = setTimeout(() => {
+                otpInputRef.current?.focus();
+            }, 40);
+            return;
+        }
+        input.focus();
+    }, []);
+
+    useFocusEffect(
+        useCallback(() => {
+            let didFocus = false;
+            let focusDelay: ReturnType<typeof setTimeout> | undefined;
+            const focusAfterTransition = () => {
+                if (didFocus) return;
+                didFocus = true;
+                focusDelay = setTimeout(() => {
+                    otpInputRef.current?.focus();
+                }, 80);
+            };
+            const unsubscribe = navigation.addListener('transitionEnd', (event: { data?: { closing?: boolean } }) => {
+                if (event?.data?.closing) return;
+                focusAfterTransition();
+            });
+            const fallback = setTimeout(focusAfterTransition, 600);
+            return () => {
+                unsubscribe();
+                clearTimeout(fallback);
+                if (focusDelay) clearTimeout(focusDelay);
+            };
+        }, [navigation]),
+    );
+
     const sanitizeOtp = (value: string) => value.replace(/\D/g, '').slice(0, OTP_LENGTH);
 
     const handleOtpChange = (value: string) => {
         setOtp(sanitizeOtp(value));
     };
 
-    const focusOtpAt = (index: number) => {
-        const position = Math.min(index, otp.length);
-        setCaretIndex(position);
-        setSelection({ start: position, end: position });
-        otpInputRef.current?.focus();
-    };
-
-    useEffect(() => {
-        if (!selection) return undefined;
-        const timer = setTimeout(() => setSelection(undefined), 60);
-        return () => clearTimeout(timer);
-    }, [selection]);
-
     const handleVerify = async () => {
         if (otp.length !== OTP_LENGTH) {
             appAlert('Invalid OTP', `Please enter the ${OTP_LENGTH}-digit code sent to your phone.`);
-            focusOtpAt(otp.length);
+            focusOtpInput(true);
             return;
         }
 
@@ -137,34 +190,24 @@ const VerifyOTPView = () => {
             const sessionStatus = await setSession(response.token, response.merchant);
             await handleMerchantLoginSession({
                 sessionStatus,
-                clearSession,
-                onIncompleteSetup: () => setShowSuccess(true),
             });
         } catch (error: any) {
             appAlert('Verification failed', error?.message || 'The OTP is incorrect or expired. Please try again.');
             setOtp('');
-            focusOtpAt(0);
+            focusOtpInput(true);
         } finally {
             setIsVerifying(false);
         }
     };
 
-    const handleResend = async () => {
-        try {
-            setIsResending(true);
-            if (phoneForApi.length !== 10) {
-                throw new Error('Invalid phone number. Please go back and enter your number again.');
-            }
-            await resendOtpRequest(phoneForApi);
-            setOtp('');
-            setTimer(45);
-            focusOtpAt(0);
-        } catch (error: any) {
-            appAlert('Resend failed', error?.message || 'Unable to resend OTP right now.');
-        } finally {
-            setIsResending(false);
+    const resendOtp = useCallback(async () => {
+        if (phoneForApi.length !== 10) {
+            throw new Error('Invalid phone number. Please go back and enter your number again.');
         }
-    };
+        await resendOtpRequest(phoneForApi);
+        setOtp('');
+        otpInputRef.current?.focus();
+    }, [phoneForApi]);
 
     const getBoxStyle = (index: number) => {
         const isActive = activeIndex === index;
@@ -179,7 +222,7 @@ const VerifyOTPView = () => {
         <ScreenSafeArea style={styles.container} edges={['top']}>
             <KeyboardAvoidingView
                 style={styles.flex}
-                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
                 keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}
             >
                 <ScrollView
@@ -195,7 +238,7 @@ const VerifyOTPView = () => {
                             style={styles.logo}
                             resizeMode="contain"
                         />
-                        <Text style={styles.brandName}>Bacht Bazaar</Text>
+                        <Text style={styles.brandName}>NearEt Merchant</Text>
                     </View>
 
                     <View style={styles.card}>
@@ -207,7 +250,15 @@ const VerifyOTPView = () => {
 
                         <Text style={styles.otpLabel}>One-time password</Text>
 
-                        <Pressable style={styles.otpWrapper} onPress={() => focusOtpAt(otp.length)}>
+                        <View style={styles.otpWrapper} collapsable={false}>
+                            <View style={styles.otpRow} pointerEvents="none">
+                                {Array.from({ length: OTP_LENGTH }).map((_, index) => (
+                                    <View key={index} style={getBoxStyle(index)}>
+                                        <Text style={styles.otpDigit}>{otp[index] || ''}</Text>
+                                        {activeIndex === index ? <View style={styles.focusCursor} /> : null}
+                                    </View>
+                                ))}
+                            </View>
                             <TextInput
                                 ref={otpInputRef}
                                 style={styles.hiddenOtpInput}
@@ -215,32 +266,23 @@ const VerifyOTPView = () => {
                                 onChangeText={handleOtpChange}
                                 onFocus={() => setIsFocused(true)}
                                 onBlur={() => setIsFocused(false)}
-                                onSelectionChange={(event) => {
-                                    setCaretIndex(event.nativeEvent.selection.start);
-                                }}
-                                selection={selection}
+                                onPressIn={() => focusOtpInput(true)}
                                 keyboardType="number-pad"
+                                inputMode="numeric"
                                 maxLength={OTP_LENGTH}
+                                caretHidden
+                                showSoftInputOnFocus
+                                editable={!isVerifying}
                                 textContentType="oneTimeCode"
                                 autoComplete={Platform.OS === 'android' ? 'sms-otp' : 'one-time-code'}
                                 importantForAutofill="yes"
                                 autoCorrect={false}
+                                autoCapitalize="none"
                                 spellCheck={false}
+                                underlineColorAndroid="transparent"
+                                contextMenuHidden={false}
                             />
-
-                            <View style={styles.otpRow} pointerEvents="box-none">
-                                {Array.from({ length: OTP_LENGTH }).map((_, index) => (
-                                    <Pressable
-                                        key={index}
-                                        style={getBoxStyle(index)}
-                                        onPress={() => focusOtpAt(index)}
-                                    >
-                                        <Text style={styles.otpDigit}>{otp[index] || ''}</Text>
-                                        {activeIndex === index ? <View style={styles.focusCursor} /> : null}
-                                    </Pressable>
-                                ))}
-                            </View>
-                        </Pressable>
+                        </View>
 
                         <View style={styles.progressRow}>
                             <Text style={styles.progressText}>
@@ -263,18 +305,7 @@ const VerifyOTPView = () => {
                             )}
                         </TouchableOpacity>
 
-                        <View style={styles.resendContainer}>
-                            <Text style={styles.resendLabel}>Didn't receive the code?</Text>
-                            <TouchableOpacity disabled={timer > 0 || isResending} onPress={handleResend}>
-                                <Text style={[styles.resendText, timer > 0 && styles.timerActive]}>
-                                    {timer > 0
-                                        ? `Resend in ${formatTime(timer)}`
-                                        : isResending
-                                          ? 'Resending...'
-                                          : 'Resend code'}
-                                </Text>
-                            </TouchableOpacity>
-                        </View>
+                        <ResendTimer onResend={resendOtp} />
                     </View>
 
                     <View style={styles.helpSection}>
@@ -288,34 +319,6 @@ const VerifyOTPView = () => {
                     </View>
                 </ScrollView>
             </KeyboardAvoidingView>
-
-            <SuccessModal
-                visible={showSuccess}
-                onClose={() => setShowSuccess(false)}
-                onCompleteProfile={() => {
-                    setShowSuccess(false);
-                    afterModalNavigate(() => {
-                        navigation.dispatch(
-                            CommonActions.reset({
-                                index: 0,
-                                routes: [{ name: 'MerchantOnBoarding' }],
-                            }),
-                        );
-                    });
-                }}
-                onGoToDashboard={() => {
-                    setShowSuccess(false);
-                    afterModalNavigate(() => {
-                        if (!navigationRef.isReady()) return;
-                        navigationRef.dispatch(
-                            CommonActions.reset({
-                                index: 0,
-                                routes: [{ name: 'MainStack' }],
-                            }),
-                        );
-                    });
-                }}
-            />
         </ScreenSafeArea>
     );
 };
@@ -399,10 +402,13 @@ const styles = StyleSheet.create({
         marginBottom: 10,
     },
     hiddenOtpInput: {
-        position: 'absolute',
-        opacity: 0,
-        width: 1,
-        height: 1,
+        ...StyleSheet.absoluteFillObject,
+        zIndex: 2,
+        opacity: 0.01,
+        color: 'transparent',
+        backgroundColor: 'transparent',
+        fontSize: 16,
+        padding: 0,
     },
     otpRow: {
         flexDirection: 'row',
@@ -460,6 +466,8 @@ const styles = StyleSheet.create({
         backgroundColor: colors.primary,
         borderRadius: 14,
         height: 54,
+        minHeight: 54,
+        flexShrink: 0,
         justifyContent: 'center',
         alignItems: 'center',
         marginBottom: 16,

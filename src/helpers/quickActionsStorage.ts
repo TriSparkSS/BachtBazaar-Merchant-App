@@ -6,7 +6,6 @@ export type QuickActionId =
     | 'add_banner'
     | 'bulk_upload'
     | 'customer_journal'
-    | 'my_unlocks'
     | 'home_delivery'
     | 'user_requests';
 
@@ -18,10 +17,9 @@ export const DEFAULT_QUICK_ACTION_ORDER: QuickActionId[] = [
     'home_delivery',
     'user_requests',
     'customer_journal',
-    'my_unlocks',
 ];
 
-const STORAGE_KEY = 'merchant_quick_actions_order_v1';
+const STORAGE_KEY = 'merchant_quick_actions_order_v2';
 
 export const mergeQuickActionOrder = (
     saved: QuickActionId[] | null | undefined,

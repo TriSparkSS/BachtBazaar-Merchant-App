@@ -1,14 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { StyleSheet, Text, View, Modal, TouchableOpacity, Dimensions, Image, Platform } from 'react-native';
 import { colors } from '../helpers/styles';
-import success from '../assets/icons/success.png';
 import lock from '../assets/icons/lock.png';
 
 const { width } = Dimensions.get('window');
 
 interface PasswordSetModalProps {
     visible: boolean;
-    onCompleteProfile: () => void;
     onGoToDashboard: () => void;
     /** Required on Android for correct Modal behavior (hardware back). */
     onRequestClose?: () => void;
@@ -16,73 +14,32 @@ interface PasswordSetModalProps {
 
 const PasswordSetModal: React.FC<PasswordSetModalProps> = ({
     visible,
-    onCompleteProfile,
     onGoToDashboard,
     onRequestClose,
 }) => {
-    const [step, setStep] = useState<'success' | 'next'>('success');
-
-    useEffect(() => {
-        if (visible) {
-            setStep('success');
-            const timer = setTimeout(() => {
-                setStep('next');
-            }, 2000);
-            return () => clearTimeout(timer);
-        }
-    }, [visible]);
-
-    const handleCompleteProfile = () => onCompleteProfile();
-    const handleGoToDashboard = () => onGoToDashboard();
-
     return (
         <Modal
             transparent
             visible={visible}
             animationType="fade"
-            onRequestClose={onRequestClose ?? (() => undefined)}
+            onRequestClose={onRequestClose ?? onGoToDashboard}
             presentationStyle={Platform.OS === 'ios' ? 'overFullScreen' : undefined}
             statusBarTranslucent={Platform.OS === 'android'}
         >
             <View style={styles.overlay}>
                 <View style={styles.modalCard}>
-                    {step === 'success' ? (
-                        /* Step 1: Password Set Successfully */
-                        <>
-                            <View style={styles.iconContainer}>
-                                <Image source={lock} style={styles.lockIcon} />
-                            </View>
+                    <View style={styles.iconContainer}>
+                        <Image source={lock} style={styles.lockIcon} />
+                    </View>
 
-                            <Text style={styles.title}>Password Set Successfully!</Text>
-                            <Text style={styles.subtitle}>
-                                Your account is now secure. You can use your new password to log in.
-                            </Text>
+                    <Text style={styles.title}>Password Set Successfully!</Text>
+                    <Text style={styles.subtitle}>
+                        Your account is now secure. You can use your new password to log in.
+                    </Text>
 
-                            <TouchableOpacity style={styles.primaryButton} onPress={() => setStep('next')}>
-                                <Text style={styles.primaryButtonText}>Continue</Text>
-                            </TouchableOpacity>
-                        </>
-                    ) : (
-                        /* Step 2: What's Next? */
-                        <>
-                            <View style={styles.iconContainer}>
-                                <Image source={success} style={styles.successIcon} />
-                            </View>
-
-                            <Text style={styles.title}>What's Next?</Text>
-                            <Text style={styles.subtitle}>
-                                You're all set. Would you like to view your dashboard or continue completing your business profile?
-                            </Text>
-
-                            <TouchableOpacity style={styles.primaryButton} onPress={handleCompleteProfile}>
-                                <Text style={styles.primaryButtonText}>Complete Profile</Text>
-                            </TouchableOpacity>
-
-                            <TouchableOpacity style={styles.secondaryButton} onPress={handleGoToDashboard}>
-                                <Text style={styles.secondaryButtonText}>Go to Dashboard</Text>
-                            </TouchableOpacity>
-                        </>
-                    )}
+                    <TouchableOpacity style={styles.primaryButton} onPress={onGoToDashboard}>
+                        <Text style={styles.primaryButtonText}>Continue</Text>
+                    </TouchableOpacity>
                 </View>
             </View>
         </Modal>
@@ -121,11 +78,6 @@ const styles = StyleSheet.create({
         height: 80,
         resizeMode: 'contain',
     },
-    successIcon: {
-        width: 100,
-        height: 100,
-        resizeMode: 'contain',
-    },
     title: {
         fontSize: 22,
         fontWeight: 'bold',
@@ -158,18 +110,5 @@ const styles = StyleSheet.create({
         fontSize: 16,
         fontWeight: 'bold',
         color: colors.white,
-    },
-    secondaryButton: {
-        backgroundColor: '#F3F4F6',
-        borderRadius: 30,
-        height: 56,
-        width: '100%',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    secondaryButtonText: {
-        fontSize: 16,
-        fontWeight: '600',
-        color: colors.lightGray,
     },
 });

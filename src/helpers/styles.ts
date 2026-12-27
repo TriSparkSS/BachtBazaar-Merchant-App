@@ -49,9 +49,12 @@ const colors = {
 };
 
 const fonts = {
-    BOLD: 'ProductSans-Bold',
-    ITALIC: 'ProductSans-Italic',
-    BOLD_ITALIC: 'ProductSans-Bold-Italic',
+    REGULAR: 'Poppins-Regular',
+    MEDIUM: 'Poppins-Medium',
+    SEMIBOLD: 'Poppins-SemiBold',
+    BOLD: 'Poppins-SemiBold',
+    ITALIC: 'Poppins-Italic',
+    BOLD_ITALIC: 'Poppins-SemiBoldItalic',
 };
 
 export { screenWidth, screenHeight, colors, fonts, bottomBarHeight, safeTop };

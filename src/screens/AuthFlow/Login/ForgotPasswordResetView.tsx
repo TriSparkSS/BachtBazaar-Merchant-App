@@ -72,7 +72,7 @@ const ForgotPasswordResetView = () => {
 
         <View style={styles.brandContainer}>
           <Image source={require('../../../assets/logo.png')} style={styles.logo} resizeMode="contain" />
-          <Text style={styles.brandName}>Bacht Bazaar</Text>
+          <Text style={styles.brandName}>NearEt Merchant</Text>
         </View>
 
         <View style={styles.header}>

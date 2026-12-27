@@ -26,8 +26,9 @@ import {
   ServiceCatalogSuggestion,
   ServicePricingType,
 } from '../../../../services/merchantApi';
+import { API_HOST } from '../../../../config/env';
 
-const MEDIA_BASE = 'https://bachatbazaar.tech';
+const MEDIA_BASE = API_HOST;
 const SUGGESTION_DEBOUNCE_MS = 350;
 
 const toAbsoluteMediaUrl = (value?: string) => {
@@ -312,7 +313,7 @@ const AddCatalogServiceScreen = () => {
                     );
                   })}
                 </View>
-                <Field label="Base price (₹) *" value={price} onChangeText={setPrice} keyboardType="numeric" placeholder="2000" />
+                <Field label="Service price (₹) *" value={price} onChangeText={setPrice} keyboardType="numeric" placeholder="2000" />
                 <Field
                   label="Offer price (₹)"
                   value={discountedPrice}

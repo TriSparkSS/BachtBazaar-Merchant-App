@@ -34,7 +34,7 @@ const JournalImageViewer = ({ visible, uri, onClose }: Props) => {
       const localUri = await resolveDisplayableImageUri(uri);
       const extensionMatch = localUri.split('?')[0].match(/\.(jpe?g|png|webp|gif)$/i);
       const extension = extensionMatch?.[1]?.toLowerCase() || 'jpg';
-      const fileName = `bachatbazaar_journal_${Date.now()}.${extension}`;
+      const fileName = `nearet_journal_${Date.now()}.${extension}`;
       await saveImageToGallery(localUri, fileName);
       appAlert('Saved to gallery', 'Photo saved to your gallery.');
     } catch (error: any) {

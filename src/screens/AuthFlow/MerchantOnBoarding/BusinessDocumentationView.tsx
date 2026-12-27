@@ -24,14 +24,24 @@ import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/nativ
 import { pick, types, isErrorWithCode, errorCodes } from '@react-native-documents/picker';
 import { useAppContext } from '../../../context/AppContext';
 import { uploadBusinessDocumentsRequest } from '../../../services/merchantApi';
-import { verifyBusinessDocumentWithRegistry } from '../../../services/businessDocVerificationApi';
+import {
+    extractBusinessDocTaskId,
+    pollUdhyamVerificationTask,
+    verifyBusinessDocumentWithRegistry,
+} from '../../../services/businessDocVerificationApi';
 import {
     getBusinessDocVerificationKind,
     isBusinessPanDocSelected,
+    isBusinessUdhyamDocSelected,
     isPanDobFormatValid,
     resolveBusinessUploadDocumentType,
     supportsOnlineRegistryVerification,
 } from '../../../helpers/businessDocVerificationUtils';
+import { resetToMainStack } from '../../../helpers/setupNavigation';
+import { runIfCanEditMerchant } from '../../../helpers/editRequest';
+import { clearEditWizard, isEditWizardRoute } from '../../../helpers/editWizard';
+import EditWizardProgress from '../../../components/EditWizardProgress';
+import { submitEditWizardUpdates } from '../../../helpers/submitEditWizard';
 import { appAlert } from '../../../services/dialogService';
 import { preparePickedFileUnderOneMb } from '../../../helpers/imageCompression';
 import PanDobCalendarField from '../../../components/PanDobCalendarField';
@@ -64,12 +74,18 @@ const BusinessDocumentationView = () => {
     const navigation = useNavigation<any>();
     const route = useRoute<any>();
     const isEditMode = route.params?.mode === 'edit';
+    const isWizard = isEditWizardRoute(route);
     const {
         authToken,
         businessDocumentDraft,
         saveBusinessDocumentDraft,
         merchantProfileSnapshot,
         refreshMerchantProfile,
+        accountAccess,
+        merchant,
+        shopDraft,
+        storeBrandingDraft,
+        personalDocumentDraft,
     } = useAppContext();
     
     const [selectedDocType, setSelectedDocType] = useState(businessDocumentDraft.selectedDocType || '');
@@ -86,6 +102,7 @@ const BusinessDocumentationView = () => {
     const normalizedSelectedDocType = normalizeBusinessDocUiTitle(selectedDocType);
     const showsRegistryVerification = supportsOnlineRegistryVerification(normalizedSelectedDocType);
     const isPanSelected = isBusinessPanDocSelected(normalizedSelectedDocType);
+    const isUdhyamSelected = isBusinessUdhyamDocSelected(normalizedSelectedDocType);
     const lastAutoSubmitRef = useRef('');
     const draftRef = useRef({
         selectedDocType,
@@ -137,6 +154,29 @@ const BusinessDocumentationView = () => {
 
     const profileBusinessDocsLoaded = merchantProfileSnapshot?.businessDocuments != null;
     const allBusinessDocsOnProfile = profileBusinessDocsLoaded && docOptions.length === 0;
+    const documentsVerified = Boolean(accountAccess.isVerified || accountAccess.isActive);
+    const documentsEditLocked =
+        (isEditMode || isWizard) && documentsVerified && !accountAccess.canEditProfile;
+
+    useEffect(() => {
+        if (!documentsEditLocked || selectedDocType) return;
+        const option = BUSINESS_DOC_UI_OPTIONS.find((item) =>
+            isBusinessDocTypeOnProfile(profileBusinessDocuments, item.id),
+        );
+        if (!option) return;
+        setSelectedDocType(option.title);
+        setCertificateId(getBusinessDocNumberForType(profileBusinessDocuments, option.id));
+    }, [documentsEditLocked, profileBusinessDocuments, selectedDocType]);
+
+    const savedDocumentVisible = Boolean(
+        documentsEditLocked &&
+        BUSINESS_DOC_UI_OPTIONS.some(
+            (option) =>
+                option.title === normalizedSelectedDocType &&
+                isBusinessDocTypeOnProfile(profileBusinessDocuments, option.id),
+        ),
+    );
+    const documentOnScreen = Boolean(uploadedFile || businessDocumentDraft.uploaded || savedDocumentVisible);
 
     useFocusEffect(
         useCallback(() => {
@@ -154,6 +194,7 @@ const BusinessDocumentationView = () => {
 
     const handleSelectDocType = useCallback(
         (option: BusinessDocUiOption) => {
+            if (documentsEditLocked) return;
             const title = option.title;
             const profileNumber = getBusinessDocNumberForType(profileBusinessDocuments, option.id);
             const alreadyOnProfile = isBusinessDocTypeOnProfile(profileBusinessDocuments, option.id);
@@ -178,7 +219,7 @@ const BusinessDocumentationView = () => {
                 });
             });
         },
-        [profileBusinessDocuments, saveBusinessDocumentDraft],
+        [documentsEditLocked, profileBusinessDocuments, saveBusinessDocumentDraft],
     );
 
     const runVerifyAndSaveDocument = useCallback(
@@ -215,6 +256,41 @@ const BusinessDocumentationView = () => {
             }
             setFieldErrors({});
 
+            if (isWizard) {
+                const nextBusinessDraft = {
+                    selectedDocType,
+                    certificateId: normalizedDocNumber,
+                    uploadedFile: fileForUpload,
+                    panFullName: panFullName.trim(),
+                    panDob: panDob.trim(),
+                    uploaded: Boolean(uploadUri) || hasExistingUploadedDoc,
+                };
+                await saveBusinessDocumentDraft(nextBusinessDraft);
+                try {
+                    setIsSubmitting(true);
+                    setSubmitStatus('Submitting all edited details…');
+                    await submitEditWizardUpdates({
+                        token: authToken,
+                        merchantFallback: merchant,
+                        shopDraft,
+                        storeBrandingDraft,
+                        personalDocumentDraft,
+                        businessDocumentDraft: nextBusinessDraft,
+                        onPhaseChange: setSubmitStatus,
+                    });
+                    clearEditWizard();
+                    await refreshMerchantProfile();
+                    appAlert('Details submitted', 'All edited details were submitted together and are under review.');
+                    resetToMainStack();
+                } catch (error: any) {
+                    appAlert('Save failed', error?.message || 'Unable to submit edited details right now.');
+                } finally {
+                    setIsSubmitting(false);
+                    setSubmitStatus(null);
+                }
+                return;
+            }
+
             let registryVerifiedStep = false;
             try {
                 setIsSubmitting(true);
@@ -232,12 +308,16 @@ const BusinessDocumentationView = () => {
                         panDob: panDob.trim(),
                         uploaded: true,
                     });
-                    navigation.navigate('ShopDetails');
+                    if (isEditMode) {
+                        navigation.goBack();
+                    } else {
+                        resetToMainStack();
+                    }
                     return;
                 }
 
                 const verificationKind = getBusinessDocVerificationKind(selectedDocType);
-                if (verificationKind) {
+                if (verificationKind && verificationKind !== 'udhyam') {
                     setSubmitStatus('Verifying document with official registry…');
                     await verifyBusinessDocumentWithRegistry({
                         token: authToken,
@@ -250,15 +330,30 @@ const BusinessDocumentationView = () => {
                     registryVerifiedStep = true;
                     setSubmitStatus('Verification complete. Saving your document…');
                 } else {
-                    setSubmitStatus('Saving your document…');
+                    setSubmitStatus(isUdhyamSelected ? 'Uploading Udyam document…' : 'Saving your document…');
                 }
 
-                await uploadBusinessDocumentsRequest({
+                const uploadResponse = await uploadBusinessDocumentsRequest({
                     token: authToken,
                     documentType: resolveBusinessUploadDocumentType(selectedDocType),
                     documentNumber: normalizedDocNumber,
                     documentFile: normalizedFile,
                 });
+
+                if (verificationKind === 'udhyam') {
+                    const taskId = extractBusinessDocTaskId(uploadResponse);
+                    if (taskId) {
+                        setSubmitStatus('Checking Udyam with official registry…');
+                        await pollUdhyamVerificationTask(authToken, taskId, {
+                            onProgress: (_response, attempt) => {
+                                if (attempt > 1) {
+                                    setSubmitStatus(`Still verifying Udyam… (${attempt})`);
+                                }
+                            },
+                        });
+                        registryVerifiedStep = true;
+                    }
+                }
 
                 await saveBusinessDocumentDraft({
                     selectedDocType,
@@ -270,7 +365,15 @@ const BusinessDocumentationView = () => {
                     registryVerified: Boolean(verificationKind),
                 });
 
-                navigation.navigate('ShopDetails');
+                appAlert(
+                    'Documents submitted',
+                    'Personal and business documents are sent for admin verification. Blue tick is enabled after admin approves them.',
+                );
+                if (isEditMode) {
+                    navigation.goBack();
+                } else {
+                    resetToMainStack();
+                }
             } catch (error: any) {
                 lastAutoSubmitRef.current = '';
                 const verificationKind = getBusinessDocVerificationKind(selectedDocType);
@@ -294,6 +397,14 @@ const BusinessDocumentationView = () => {
             panFullName,
             saveBusinessDocumentDraft,
             selectedDocType,
+            isEditMode,
+            isUdhyamSelected,
+            isWizard,
+            merchant,
+            shopDraft,
+            storeBrandingDraft,
+            personalDocumentDraft,
+            refreshMerchantProfile,
         ],
     );
 
@@ -336,6 +447,17 @@ const BusinessDocumentationView = () => {
             }
 
             lastAutoSubmitRef.current = fingerprint;
+            if (isWizard) {
+                await saveBusinessDocumentDraft({
+                    selectedDocType,
+                    certificateId: normalizedDocNumber,
+                    uploadedFile: fileForUpload,
+                    panFullName: panFullName.trim(),
+                    panDob: panDob.trim(),
+                    uploaded: true,
+                });
+                return;
+            }
             await runVerifyAndSaveDocument(fileForUpload, { showValidationAlert: false });
         },
         [
@@ -345,9 +467,11 @@ const BusinessDocumentationView = () => {
             businessDocumentDraft.uploaded,
             certificateId,
             isSubmitting,
+            isWizard,
             panDob,
             panFullName,
             runVerifyAndSaveDocument,
+            saveBusinessDocumentDraft,
             selectedDocType,
         ],
     );
@@ -360,7 +484,60 @@ const BusinessDocumentationView = () => {
     }, [saveBusinessDocumentDraft, tryAutoSubmitDocument, uploadedFile]);
 
     const handleContinue = async () => {
+        if (documentsEditLocked) {
+            return;
+        }
+        if (isWizard) {
+            const uploadUri = resolveUploadUri(uploadedFile);
+            const hasExistingUploadedDoc = Boolean(
+                businessDocumentDraft.uploaded &&
+                    businessDocumentDraft.selectedDocType === selectedDocType &&
+                    (businessDocumentDraft.certificateId || '').trim() === certificateId.trim() &&
+                    !uploadUri,
+            );
+            const validation = validateFieldChecks(
+                buildValidationChecks(certificateId.trim(), uploadUri, hasExistingUploadedDoc),
+            );
+            if (validation.isValid || uploadUri) {
+                await runVerifyAndSaveDocument(uploadedFile, { showValidationAlert: true });
+                return;
+            }
+            await submitWizardChanges();
+            return;
+        }
+        if (!runIfCanEditMerchant(accountAccess, () => undefined)) {
+            return;
+        }
         await runVerifyAndSaveDocument(uploadedFile, { showValidationAlert: true });
+    };
+
+    const submitWizardChanges = async () => {
+        if (!authToken) {
+            appAlert('Session expired', 'Please log in again.');
+            return;
+        }
+        try {
+            setIsSubmitting(true);
+            setSubmitStatus('Submitting all edited details…');
+            await submitEditWizardUpdates({
+                token: authToken,
+                merchantFallback: merchant,
+                shopDraft,
+                storeBrandingDraft,
+                personalDocumentDraft,
+                businessDocumentDraft,
+                onPhaseChange: setSubmitStatus,
+            });
+            clearEditWizard();
+            await refreshMerchantProfile();
+            appAlert('Details submitted', 'All edited details were submitted together and are under review.');
+            resetToMainStack();
+        } catch (error: any) {
+            appAlert('Save failed', error?.message || 'Unable to submit edited details right now.');
+        } finally {
+            setIsSubmitting(false);
+            setSubmitStatus(null);
+        }
     };
 
     const handleBack = () => {
@@ -373,6 +550,7 @@ const BusinessDocumentationView = () => {
     };
 
     const pickDocument = async () => {
+        if (documentsEditLocked) return;
         try {
             const [res] = await pick({
                 type: [types.pdf, types.images],
@@ -413,9 +591,9 @@ const BusinessDocumentationView = () => {
         <ScreenSafeArea style={styles.container} edges={['top']}>
             {/* Header */}
             <ScreenHeader
-                title="Documentation"
+                title={isWizard ? 'Business documents' : 'Documentation'}
                 rightElement={
-                    <TouchableOpacity style={styles.helpBtn}>
+                    <TouchableOpacity style={styles.helpBtn} onPress={() => navigation.navigate('HelpCenterScreen')}>
                         <MaterialCommunityIcons name="help-circle-outline" size={22} color="#0F172A" />
                     </TouchableOpacity>
                 }
@@ -427,31 +605,47 @@ const BusinessDocumentationView = () => {
                 nestedScrollEnabled
                 contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}
             >
-                {/* Progress Bar Section */}
-                <View style={styles.progressContainer}>
-                    <View style={styles.progressTextRow}>
-                        <Text style={styles.progressLabel}>Business Documents</Text>
-                        <Text style={styles.stepLabel}>Step 1 of 3</Text>
+                {isWizard ? (
+                    <EditWizardProgress step={5} />
+                ) : (
+                    <View style={styles.progressContainer}>
+                        <View style={styles.progressTextRow}>
+                            <Text style={styles.progressLabel}>Business Documents</Text>
+                            <Text style={styles.stepLabel}>Step 1 of 3</Text>
+                        </View>
+                        <View style={styles.progressBarBg}>
+                            <View style={[styles.progressBarFill, { width: '33%' }]} />
+                        </View>
                     </View>
-                    <View style={styles.progressBarBg}>
-                        <View style={[styles.progressBarFill, { width: '33%' }]} />
-                    </View>
-                </View>
+                )}
 
                 {/* Content */}
                 <View style={styles.content}>
-                    <Text style={styles.title}>Document Verification</Text>
+                    <Text style={styles.title}>{isWizard ? 'Last step — business documents' : 'Document Verification'}</Text>
                     <Text style={styles.subtitle}>
-                        Complete your merchant profile by verifying your business documents. This helps us ensure a secure marketplace for all users.
+                        {isWizard
+                            ? 'This is the last page. Submit all your edited details here. Documents are optional — leave them blank and tap Submit, or add a document first.'
+                            : 'Complete your merchant profile by verifying your business documents. This helps us ensure a secure marketplace for all users.'}
                     </Text>
 
-                    {/* Business Documents Header */}
+                    {documentsEditLocked ? (
+                        <View style={styles.completeCard}>
+                            <MaterialCommunityIcons name="check-decagram" size={28} color="#15803d" />
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.completeTitle}>Your documents are verified</Text>
+                                <Text style={styles.completeSubtitle}>
+                                    You can view these documents. Editing is not enabled, so they cannot be changed.
+                                </Text>
+                            </View>
+                        </View>
+                    ) : null}
+
                     <View style={styles.sectionHeader}>
                         <MaterialCommunityIcons name="briefcase-variant" size={20} color={colors.primary} />
                         <Text style={styles.sectionTitle}>Business Documents</Text>
                     </View>
 
-                    {allBusinessDocsOnProfile && !isEditMode ? (
+                    {allBusinessDocsOnProfile && !isEditMode && !documentsEditLocked ? (
                         <View style={styles.completeCard}>
                             <MaterialCommunityIcons name="check-decagram" size={28} color="#15803d" />
                             <View style={{ flex: 1 }}>
@@ -463,7 +657,7 @@ const BusinessDocumentationView = () => {
                         </View>
                     ) : null}
 
-                    {allBusinessDocsOnProfile && isEditMode ? (
+                    {allBusinessDocsOnProfile && isEditMode && !documentsEditLocked ? (
                         <View style={styles.editHintCard}>
                             <MaterialCommunityIcons name="pencil-outline" size={20} color="#0369A1" />
                             <Text style={styles.editHintText}>
@@ -473,7 +667,7 @@ const BusinessDocumentationView = () => {
                     ) : null}
 
                     {(!allBusinessDocsOnProfile || isEditMode) ? (
-                    <View style={styles.formCard}>
+                    <View style={styles.formCard} pointerEvents={documentsEditLocked ? 'none' : 'auto'}>
                         <Text style={styles.inputLabel}>Select Business Document Type</Text>
                         {!profileBusinessDocsLoaded ? (
                             <Text style={styles.verifyInfoTextMuted}>Checking which documents are still needed…</Text>
@@ -503,6 +697,7 @@ const BusinessDocumentationView = () => {
                             <TextInput
                                 style={styles.input}
                                 value={certificateId}
+                                editable={!documentsEditLocked}
                                 onChangeText={(value) => {
                                     setCertificateId(value);
                                     if (value.trim()) setFieldErrors((prev) => clearFieldError(prev, 'certificateId'));
@@ -521,6 +716,7 @@ const BusinessDocumentationView = () => {
                                     <TextInput
                                         style={styles.input}
                                         value={panFullName}
+                                        editable={!documentsEditLocked}
                                         onChangeText={(value) => {
                                             setPanFullName(value);
                                             if (value.trim()) setFieldErrors((prev) => clearFieldError(prev, 'panFullName'));
@@ -555,7 +751,7 @@ const BusinessDocumentationView = () => {
                                 <MaterialCommunityIcons name="shield-check-outline" size={22} color="#0369A1" />
                                 <Text style={styles.verifyInfoText}>
                                     After you upload the document image, we automatically verify it with the official registry,
-                                    then save it to your profile. Fill document number (and PAN details) first, or complete them
+                                    then save it to your profile. Fill document number first, or complete it
                                     after upload — saving starts as soon as everything is ready.
                                 </Text>
                             </View>
@@ -572,20 +768,20 @@ const BusinessDocumentationView = () => {
                         <TouchableOpacity style={[styles.uploadBox, fieldErrors.documentFile && styles.uploadBoxError]} onPress={pickDocument}>
                             <View style={styles.uploadIconContainer}>
                                 <MaterialCommunityIcons 
-                                    name={uploadedFile || businessDocumentDraft.uploaded ? 'file-check-outline' : 'camera-plus-outline'} 
+                                    name={documentOnScreen ? 'file-check-outline' : 'camera-plus-outline'} 
                                     size={26} 
-                                    color={uploadedFile || businessDocumentDraft.uploaded ? '#15803d' : colors.primary}
+                                    color={documentOnScreen ? '#15803d' : colors.primary}
                                 />
                             </View>
                             <Text style={styles.uploadTitle}>
-                                {uploadedFile?.name || (businessDocumentDraft.uploaded ? 'Document already uploaded' : 'Tap to pick document image')}
+                                {uploadedFile?.name || (documentOnScreen ? 'Document already uploaded' : 'Tap to pick document image')}
                             </Text>
                             <Text style={styles.uploadSubtitle}>
                                 {uploadedFile
                                     ? isSubmitting
                                         ? 'Verification and save in progress…'
                                         : 'We will verify (if applicable) and save automatically when details are complete'
-                                    : businessDocumentDraft.uploaded
+                                    : documentOnScreen
                                         ? 'Using your previously uploaded document'
                                         : 'Pick an image — verify and save run automatically when details are filled'}
                             </Text>
@@ -593,7 +789,7 @@ const BusinessDocumentationView = () => {
                         {fieldErrors.documentFile ? <Text style={styles.fieldErrorText}>{fieldErrors.documentFile}</Text> : null}
 
                         {/* Upload Success Status */}
-                        {(uploadedFile || businessDocumentDraft.uploaded) && (
+                                {documentOnScreen && (
                             <View style={styles.successCard}>
                                 <View style={styles.successIconBox}>
                                     <MaterialCommunityIcons name="file-document" size={24} color="#15803d" />
@@ -602,9 +798,11 @@ const BusinessDocumentationView = () => {
                                     <Text style={styles.successTitle}>Document uploaded successfully</Text>
                                     <Text style={styles.successFilename}>{uploadedFile?.name || 'Previously uploaded document'}</Text>
                                 </View>
+                                {!documentsEditLocked ? (
                                 <TouchableOpacity onPress={pickDocument}>
                                     <Text style={styles.changeFileText}>Change{"\n"}File</Text>
                                 </TouchableOpacity>
+                                ) : null}
                             </View>
                         )}
                     </View>
@@ -657,7 +855,7 @@ const BusinessDocumentationView = () => {
                     </Modal>
 
                     {/* Support Card */}
-                    <TouchableOpacity style={styles.supportCard}>
+                    <TouchableOpacity style={styles.supportCard} activeOpacity={0.9} onPress={() => navigation.navigate('HelpCenterScreen')}>
                         <View style={styles.supportContent}>
                             <Text style={styles.supportTitle}>Need help with documents?</Text>
                             <Text style={styles.supportSubtitle}>
@@ -684,26 +882,40 @@ const BusinessDocumentationView = () => {
             ) : null}
 
             <ScreenFooter row>
-                <TouchableOpacity style={styles.draftButton} onPress={handleBack} activeOpacity={0.85}>
+                <TouchableOpacity
+                    style={styles.draftButton}
+                    onPress={handleBack}
+                    activeOpacity={0.85}
+                    disabled={isSubmitting}
+                >
                     <Text style={styles.draftButtonText}>Back</Text>
                 </TouchableOpacity>
                 <TouchableOpacity 
-                    style={styles.continueButton}
+                    style={[styles.continueButton, documentsEditLocked && styles.continueButtonDisabled]}
                     onPress={() => {
+                        if (documentsEditLocked) return;
+                        if (isWizard) {
+                            void handleContinue();
+                            return;
+                        }
                         if (allBusinessDocsOnProfile && !isEditMode) {
                             navigation.navigate('ShopDetails');
                             return;
                         }
                         void handleContinue();
                     }}
-                    disabled={isSubmitting}
+                    disabled={isSubmitting || documentsEditLocked}
                 >
                     {isSubmitting ? (
                         <ActivityIndicator color={colors.white} />
                     ) : (
                         <>
                             <Text style={styles.continueButtonText}>
-                                {allBusinessDocsOnProfile && !isEditMode ? 'Continue to shop setup' : 'Continue'}
+                                {isWizard
+                                    ? 'Submit all changes'
+                                    : allBusinessDocsOnProfile && !isEditMode
+                                      ? 'Continue to shop setup'
+                                      : 'Continue'}
                             </Text>
                             <MaterialCommunityIcons name="arrow-right" size={20} color={colors.white} />
                         </>
@@ -1149,6 +1361,9 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         gap: 10,
+    },
+    continueButtonDisabled: {
+        opacity: 0.45,
     },
     continueButtonText: {
         fontSize: 15,

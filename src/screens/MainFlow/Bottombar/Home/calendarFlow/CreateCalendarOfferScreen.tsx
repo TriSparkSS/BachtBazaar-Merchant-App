@@ -17,6 +17,7 @@ import {
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import LinearGradient from 'react-native-linear-gradient';
 import { pickOfferSquareImageOrNull } from '../../../../../helpers/pickOfferSquareImage';
+import { openOfferCamera } from '../../../../../helpers/offerCameraSession';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import ScreenSafeArea from '../../../../../components/ScreenSafeArea';
 import ScreenFooter from '../../../../../components/ScreenFooter';
@@ -28,9 +29,12 @@ import { appAlert } from '../../../../../services/dialogService';
 import { resolveStoreCoordinates } from '../../../../../helpers/deviceLocation';
 import { parseYmdDate, toLocalYmd } from '../../../../../helpers/offerCalendarRules';
 import OfferFeedbackModal from '../../../../../components/OfferFeedbackModal';
+import OfferPublishResultModal from '../../../../../components/OfferPublishResultModal';
+import { openFreshScratchOffer, resetToDashboard } from '../../../../../navigation/dashboardNavigation';
 import {
+  Category,
   createCalendarOfferRequest,
-  extractPublishedOfferId,
+  fetchCategoriesRequest,
   fetchMerchantProductsRequest,
   fetchMerchantServicesRequest,
   fetchMerchantSlotStatusRequest,
@@ -45,11 +49,13 @@ import {
   resolveMerchantItemModeFromDraft,
 } from '../offerFlow/merchantItemMode';
 import { formatRupee } from '../offerFlow/rewardTypeUtils';
+import { API_HOST } from '../../../../../config/env';
+import { resolveMerchantCategoryDisplayName } from '../../../../../helpers/shopCategoryUtils';
 
 const resolveAssetUrl = (url?: string) => {
   if (!url) return '';
   if (/^https?:\/\//i.test(url)) return url;
-  return `https://bachatbazaar.tech${url.startsWith('/') ? '' : '/'}${url}`;
+  return `${API_HOST}${url.startsWith('/') ? '' : '/'}${url}`;
 };
 
 const STEPS = [
@@ -75,13 +81,7 @@ const formatDisplayDate = (dateKey: string) => {
   });
 };
 
-const getEndDateForApi = (startKey: string) => {
-  const start = parseYmdDate(startKey);
-  if (!start) return startKey;
-  const end = new Date(start);
-  end.setDate(start.getDate() + 1);
-  return toLocalYmd(end);
-};
+const getEndDateForApi = (startKey: string) => startKey;
 
 const normalizeClaimLimit = (value: number) =>
   Math.min(MAX_CLAIM_LIMIT, Math.max(MIN_CLAIM_LIMIT, Math.floor(value) || MIN_CLAIM_LIMIT));
@@ -223,7 +223,7 @@ const CustomerPreviewCard = ({
 const CreateCalendarOfferScreen = () => {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
-  const { authToken, shopDraft } = useAppContext();
+  const { authToken, shopDraft, merchantProfileSnapshot, saveShopDraft } = useAppContext();
   const scrollBottomPadding = useStickyFooterScrollPadding();
 
   const initialDate = String(route?.params?.selectedDate || toLocalYmd(new Date()));
@@ -244,6 +244,8 @@ const CreateCalendarOfferScreen = () => {
   const [isPublishing, setIsPublishing] = useState(false);
   const [feedbackOfferId, setFeedbackOfferId] = useState('');
   const [feedbackOfferTitle, setFeedbackOfferTitle] = useState('');
+  const [publishResultVisible, setPublishResultVisible] = useState(false);
+  const [publishResultPending, setPublishResultPending] = useState(false);
   const [benefitPickerField, setBenefitPickerField] = useState<BenefitPickerField>(null);
   const [isEditingClaimLimit, setIsEditingClaimLimit] = useState(false);
   const [claimLimitInput, setClaimLimitInput] = useState('25');
@@ -251,6 +253,7 @@ const CreateCalendarOfferScreen = () => {
   const [services, setServices] = useState<MerchantService[]>([]);
   const [selectedProductId, setSelectedProductId] = useState('');
   const [selectedServiceId, setSelectedServiceId] = useState('');
+  const [categories, setCategories] = useState<Category[]>([]);
 
   const merchantItemMode = useMemo(() => resolveMerchantItemModeFromDraft(shopDraft), [shopDraft]);
   const catalogKind = merchantItemMode === 'service' ? 'service' : 'product';
@@ -267,9 +270,50 @@ const CreateCalendarOfferScreen = () => {
   );
   const selectedCatalogItem = selectedProduct || selectedService;
 
-  const categoryLabel = shopDraft.category || 'Merchant Category';
+  const categoryLabel = useMemo(() => {
+    const snapshotShop = (merchantProfileSnapshot as any)?.shop || (merchantProfileSnapshot as any)?.merchantShop;
+    return (
+      resolveMerchantCategoryDisplayName(
+        shopDraft,
+        [
+          snapshotShop?.category,
+          snapshotShop?.categoryName,
+          snapshotShop?.category_id,
+          (merchantProfileSnapshot as any)?.merchant?.category,
+        ],
+        categories,
+      ) || 'Category not set'
+    );
+  }, [categories, merchantProfileSnapshot, shopDraft]);
   const shopName = shopDraft.shopName || 'Your Store';
   const dateLabel = useMemo(() => formatDisplayDate(selectedDate), [selectedDate]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadCategories = async () => {
+      if (!authToken) return;
+      try {
+        const response = await fetchCategoriesRequest(authToken);
+        if (cancelled) return;
+        setCategories(response?.categories || []);
+      } catch {
+        if (!cancelled) setCategories([]);
+      }
+    };
+    loadCategories();
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken]);
+
+  useEffect(() => {
+    const cachedName = String(shopDraft.category || '').trim();
+    const looksLikeId = /^[a-f\d]{24}$/i.test(cachedName);
+    if (!categoryLabel || categoryLabel === 'Category not set') return;
+    if (cachedName === categoryLabel) return;
+    if (cachedName && !looksLikeId) return;
+    saveShopDraft({ category: categoryLabel });
+  }, [categoryLabel, saveShopDraft, shopDraft.category]);
 
   const commitClaimLimitInput = useCallback((raw = claimLimitInput) => {
     const parsed = Number.parseInt(String(raw).trim(), 10);
@@ -414,7 +458,9 @@ const CreateCalendarOfferScreen = () => {
 
   const pickImageFromSource = async (source: 'camera' | 'gallery') => {
     try {
-      const cropped = await pickOfferSquareImageOrNull(source, 'offer-thumbnail.jpg');
+      const cropped = source === 'camera'
+        ? await openOfferCamera(navigation, 'offer-thumbnail.jpg')
+        : await pickOfferSquareImageOrNull(source, 'offer-thumbnail.jpg');
       if (!cropped) return;
       applyOfferThumbnail(cropped);
     } catch (error: any) {
@@ -550,7 +596,7 @@ const CreateCalendarOfferScreen = () => {
         shopDraft.categoryId ||
         '';
 
-      const response = await createCalendarOfferRequest({
+      await createCalendarOfferRequest({
         token: authToken,
         thumbnail,
         title: title.trim(),
@@ -566,15 +612,9 @@ const CreateCalendarOfferScreen = () => {
         categoryId: linkedProductId ? linkedCategoryId : undefined,
       });
 
-      const offerId = extractPublishedOfferId(response);
-      if (offerId) {
-        setFeedbackOfferTitle(title.trim());
-        setFeedbackOfferId(offerId);
-        return;
-      }
-
-      appAlert('Offer published', 'Your calendar offer is now live.');
-      navigation.navigate('BottomStack', { screen: 'BannerScreen' });
+      setFeedbackOfferTitle(title.trim());
+      setPublishResultPending(true);
+      setPublishResultVisible(true);
     } catch (error: any) {
       appAlert('Publish failed', error?.message || 'Unable to publish offer right now.');
     } finally {
@@ -1044,7 +1084,7 @@ const CreateCalendarOfferScreen = () => {
       <View style={styles.header}>
         <ScreenBackButton onPress={goBack} iconName={step === 1 ? 'close' : 'arrow-left'} />
         <Text style={styles.headerTitle}>Create Calendar Offer</Text>
-        <TouchableOpacity style={styles.helpBtn}>
+        <TouchableOpacity style={styles.helpBtn} onPress={() => navigation.navigate('HelpCenterScreen')}>
           <MaterialCommunityIcons name="help-circle-outline" size={20} color={colors.accentBlue} />
         </TouchableOpacity>
       </View>
@@ -1083,6 +1123,15 @@ const CreateCalendarOfferScreen = () => {
       </ScreenFooter>
 
       {renderBenefitPickerModal()}
+
+      <OfferPublishResultModal
+        visible={publishResultVisible}
+        pending={publishResultPending}
+        offerTitle={feedbackOfferTitle || title}
+        onClose={() => resetToDashboard(navigation, 'HomeScreen')}
+        onViewOffers={() => resetToDashboard(navigation, 'BannerScreen', 'calendar')}
+        onCreateAnother={() => openFreshScratchOffer(navigation)}
+      />
 
       {authToken ? (
         <OfferFeedbackModal

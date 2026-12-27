@@ -68,6 +68,44 @@ export type ShopCategoryDraft = {
   subCategories?: string[];
 };
 
+export const resolveMerchantCategoryDisplayName = (
+  shopDraft: ShopCategoryDraft | null | undefined,
+  extraSources: unknown[] = [],
+  categories: Array<{ _id?: string; label?: string; name?: string; value?: string }> = [],
+): string => {
+  const draft = shopDraft || {};
+  const rawLabels = [
+    resolveCatalogRefLabel(draft.category),
+    typeof draft.category === 'string' ? draft.category : '',
+    ...extraSources.map((source) => resolveCatalogRefLabel(source) || (typeof source === 'string' ? source : '')),
+  ]
+    .map((item) => String(item || '').trim())
+    .filter(Boolean);
+
+  const genericLabels = new Set(['restaurant', 'your category', 'merchant category', 'category not set']);
+  const humanLabel = rawLabels.find(
+    (item) => !OBJECT_ID_REGEX.test(item) && !genericLabels.has(normalizeLookup(item)),
+  );
+  if (humanLabel) {
+    return humanLabel;
+  }
+
+  const categoryId = String(draft.categoryId || resolveCatalogRefId(draft.category) || '').trim();
+  if (categoryId && categories.length) {
+    const matched = categories.find((cat) => {
+      const id = String(cat._id || '').trim();
+      const label = normalizeLookup(cat.label || cat.name || cat.value);
+      return id === categoryId || label === normalizeLookup(categoryId);
+    });
+    const matchedLabel = String(matched?.label || matched?.name || matched?.value || '').trim();
+    if (matchedLabel) {
+      return matchedLabel;
+    }
+  }
+
+  return humanLabel || '';
+};
+
 export const resolveCategoryIdFromDraft = (
   categoryId: string,
   categories: Category[],
@@ -107,15 +145,6 @@ export const resolveSubcategoryIdFromDraft = (
     }
   }
 
-  const allowedIds = (shopDraft.subCategoryIds || []).filter((id) => OBJECT_ID_REGEX.test(String(id || '').trim()));
-  if (allowedIds.length === 1) {
-    return allowedIds[0];
-  }
-  if (allowedIds.length > 1) {
-    const matchedAllowed = allowedIds.find((id) => subcategories.some((sub) => sub._id === id));
-    return matchedAllowed || allowedIds[0];
-  }
-
   const draftNames = [shopDraft.subCategory, ...(shopDraft.subCategories || [])]
     .map(normalizeLookup)
     .filter(Boolean);
@@ -130,7 +159,25 @@ export const resolveSubcategoryIdFromDraft = (
     }
   }
 
-  return subcategories[0]?._id || '';
+  return '';
+};
+
+export const catalogMatchesMerchantCategory = (
+  item: { category_id?: unknown },
+  shopDraft: ShopCategoryDraft,
+) => {
+  const merchantId = String(shopDraft.categoryId || '').trim();
+  const merchantLabel = normalizeLookup(resolveCatalogRefLabel(shopDraft.category) || shopDraft.category);
+  const ignoreGenericLabel = !merchantLabel || merchantLabel === 'restaurant' || merchantLabel === 'your category';
+  const refs = Array.isArray(item?.category_id) ? item.category_id : [item?.category_id];
+
+  return refs.some((ref) => {
+    const id = resolveCatalogRefId(ref);
+    const label = normalizeLookup(resolveCatalogRefLabel(ref) || (typeof ref === 'string' ? ref : ''));
+    if (merchantId && id && id === merchantId) return true;
+    if (!ignoreGenericLabel && label && label === merchantLabel) return true;
+    return false;
+  });
 };
 
 export const filterSubcategoriesForShop = (

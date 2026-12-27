@@ -64,7 +64,7 @@ const LegalDocumentScreen = () => {
 
   return (
     <ScreenSafeArea style={styles.container}>
-      <ScreenHeader title={headerTitle} subtitle="BachatBazaar legal information" />
+      <ScreenHeader title={headerTitle} subtitle="NearEt Merchant legal information" />
 
       {isLoading ? (
         <View style={styles.centerWrap}>

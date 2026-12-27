@@ -1,7 +1,8 @@
 import { apiRequest, createFilePart } from './apiClient';
 import { compressImageIfNeeded } from '../helpers/imageCompression';
+import { API_ROOT } from '../config/env';
 
-const CUSTOMER_JOURNAL_API_BASE = 'https://bachatbazaar.tech/api/customerjournal';
+const CUSTOMER_JOURNAL_API_BASE = `${API_ROOT}/customerjournal`;
 
 export type JournalPaymentStatus = 'PAID' | 'DUE' | 'UPI' | 'CASH';
 export type JournalItemType = 'CUSTOM' | 'SERVICE' | 'PRODUCT';

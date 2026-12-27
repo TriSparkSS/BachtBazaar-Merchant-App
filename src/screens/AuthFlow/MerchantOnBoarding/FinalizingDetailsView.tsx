@@ -26,7 +26,7 @@ import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityI
 import Feather from 'react-native-vector-icons/Feather';
 import { colors, fonts } from '../../../helpers/styles';
 import ScreenHeader from '../../../components/ScreenHeader';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { pick, types, isErrorWithCode, errorCodes } from '@react-native-documents/picker';
 import { useAppContext } from '../../../context/AppContext';
 import { asLocalUploadImageFile } from '../../../services/apiClient';
@@ -40,6 +40,12 @@ import {
     validateFieldChecks,
 } from '../../../helpers/formValidationUtils';
 import { isShopBusinessAddressComplete } from '../../../helpers/addressUtils';
+import { mergeShopDraftWithProfile } from '../../../helpers/shopDraftFields';
+import { clearEditWizard, EDIT_WIZARD_PARAMS, isEditWizardRoute, setWizardOpeningHours } from '../../../helpers/editWizard';
+import { submitEditWizardUpdates } from '../../../helpers/submitEditWizard';
+import { resetToMainStack } from '../../../helpers/setupNavigation';
+import EditWizardProgress from '../../../components/EditWizardProgress';
+import { getDocUploaded, hasAnyBusinessDocumentOnProfile } from '../../../helpers/profileDocumentUtils';
 import { dateToApiTime, timeStringToDate } from '../../../helpers/deliveryTimeUtils';
 
 const { width } = Dimensions.get('window');
@@ -119,7 +125,35 @@ const formatDisplayTime = (time?: string) => {
 
 const FinalizingDetailsView = () => {
     const navigation = useNavigation<any>();
-    const { authToken, merchant, shopDraft, storeBrandingDraft, saveStoreBrandingDraft, updateMerchant } = useAppContext();
+    const route = useRoute<any>();
+    const isWizard = isEditWizardRoute(route);
+    const {
+        authToken,
+        merchant,
+        shopDraft,
+        storeBrandingDraft,
+        saveStoreBrandingDraft,
+        updateMerchant,
+        personalDocumentDraft,
+        businessDocumentDraft,
+        merchantProfileSnapshot,
+        refreshMerchantProfile,
+    } = useAppContext();
+    const resolvedShopDraft = mergeShopDraftWithProfile(
+        shopDraft,
+        merchantProfileSnapshot?.shop || merchantProfileSnapshot?.merchantShop || route.params?.shopSnapshot,
+    );
+    const personalFromProfile = merchantProfileSnapshot?.personalDocuments || {};
+    const hasDocumentsAdded = Boolean(
+        personalDocumentDraft.uploaded ||
+            businessDocumentDraft.uploaded ||
+            getDocUploaded(personalFromProfile.aadhaarImage) ||
+            getDocUploaded(personalFromProfile.aadharImage) ||
+            getDocUploaded(personalFromProfile.panImage) ||
+            String(personalFromProfile.aadhaarNumber || personalFromProfile.aadharNumber || '').trim() ||
+            String(personalFromProfile.panNumber || '').trim() ||
+            hasAnyBusinessDocumentOnProfile(merchantProfileSnapshot?.businessDocuments),
+    );
 
     const [logo, setLogo] = useState<any>(
         storeBrandingDraft.logo?.uri ? storeBrandingDraft.logo : storeBrandingDraft.logoUrl ? { uri: storeBrandingDraft.logoUrl } : null,
@@ -136,7 +170,7 @@ const FinalizingDetailsView = () => {
     );
     const [description, setDescription] = useState(storeBrandingDraft.description);
     const [isSubmitting, setIsSubmitting] = useState(false);
-    const scrollBottomPadding = useStickyFooterScrollPadding();
+    const scrollBottomPadding = useStickyFooterScrollPadding(isWizard ? 100 : 20);
     const [openingHours, setOpeningHours] = useState<ShopOpeningHours>(DEFAULT_OPENING_HOURS);
     const [loadingHours, setLoadingHours] = useState(false);
     const [isEditingHours, setIsEditingHours] = useState(false);
@@ -291,7 +325,109 @@ const FinalizingDetailsView = () => {
         }
     };
 
+    const persistWizardFinalize = async () => {
+        if (!authToken) {
+            appAlert('Session expired', 'Please log in again.');
+            return false;
+        }
+
+        const normalizedDescription = description.trim();
+        const logoUri = (logo as any)?.uri;
+        const bannerUri = (banner as any)?.uri;
+        const storeFrontUri = (storeFront as any)?.uri;
+        const fallbackPhone = resolvedShopDraft.phone || shopDraft.phone || merchant?.phone || '';
+        const hasLogo = Boolean(logoUri) || hasExistingLogo;
+        const hasBanner = Boolean(bannerUri) || hasExistingBanner;
+        const hasStoreFront = Boolean(storeFrontUri) || hasExistingStoreFront;
+        const normalizedPhone = String(fallbackPhone).replace(/\D/g, '').slice(-10);
+        const validation = validateFieldChecks([
+            { key: 'shopName', label: 'Shop name', valid: Boolean(resolvedShopDraft.shopName?.trim()) },
+            { key: 'categoryId', label: 'Category', valid: Boolean(resolvedShopDraft.categoryId) },
+            {
+                key: 'businessAddress',
+                label: 'Business address',
+                valid: isShopBusinessAddressComplete(resolvedShopDraft),
+            },
+            { key: 'city', label: 'City', valid: Boolean(resolvedShopDraft.city?.trim()) },
+            {
+                key: 'phone',
+                label: 'Phone number',
+                valid: normalizedPhone.length === 10,
+                message: 'Phone number must be 10 digits',
+            },
+            { key: 'description', label: 'Store description', valid: Boolean(normalizedDescription) },
+            { key: 'logo', label: 'Shop logo', valid: hasLogo },
+            { key: 'banner', label: 'Shop banner', valid: hasBanner },
+            { key: 'storeFront', label: 'Business premise photo', valid: hasStoreFront },
+        ]);
+
+        if (!validation.isValid) {
+            setFieldErrors(validation.errors);
+            setShowValidationBanner(true);
+            appAlert('Incomplete details', formatMissingFieldsAlert(validation.missingLabels));
+            return false;
+        }
+        if (!validateOpeningHours()) {
+            return false;
+        }
+
+        setFieldErrors({});
+        setShowValidationBanner(false);
+        await saveStoreBrandingDraft({
+            logo,
+            banner,
+            storeFrontImage: storeFront,
+            description: normalizedDescription,
+        });
+        setWizardOpeningHours(openingHours);
+        return true;
+    };
+
+    const handleGoToDocuments = async () => {
+        const saved = await persistWizardFinalize();
+        if (!saved) {
+            return;
+        }
+        navigation.navigate('MerchantOnBoarding', EDIT_WIZARD_PARAMS);
+    };
+
+    const handleSubmitWizardNow = async () => {
+        const saved = await persistWizardFinalize();
+        if (!saved || !authToken) {
+            return;
+        }
+        try {
+            setIsSubmitting(true);
+            await submitEditWizardUpdates({
+                token: authToken,
+                merchantFallback: merchant,
+                shopDraft: resolvedShopDraft,
+                storeBrandingDraft: {
+                    ...storeBrandingDraft,
+                    logo,
+                    banner,
+                    storeFrontImage: storeFront,
+                    description: description.trim(),
+                },
+                personalDocumentDraft,
+                businessDocumentDraft,
+            });
+            clearEditWizard();
+            await refreshMerchantProfile();
+            appAlert('Details submitted', 'Your edited details were submitted together and are under review.');
+            resetToMainStack();
+        } catch (error: any) {
+            appAlert('Save failed', error?.message || 'Unable to submit edited details right now.');
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
     const handleFinishSetup = async () => {
+        if (isWizard) {
+            await handleGoToDocuments();
+            return;
+        }
         if (!authToken) {
             appAlert('Session expired', 'Please log in again.');
             return;
@@ -301,21 +437,21 @@ const FinalizingDetailsView = () => {
         const logoUri = (logo as any)?.uri;
         const bannerUri = (banner as any)?.uri;
         const storeFrontUri = (storeFront as any)?.uri;
-        const fallbackPhone = shopDraft.phone || merchant?.phone || '';
+        const fallbackPhone = resolvedShopDraft.phone || shopDraft.phone || merchant?.phone || '';
         const hasLogo = Boolean(logoUri) || hasExistingLogo;
         const hasBanner = Boolean(bannerUri) || hasExistingBanner;
         const hasStoreFront = Boolean(storeFrontUri) || hasExistingStoreFront;
 
         const normalizedPhone = String(fallbackPhone).replace(/\D/g, '').slice(-10);
         const validation = validateFieldChecks([
-            { key: 'shopName', label: 'Shop name', valid: Boolean(shopDraft.shopName?.trim()) },
-            { key: 'categoryId', label: 'Category', valid: Boolean(shopDraft.categoryId) },
+            { key: 'shopName', label: 'Shop name', valid: Boolean(resolvedShopDraft.shopName?.trim()) },
+            { key: 'categoryId', label: 'Category', valid: Boolean(resolvedShopDraft.categoryId) },
             {
                 key: 'businessAddress',
                 label: 'Business address',
-                valid: isShopBusinessAddressComplete(shopDraft),
+                valid: isShopBusinessAddressComplete(resolvedShopDraft),
             },
-            { key: 'city', label: 'City', valid: Boolean(shopDraft.city?.trim()) },
+            { key: 'city', label: 'City', valid: Boolean(resolvedShopDraft.city?.trim()) },
             {
                 key: 'phone',
                 label: 'Phone number',
@@ -344,11 +480,11 @@ const FinalizingDetailsView = () => {
 
             const response = await updateMerchantShopRequest({
                 token: authToken,
-                shopName: shopDraft.shopName,
-                categoryId: shopDraft.categoryId,
-                address: shopDraft.address,
-                address1: shopDraft.address1 || shopDraft.address,
-                city: shopDraft.city,
+                shopName: resolvedShopDraft.shopName,
+                categoryId: resolvedShopDraft.categoryId,
+                address: resolvedShopDraft.address,
+                address1: resolvedShopDraft.address1 || resolvedShopDraft.address,
+                city: resolvedShopDraft.city,
                 phone: fallbackPhone,
                 description: normalizedDescription,
                 latitude: shopDraft.latitude,
@@ -488,28 +624,33 @@ const FinalizingDetailsView = () => {
     return (
         <ScreenSafeArea style={styles.container} edges={['top']}>
             {/* Header */}
-            <ScreenHeader title="Store Setup" />
+            <ScreenHeader title={isWizard ? 'Store look' : 'Store Setup'} />
 
             <ScrollView
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}
             >
-                {/* Progress Bar Section */}
-                <View style={styles.progressContainer}>
-                    <View style={styles.progressTextRow}>
-                        <Text style={styles.progressLabel}>Finalizing Details</Text>
-                        <Text style={styles.stepLabel}>Step 3 of 3</Text>
+                {isWizard ? (
+                    <EditWizardProgress step={3} />
+                ) : (
+                    <View style={styles.progressContainer}>
+                        <View style={styles.progressTextRow}>
+                            <Text style={styles.progressLabel}>Finalizing Details</Text>
+                            <Text style={styles.stepLabel}>Step 3 of 3</Text>
+                        </View>
+                        <View style={styles.progressBarBg}>
+                            <View style={[styles.progressBarFill, { width: '100%' }]} />
+                        </View>
                     </View>
-                    <View style={styles.progressBarBg}>
-                        <View style={[styles.progressBarFill, { width: '100%' }]} />
-                    </View>
-                </View>
+                )}
 
                 {/* Content */}
                 <View style={styles.content}>
-                    <Text style={styles.title}>Finalizing Details</Text>
+                    <Text style={styles.title}>{isWizard ? 'Store look and hours' : 'Finalizing Details'}</Text>
                     <Text style={styles.subtitle}>
-                        Help customers recognize your brand by uploading your visual identity and setting your availability.
+                        {isWizard
+                            ? 'Update logo, banner, storefront photo and opening hours. Next you can add or edit documents, or submit these store changes now.'
+                            : 'Help customers recognize your brand by uploading your visual identity and setting your availability.'}
                     </Text>
 
                     {showValidationBanner && Object.keys(fieldErrors).length > 0 ? (
@@ -769,6 +910,13 @@ const FinalizingDetailsView = () => {
                                     setIsEditingHours(true);
                                     return;
                                 }
+                                if (isWizard) {
+                                    if (validateOpeningHours()) {
+                                        setWizardOpeningHours(openingHours);
+                                        setIsEditingHours(false);
+                                    }
+                                    return;
+                                }
                                 const isSaved = await saveOpeningHours();
                                 if (isSaved) {
                                     setIsEditingHours(false);
@@ -788,7 +936,7 @@ const FinalizingDetailsView = () => {
                         <View style={{ flex: 1 }}>
                             <Text style={styles.supportTitle}>Need help with documents?</Text>
                             <Text style={styles.supportSub}>Connect with our merchant support team to understand the verification process better.</Text>
-                            <TouchableOpacity style={styles.contactBtn}>
+                            <TouchableOpacity style={styles.contactBtn} onPress={() => navigation.navigate('HelpCenterScreen')}>
                                 <Text style={styles.contactBtnText}>Contact Support</Text>
                                 <Feather name="external-link" size={14} color={colors.primary} />
                             </TouchableOpacity>
@@ -809,10 +957,33 @@ const FinalizingDetailsView = () => {
                     {isSubmitting ? (
                         <ActivityIndicator color={colors.white} />
                     ) : (
-                        <Text style={styles.finishBtnText}>Finish Setup</Text>
+                        <Text style={styles.finishBtnText}>
+                            {isWizard
+                                ? hasDocumentsAdded
+                                    ? 'Edit documents'
+                                    : 'Add documents'
+                                : 'Finish Setup'}
+                        </Text>
                     )}
                 </TouchableOpacity>
-                <Text style={styles.termsText}>By finishing, you agree to our Merchant Terms of Service</Text>
+                {isWizard ? (
+                    <TouchableOpacity
+                        style={styles.secondaryFinishBtn}
+                        onPress={handleSubmitWizardNow}
+                        disabled={isSubmitting}
+                    >
+                        <Text style={styles.secondaryFinishBtnText}>
+                            {hasDocumentsAdded ? 'Submit all changes now' : 'Submit without documents'}
+                        </Text>
+                    </TouchableOpacity>
+                ) : null}
+                <Text style={styles.termsText}>
+                    {isWizard
+                        ? hasDocumentsAdded
+                            ? 'Documents are already on your profile. Edit them, or submit store changes now.'
+                            : 'Documents are optional. Add them next, or submit store changes without them.'
+                        : 'By finishing, you agree to our Merchant Terms of Service'}
+                </Text>
             </ScreenFooter>
 
             {Platform.OS === 'android' && hoursTimePicker ? (
@@ -1393,6 +1564,21 @@ const styles = StyleSheet.create({
         color: colors.white,
         fontSize: 16,
         fontWeight: 'bold',
+    },
+    secondaryFinishBtn: {
+        height: 48,
+        borderRadius: 24,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 1.5,
+        borderColor: colors.primary,
+        marginBottom: 12,
+        backgroundColor: '#fff',
+    },
+    secondaryFinishBtnText: {
+        color: colors.primary,
+        fontSize: 14,
+        fontWeight: '800',
     },
     termsText: {
         fontSize: 10,

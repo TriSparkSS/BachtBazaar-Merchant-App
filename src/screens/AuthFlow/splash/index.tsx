@@ -7,7 +7,7 @@ const MIN_SPLASH_MS = 2500;
 
 const Splash = () => {
   const navigation = useNavigation<any>();
-  const { authToken, isHydrated, accountAccess, clearSession } = useAppContext();
+  const { authToken, isHydrated } = useAppContext();
   const mountTimeRef = useRef(Date.now());
   const hasNavigatedRef = useRef(false);
 
@@ -25,19 +25,6 @@ const Splash = () => {
       }
       hasNavigatedRef.current = true;
 
-      const inactiveCompletedSession =
-        Boolean(authToken) && !accountAccess.isActive && accountAccess.isSetupComplete;
-      if (inactiveCompletedSession) {
-        await clearSession();
-        navigation.dispatch(
-          CommonActions.reset({
-            index: 0,
-            routes: [{ name: 'AuthFlow' }],
-          }),
-        );
-        return;
-      }
-
       navigation.dispatch(
         CommonActions.reset({
           index: 0,
@@ -47,7 +34,7 @@ const Splash = () => {
     }, remaining);
 
     return () => clearTimeout(timer);
-  }, [accountAccess.isActive, accountAccess.isSetupComplete, authToken, clearSession, isHydrated, navigation]);
+  }, [authToken, isHydrated, navigation]);
 
   return <SplashScreenView />;
 };

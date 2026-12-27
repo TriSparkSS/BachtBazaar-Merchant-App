@@ -3,12 +3,12 @@ import {
   ActivityIndicator,
   FlatList,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
-import DisplayableImage from '../../../../components/DisplayableImage';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useBottomTabActive } from '../../../../navigation/MainStack/BottomStack/BottomTabContext';
@@ -23,20 +23,46 @@ import {
   extractPublishedOfferId,
   fetchExpiredOffersRequest,
   fetchMerchantOffersRequest,
+  fetchMerchantOfferTypesRequest,
   fetchOfferDraftsRequest,
   MerchantOffer,
+  MerchantOfferType,
   OfferDraft,
   publishOfferDraftRequest,
   resolveOfferDraftId,
   toggleOfferPauseRequest,
 } from '../../../../services/merchantApi';
 import { canToggleOfferPause, isOfferPaused } from './bannerFlow/bannerFlowUtils';
-import { formatOfferDiscountShort } from '../../../../helpers/offerDiscountDisplay';
 import {
+  fetchComboOffersRequest,
+  isComboListOffer,
+  mapComboOfferToMerchantOffer,
+  unwrapComboOffers,
+} from '../../../../services/comboOfferApi';
+import OfferImageCarousel from '../../../../components/OfferImageCarousel';
+import { formatOfferDiscountShort } from '../../../../helpers/offerDiscountDisplay';
+import { isComboOfferType } from './offerFlow/rewardTypeUtils';
+import {
+  collectOfferImageUris,
   formatOfferApprovalStatus,
   getOfferApprovalBadgeColors,
-  getOfferThumbnailDisplayUri,
 } from '../../../../helpers/offerMediaUtils';
+
+const offerMatchesType = (offer: MerchantOffer, type: MerchantOfferType) => {
+  if (isComboOfferType(type) || isComboListOffer(offer)) {
+    return isComboOfferType(type) && isComboListOffer(offer);
+  }
+  const raw = offer.offer_type_id;
+  if (!raw) return false;
+  if (typeof raw === 'string') {
+    const token = raw.trim().toLowerCase();
+    return token === type._id || token === String(type.value || '').trim().toLowerCase() || token === String(type.label || '').trim().toLowerCase();
+  }
+  const id = String(raw._id || '').trim();
+  const value = String(raw.value || '').trim().toLowerCase();
+  const label = String(raw.label || '').trim().toLowerCase();
+  return id === type._id || value === String(type.value || '').trim().toLowerCase() || label === String(type.label || '').trim().toLowerCase();
+};
 
 const resolveOfferTypeLabel = (offerType: MerchantOffer['offer_type_id']) => {
   if (!offerType) return 'Offer';
@@ -69,11 +95,13 @@ const BannerScreen = () => {
   const [offers, setOffers] = useState<MerchantOffer[]>([]);
   const [draftOffers, setDraftOffers] = useState<OfferDraft[]>([]);
   const [expiredOffers, setExpiredOffers] = useState<ExpiredOffer[]>([]);
-  const [activeTab, setActiveTab] = useState<OfferTabKey>(route?.params?.initialTab || 'calendar');
+  const [activeTab, setActiveTab] = useState<OfferTabKey>(route?.params?.offerTab || route?.params?.initialTab || 'calendar');
   const [draftActionId, setDraftActionId] = useState('');
   const [feedbackOfferId, setFeedbackOfferId] = useState('');
   const [feedbackOfferTitle, setFeedbackOfferTitle] = useState('');
   const [pauseActionId, setPauseActionId] = useState('');
+  const [offerTypes, setOfferTypes] = useState<MerchantOfferType[]>([]);
+  const [typeFilter, setTypeFilter] = useState('all');
   hasOffersRef.current = offers.length > 0 || draftOffers.length > 0 || expiredOffers.length > 0;
 
   const loadOffers = useCallback(async (isPullToRefresh = false) => {
@@ -87,12 +115,19 @@ const BannerScreen = () => {
       } else if (!hasOffersRef.current) {
         setIsLoading(true);
       }
-      const [offersResponse, draftsResponse, expiredResponse] = await Promise.all([
+      const [offersResponse, draftsResponse, expiredResponse, comboResponse, typesResponse] = await Promise.all([
         fetchMerchantOffersRequest(authToken),
         fetchOfferDraftsRequest(authToken).catch(() => ({ success: false, data: [] as OfferDraft[] })),
         fetchExpiredOffersRequest(authToken).catch(() => ({ success: false, data: [] as ExpiredOffer[] })),
+        fetchComboOffersRequest(authToken).catch(() => ({ success: false, data: [] })),
+        fetchMerchantOfferTypesRequest(authToken).catch(() => ({ success: false, data: [] as MerchantOfferType[] })),
       ]);
-      setOffers(offersResponse?.data || []);
+      setOfferTypes(Array.isArray(typesResponse?.data) ? typesResponse.data : []);
+      const comboOffers = unwrapComboOffers(comboResponse)
+        .filter((item) => !item.is_deleted)
+        .map(mapComboOfferToMerchantOffer);
+      const regularOffers = (offersResponse?.data || []).filter((item) => !isComboListOffer(item));
+      setOffers([...comboOffers, ...regularOffers]);
       setDraftOffers(draftsResponse?.data || []);
       setExpiredOffers(expiredResponse?.data || []);
     } catch (error: any) {
@@ -107,6 +142,13 @@ const BannerScreen = () => {
     if (!isTabActive) return;
     loadOffers();
   }, [isTabActive, loadOffers]);
+
+  useEffect(() => {
+    const nextTab = (route?.params?.offerTab || route?.params?.initialTab) as OfferTabKey | undefined;
+    if (nextTab) {
+      setActiveTab(nextTab);
+    }
+  }, [route?.params?.offerTab, route?.params?.initialTab]);
 
   const filteredOffers = useMemo(() => {
     const now = new Date();
@@ -132,11 +174,25 @@ const BannerScreen = () => {
       return offers.filter((item) => (item.display_type || '').toLowerCase() === 'banner' && !isExpired(item));
     }
 
-    return offers.filter((item) => {
+    const offerTime = (item: MerchantOffer) => {
+      const raw = item.start_date || item.createdAt || '';
+      const time = new Date(raw).getTime();
+      return Number.isNaN(time) ? 0 : time;
+    };
+    const byOfferTime = (a: MerchantOffer, b: MerchantOffer) => offerTime(a) - offerTime(b);
+    const visible = offers.filter((item) => {
       const displayType = (item.display_type || '').toLowerCase();
       return displayType !== 'calendar' && displayType !== 'banner' && !isExpired(item);
     });
-  }, [offers, draftOffers, expiredOffers, activeTab]);
+    const ordered = [
+      ...visible.filter((item) => isComboListOffer(item)).sort(byOfferTime),
+      ...visible.filter((item) => !isComboListOffer(item)).sort(byOfferTime),
+    ];
+    if (typeFilter === 'all') return ordered;
+    const selectedType = offerTypes.find((type) => type._id === typeFilter);
+    if (!selectedType) return ordered;
+    return ordered.filter((item) => offerMatchesType(item, selectedType));
+  }, [offers, draftOffers, expiredOffers, activeTab, typeFilter, offerTypes]);
 
   const handleTogglePause = async (offer: MerchantOffer) => {
     if (!authToken || !offer._id) return;
@@ -256,6 +312,36 @@ const BannerScreen = () => {
         })}
       </View>
 
+      {activeTab === 'offer' && offerTypes.length > 0 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.typeFilterScroll}
+          contentContainerStyle={styles.typeFilterRow}
+        >
+          <TouchableOpacity
+            style={[styles.typeChip, typeFilter === 'all' && styles.typeChipActive]}
+            onPress={() => setTypeFilter('all')}
+          >
+            <Text style={[styles.typeChipText, typeFilter === 'all' && styles.typeChipTextActive]}>All</Text>
+          </TouchableOpacity>
+          {offerTypes.map((type) => {
+            const active = typeFilter === type._id;
+            return (
+              <TouchableOpacity
+                key={type._id}
+                style={[styles.typeChip, active && styles.typeChipActive]}
+                onPress={() => setTypeFilter(type._id)}
+              >
+                <Text style={[styles.typeChipText, active && styles.typeChipTextActive]} numberOfLines={1}>
+                  {type.label || type.value}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      ) : null}
+
       {isLoading ? (
         <View style={styles.loadingWrap}>
           <ActivityIndicator size="large" color={colors.primary} />
@@ -269,7 +355,13 @@ const BannerScreen = () => {
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadOffers(true)} />}
           ListEmptyComponent={
             <Text style={styles.emptyText}>
-              {isDraftTab ? 'No draft offers yet.' : isExpiredTab ? 'No expired offers yet.' : 'No campaigns in this section.'}
+              {isDraftTab
+                ? 'No draft offers yet.'
+                : isExpiredTab
+                  ? 'No expired offers yet.'
+                  : activeTab === 'offer' && typeFilter !== 'all'
+                    ? 'No offers in this type.'
+                    : 'No campaigns in this section.'}
             </Text>
           }
           renderItem={({ item }) => {
@@ -279,18 +371,13 @@ const BannerScreen = () => {
             const isBusy = Boolean(draftActionId) && draftActionId === draftId;
             const isPauseBusy = pauseActionId === item._id;
             const offerPaused = isOfferPaused(item);
-            const showPauseAction = !isDraft && !isExpired && canToggleOfferPause(item);
-            const thumbnailUri = getOfferThumbnailDisplayUri(item);
+            const isCombo = isComboListOffer(item);
+            const showPauseAction = !isDraft && !isExpired && !isCombo && canToggleOfferPause(item);
+            const imageUris = collectOfferImageUris(item);
 
             const cardContent = (
               <>
-                {thumbnailUri ? (
-                  <DisplayableImage uri={thumbnailUri} style={styles.bannerImage} resizeMode="contain" />
-                ) : (
-                  <View style={[styles.bannerImage, styles.bannerPlaceholder]}>
-                    <MaterialCommunityIcons name="image-outline" size={32} color="#94A3B8" />
-                  </View>
-                )}
+                <OfferImageCarousel uris={imageUris} style={styles.bannerImage} resizeMode="cover" />
                 <View style={styles.cardBody}>
                   <View style={styles.titleRow}>
                     <Text style={styles.offerTitle} numberOfLines={1}>{item.title || 'Untitled Offer'}</Text>
@@ -538,6 +625,41 @@ const styles = StyleSheet.create({
   },
   tabBtnTextActive: {
     color: colors.primaryDark,
+  },
+  typeFilterScroll: {
+    flexGrow: 0,
+    height: 44,
+    marginBottom: 12,
+  },
+  typeFilterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingRight: 8,
+  },
+  typeChip: {
+    flexShrink: 0,
+    alignSelf: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  typeChipActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  typeChipText: {
+    flexShrink: 0,
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  typeChipTextActive: {
+    color: '#fff',
   },
   loadingWrap: {
     flex: 1,

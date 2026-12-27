@@ -28,6 +28,7 @@ import {
 } from '../../../../helpers/leagueUtils';
 import { useBottomTabActive } from '../../../../navigation/MainStack/BottomStack/BottomTabContext';
 import { toAbsoluteMediaUrl } from '../../../../helpers/mediaUrl';
+import { getMissingProfileStoreLabels, getProfileStoreProgressPercent } from '../../../../helpers/profileCompletion';
 import DisplayableImage from '../../../../components/DisplayableImage';
 import MerchantBlueTick from '../../../../components/MerchantBlueTick';
 
@@ -71,14 +72,12 @@ const ProfileScreenView = () => {
     const navigation = useNavigation<any>();
     const {
         merchant,
-        setupProgress,
         nextSetupRoute,
+        nextBlueTickRoute,
         clearSession,
         authToken,
         accountAccess,
         merchantProfileSnapshot,
-        personalDocumentDraft,
-        businessDocumentDraft,
         shopDraft,
         refreshMerchantProfile,
     } = useAppContext();
@@ -174,7 +173,18 @@ const ProfileScreenView = () => {
     };
 
     const menuItems = [
-        { icon: 'file-document-outline', label: 'Edit Documents', onPress: () => navigation.navigate('MerchantOnBoarding') },
+        { icon: 'account-cog-outline', label: 'Account', onPress: () => navigation.navigate('AccountSettingsScreen') },
+        {
+            icon: 'check-decagram',
+            label: merchant?.isBlueTickEnabled ? 'Verification Tick' : 'Get Verification Tick',
+            onPress: () => {
+                if (nextBlueTickRoute) {
+                    navigation.navigate(nextBlueTickRoute);
+                    return;
+                }
+                navigation.navigate('AccountSettingsScreen');
+            },
+        },
         { icon: 'qrcode', label: 'Store QR Code', onPress: () => navigation.navigate('StoreQrCodeScreen') },
         { icon: 'account-question-outline', label: 'User Requests', onPress: () => navigation.navigate('UserRequestsListScreen') },
         { icon: 'account-star-outline', label: 'User Goals', onPress: () => navigation.navigate('UserMilestonesScreen') },
@@ -246,47 +256,9 @@ const ProfileScreenView = () => {
         }
     };
 
-    const hasAadhaarDoc = Boolean(
-        profileData?.personalDocuments?.aadharImage?.uploaded ||
-        profileData?.personalDocuments?.aadhaarImage?.uploaded ||
-        profileData?.personalDocuments?.aadharNumber ||
-        profileData?.personalDocuments?.aadhaarNumber ||
-        profileData?.documentStatus?.aadhar === 'uploaded' ||
-        (personalDocumentDraft.uploaded && personalDocumentDraft.documentType === 'Aadhaar'),
-    );
-    const hasPanDoc = Boolean(
-        profileData?.personalDocuments?.panImage?.uploaded ||
-        profileData?.personalDocuments?.panNumber ||
-        profileData?.documentStatus?.pan === 'uploaded' ||
-        (personalDocumentDraft.uploaded && personalDocumentDraft.documentType === 'PAN'),
-    );
-    const hasAnyBusinessDoc = Boolean(
-        profileData?.businessDocuments?.gstImage?.uploaded ||
-        profileData?.businessDocuments?.tradeLicenseImage?.uploaded ||
-        profileData?.businessDocuments?.shopRegistrationImage?.uploaded ||
-        profileData?.businessDocuments?.fssaiImage?.uploaded ||
-        profileData?.businessDocuments?.panImage?.uploaded ||
-        profileData?.documentStatus?.gst === 'uploaded' ||
-        profileData?.documentStatus?.tradeLicense === 'uploaded' ||
-        profileData?.documentStatus?.shopRegistration === 'uploaded' ||
-        profileData?.documentStatus?.fssai === 'uploaded' ||
-        businessDocumentDraft.uploaded,
-    );
-
-    const basicCompletionChecks = [
-        { key: 'name', label: 'Name', value: resolveProfileValue(profileData, 'name') || merchant?.name },
-        { key: 'email', label: 'Email', value: resolveProfileValue(profileData, 'email') || merchant?.email },
-        { key: 'phone', label: 'Phone', value: resolveProfileValue(profileData, 'phone') || merchant?.phone },
-        { key: 'city', label: 'City', value: resolveProfileValue(profileData, 'city') || merchant?.city },
-        { key: 'gender', label: 'Gender', value: resolveProfileValue(profileData, 'gender') || merchant?.gender },
-        { key: 'identityDoc', label: 'Identity Document (Aadhaar or PAN)', value: hasAadhaarDoc || hasPanDoc },
-        { key: 'businessDoc', label: 'Business Document (any one)', value: hasAnyBusinessDoc },
-        { key: 'shop', label: 'Shop Details', value: profileData?.shop || profileData?.merchantShop },
-    ];
-    const completedProfileItems = basicCompletionChecks.filter((item) => Boolean(item.value)).length;
-    const profilePercent = Math.round((completedProfileItems / basicCompletionChecks.length) * 100);
-    const missingProfileItems = basicCompletionChecks.filter((item) => !item.value).map((item) => item.label);
-    const visibleProgress = profileData || merchant ? profilePercent : setupProgress;
+    const dbShop = merchantProfileSnapshot?.shop || merchantProfileSnapshot?.merchantShop || null;
+    const missingProfileItems = getMissingProfileStoreLabels(merchant, dbShop);
+    const visibleProgress = getProfileStoreProgressPercent(merchant, dbShop);
     const showRejectionReason = !accountAccess.isActive && Boolean(accountAccess.message);
     const profileName = String(resolveProfileValue(profileData, 'name') || merchant?.name || 'Merchant');
     const profilePhone = String(resolveProfileValue(profileData, 'phone') || merchant?.phone || '');
@@ -376,7 +348,13 @@ const ProfileScreenView = () => {
                             ) : null}
                             <TouchableOpacity
                                 style={styles.editBtn}
-                                onPress={() => navigation.navigate('MerchantOnBoarding')}
+                                onPress={() => {
+                                    if (!accountAccess.isSetupComplete) {
+                                        navigation.navigate(nextSetupRoute || 'EditProfile');
+                                        return;
+                                    }
+                                    navigation.navigate('AccountSettingsScreen');
+                                }}
                             >
                                 <MaterialCommunityIcons name="pencil" size={13} color="#FFFFFF" />
                             </TouchableOpacity>
@@ -429,11 +407,7 @@ const ProfileScreenView = () => {
                                 >
                                     {accountAccess.isActive
                                         ? 'Account active'
-                                        : accountAccess.statusLabel === 'Rejected'
-                                            ? 'Account rejected'
-                                            : accountAccess.isBlocked
-                                                ? 'Account blocked'
-                                                : 'Awaiting admin approval'}
+                                        : accountAccess.statusLabel}
                                 </Text>
                             </View>
                         </View>
@@ -531,8 +505,8 @@ const ProfileScreenView = () => {
                         <Text style={styles.progressTitle}>Complete your Profile</Text>
                         <Text style={styles.progressSub} numberOfLines={2}>
                             {missingProfileItems.length
-                                ? `Missing: ${missingProfileItems.slice(0, 2).join(', ')}${missingProfileItems.length > 2 ? '...' : ''}`
-                                : 'Your merchant profile setup is complete.'}
+                                ? `Missing: ${missingProfileItems.join(', ')}`
+                                : 'Personal and store details are saved. Documents are separate.'}
                         </Text>
                     </View>
                     <Feather name="chevron-right" size={24} color={colors.lightGray} />

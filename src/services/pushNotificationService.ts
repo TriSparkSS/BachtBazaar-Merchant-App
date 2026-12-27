@@ -64,7 +64,7 @@ async function ensureAndroidChannel() {
 
 export async function displayPushNotification(remoteMessage: FirebaseMessagingTypes.RemoteMessage) {
   const channelId = await ensureAndroidChannel();
-  const title = remoteMessage.notification?.title || remoteMessage.data?.title || 'Bachat Bazaar';
+  const title = remoteMessage.notification?.title || remoteMessage.data?.title || 'NearEt Merchant';
   const body = remoteMessage.notification?.body || remoteMessage.data?.body || 'You have a new notification';
 
   await notifee.displayNotification({

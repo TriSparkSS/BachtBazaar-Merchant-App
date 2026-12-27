@@ -1,8 +1,8 @@
 import { formatApiTime } from '../helpers/deliveryTimeUtils';
 import { apiRequest } from './apiClient';
+import { API_ROOT, MERCHANTS_API_BASE } from '../config/env';
 
-const MERCHANTS_API_BASE = 'https://bachatbazaar.tech/api/merchants';
-const DELIVERY_API_BASE = 'https://bachatbazaar.tech/api/delivery/merchant';
+const DELIVERY_API_BASE = `${API_ROOT}/delivery/merchant`;
 
 export type MerchantDeliveryStatus = {
   merchantId?: string;

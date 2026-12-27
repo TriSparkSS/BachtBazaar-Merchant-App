@@ -14,7 +14,6 @@ import AddItemsIcon from '../../../../../assets/icons/quick-add-items.svg';
 import AddBannerIcon from '../../../../../assets/icons/quick-add-banner.svg';
 import BulkUploadIcon from '../../../../../assets/icons/quick-bulk-upload.svg';
 import CustomerJournalIcon from '../../../../../assets/icons/quick-customer-journal.svg';
-import MyUnlocksIcon from '../../../../../assets/icons/quick-my-unlocks.svg';
 import DeliveryIcon from '../../../../../assets/icons/quick-delivery.svg';
 import UserRequestsIcon from '../../../../../assets/icons/quick-user-requests.svg';
 import {
@@ -86,13 +85,6 @@ export const QUICK_ACTION_META: Record<QuickActionId, QuickActionMeta> = {
         bg: '#F0FDFA',
         border: '#99F6E4',
         Icon: CustomerJournalIcon,
-    },
-    my_unlocks: {
-        label: 'My Unlocks',
-        color: '#EA580C',
-        bg: '#FFF7ED',
-        border: '#FED7AA',
-        Icon: MyUnlocksIcon,
     },
 };
 

@@ -1,5 +1,6 @@
 import Config from 'react-native-config';
 import { apiRequest } from './apiClient';
+import { API_BASE_URL, MERCHANTS_API_BASE } from '../config/env';
 
 export type Merchant = {
   _id: string;
@@ -16,7 +17,17 @@ export type Merchant = {
   profileImage?: string | Record<string, any>;
   kycStatus?: string;
   rejectedReason?: string | null;
-  adminVerification?: { isVerified?: boolean };
+  adminVerification?: { isVerified?: boolean; blueTickStatus?: string; blueTickReason?: string | null };
+  blueTickStatus?: string;
+  blueTickReason?: string | null;
+  editRequestStatus?: string;
+  editRequest?: {
+    status?: string;
+    requestId?: string;
+    adminNotes?: string | null;
+    createdAt?: string;
+    reviewedAt?: string;
+  };
 };
 
 export type AuthResponse = {
@@ -124,7 +135,7 @@ export const loginOtpRequest = (token: string) =>
   });
 
 export const setPasswordRequest = (password: string, token: string) =>
-  apiRequest<{ success: boolean; message?: string }>('https://bachatbazaar.tech/api/merchants/set-password', {
+  apiRequest<{ success: boolean; message?: string }>(`${MERCHANTS_API_BASE}/set-password`, {
     method: 'POST',
     body: { password },
     token,
@@ -137,7 +148,7 @@ export const loginWithPasswordRequest = (phone: string, password: string) =>
   });
 
 export const updatePasswordRequest = (token: string, oldPassword: string, newPassword: string) =>
-  apiRequest<{ success: boolean; message?: string }>('https://bachatbazaar.tech/api/merchant/auth/password', {
+  apiRequest<{ success: boolean; message?: string }>(`${API_BASE_URL}/password`, {
     method: 'PUT',
     body: { oldPassword, newPassword },
     token,
@@ -148,7 +159,7 @@ export const forgotPasswordRequest = (token: string, newPassword: string) => {
   params.append('newPassword', newPassword);
 
   return apiRequest<{ success: boolean; message?: string }>(
-    'https://bachatbazaar.tech/api/merchant/auth/forgot-password',
+    `${API_BASE_URL}/forgot-password`,
     {
       method: 'POST',
       token,

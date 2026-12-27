@@ -1,19 +1,21 @@
 import { apiRequest, createFilePart, isLocalUploadableFileUri } from './apiClient';
 import { Merchant } from './authApi';
 import { normalizeMerchantOfferMedia } from '../helpers/offerMediaUtils';
+import { resolveProfileImageUri } from '../helpers/profileDocumentUtils';
 import { findActiveOffersUsingProduct } from '../helpers/productOfferUtils';
 import {
   appendCompressedImageArrayField,
   appendCompressedImageField,
   compressImageIfNeeded,
+  ensureUploadableImageFile,
 } from '../helpers/imageCompression';
 import { Platform } from 'react-native';
 import RNFetchBlob from 'react-native-blob-util';
 import Config from 'react-native-config';
+import { API_ROOT, MERCHANT_API_BASE, UPLOAD_BASE_URL } from '../config/env';
+import { withTermBullets } from '../helpers/termsBullets';
 
-const API_ROOT = 'https://bachatbazaar.tech/api';
-const MERCHANT_API_BASE = 'https://bachatbazaar.tech/api/merchant';
-const CATEGORY_API_URL = 'https://bachatbazaar.tech/api/categories';
+const CATEGORY_API_URL = `${API_ROOT}/categories`;
 const normalizePhoneForApi = (phone: string) => phone.replace(/\D/g, '').slice(-10);
 
 export const updateMerchantProfileRequest = async ({
@@ -111,7 +113,7 @@ export const uploadMerchantDocumentsRequest = async ({
   });
 };
 
-export type BusinessDocumentUploadType = 'GST' | 'PAN' | 'Aadhaar' | 'FSSAI' | 'TRADE' | 'SHOP';
+export type BusinessDocumentUploadType = 'GST' | 'PAN' | 'Aadhaar' | 'FSSAI' | 'TRADE' | 'SHOP' | 'UDHYAM';
 
 export const uploadBusinessDocumentsRequest = async ({
   token,
@@ -136,6 +138,8 @@ export const uploadBusinessDocumentsRequest = async ({
             ? 'trade-license.jpg'
             : documentType === 'SHOP'
               ? 'shop-registration.jpg'
+              : documentType === 'UDHYAM'
+                ? 'udhyam-image.jpg'
               : 'gst-image.jpg';
   const compressedBusinessDoc = await compressImageIfNeeded(documentFile, fallbackName);
 
@@ -156,6 +160,12 @@ export const uploadBusinessDocumentsRequest = async ({
   } else if (documentType === 'SHOP') {
     formData.append('shopRegistrationNumber', documentNumber);
     formData.append('shopRegistrationImage', createFilePart(compressedBusinessDoc, 'shop-registration.jpg') as any);
+  } else if (documentType === 'UDHYAM') {
+    if (documentNumber.trim()) {
+      formData.append('udhyamNumber', documentNumber.trim());
+      formData.append('uamNumber', documentNumber.trim());
+    }
+    formData.append('udhyamImage', createFilePart(compressedBusinessDoc, 'udhyam-image.jpg') as any);
   } else {
     formData.append('gstNumber', documentNumber);
     formData.append('gstImage', createFilePart(compressedBusinessDoc, 'gst-image.jpg') as any);
@@ -165,6 +175,9 @@ export const uploadBusinessDocumentsRequest = async ({
     success: boolean;
     message: string;
     businessDocs?: Record<string, unknown>;
+    businessDocsId?: string;
+    requestId?: string;
+    taskId?: string;
     kycStatus?: string;
   }>(`${MERCHANT_API_BASE}/business-docs`, {
     method: 'POST',
@@ -320,6 +333,27 @@ export const fetchMerchantSlotStatusRequest = (
       token,
     },
   );
+
+export const submitMerchantEditRequest = (token: string) =>
+  apiRequest<{
+    success: boolean;
+    message?: string;
+    data?: Record<string, any>;
+  }>(`${MERCHANT_API_BASE}/edit-requests`, {
+    method: 'POST',
+    token,
+    body: { targetModel: 'Merchant' },
+  });
+
+export const fetchMerchantEditRequests = (token: string) =>
+  apiRequest<{
+    success: boolean;
+    count?: number;
+    data?: Record<string, any>[];
+  }>(`${MERCHANT_API_BASE}/edit-requests`, {
+    method: 'GET',
+    token,
+  });
 
 export const fetchUnifiedProfileRequest = (token: string) =>
   apiRequest<{
@@ -590,7 +624,6 @@ type UpdateProductPayload = {
 
 const PRODUCT_CLIENT_ID = Config.PRODUCT_CLIENT_ID ?? '';
 const PRODUCT_CLIENT_SECRET = Config.PRODUCT_CLIENT_SECRET ?? '';
-const UPLOAD_BASE_URL = 'https://bachatbazaar.tech';
 
 const extractApiList = (response: Record<string, any> | undefined, listKey: string): any[] => {
   if (!response) return [];
@@ -622,23 +655,23 @@ const ensureRecordId = <T extends Record<string, any>>(item: T): T => ({
   _id: String(item?._id || item?.id || ''),
 });
 
-const toAbsoluteMediaUrl = (value?: string) => {
-  if (!value) return value;
-  if (/^(https?:|file:|content:)/i.test(value)) {
-    return value;
+const toAbsoluteMediaUrl = (value?: unknown): string | undefined => {
+  const raw = Array.isArray(value) ? value.find((entry) => typeof entry === 'string' && entry.trim()) : value;
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  if (/^(https?:|file:|content:)/i.test(raw)) {
+    return raw;
   }
-
-  if (value.startsWith('/')) {
-    return `${UPLOAD_BASE_URL}${value}`;
+  if (raw.startsWith('/')) {
+    return `${UPLOAD_BASE_URL}${raw}`;
   }
-  return `${UPLOAD_BASE_URL}/${value}`;
+  return `${UPLOAD_BASE_URL}/${raw}`;
 };
 
 const normalizeProductMedia = (product?: MerchantProduct): MerchantProduct | undefined => {
   if (!product) return product;
   return {
     ...product,
-    thumbnail: toAbsoluteMediaUrl(product.thumbnail),
+    thumbnail: toAbsoluteMediaUrl(product.thumbnail) || '',
     images: (product.images || []).map((img) => toAbsoluteMediaUrl(img) || ''),
   };
 };
@@ -652,7 +685,7 @@ const normalizeServiceMedia = (service?: MerchantService): MerchantService | und
     : rawProviderImage;
   return {
     ...service,
-    thumbnail: toAbsoluteMediaUrl(service.thumbnail),
+    thumbnail: toAbsoluteMediaUrl(service.thumbnail) || '',
     images: (service.images || []).map((img) => toAbsoluteMediaUrl(img) || ''),
     ...(provider
       ? {
@@ -730,7 +763,7 @@ export const createMerchantProductRequest = async (token: string, payload: Creat
   }
 
   const response = await apiRequest<{ success: boolean; message: string; product: MerchantProduct }>(
-    'https://bachatbazaar.tech/api/merchant/products',
+    `${MERCHANT_API_BASE}/products`,
     {
       method: 'POST',
       body: formData,
@@ -751,27 +784,51 @@ export const createMerchantProductRequest = async (token: string, payload: Creat
   };
 };
 
-export const fetchMerchantProductsRequest = (token: string) =>
-  apiRequest<{ success: boolean; products?: MerchantProduct[]; data?: MerchantProduct[] | { products?: MerchantProduct[] }; message?: string }>(
-    'https://bachatbazaar.tech/api/merchant/products',
-    {
-      method: 'GET',
-      token,
-      extraHeaders: {
-        'x-client-id': PRODUCT_CLIENT_ID,
-        'x-client-secret': PRODUCT_CLIENT_SECRET,
-      },
+export const fetchMerchantProductsRequest = (
+  token: string,
+  query: { page?: number; limit?: number } = {},
+) => {
+  const page = query.page ?? 1;
+  const limit = query.limit ?? 10;
+  const params = new URLSearchParams({
+    page: String(page),
+    limit: String(limit),
+  });
+
+  return apiRequest<{
+    success: boolean;
+    products?: MerchantProduct[];
+    data?: MerchantProduct[] | { products?: MerchantProduct[] };
+    currentPage?: number;
+    pages?: number;
+    total?: number;
+    message?: string;
+  }>(`${MERCHANT_API_BASE}/products?${params.toString()}`, {
+    method: 'GET',
+    token,
+    extraHeaders: {
+      'x-client-id': PRODUCT_CLIENT_ID,
+      'x-client-secret': PRODUCT_CLIENT_SECRET,
     },
-  ).then((response) => ({
-    ...response,
-    products: extractApiList(response, 'products').map(
+  }).then((response) => {
+    const products = extractApiList(response, 'products').map(
       (item) => normalizeProductMedia(ensureRecordId(item) as MerchantProduct) as MerchantProduct,
-    ),
-  }));
+    );
+    const currentPage = Number(response.currentPage ?? page) || page;
+    const pages = Number(response.pages ?? 1) || 1;
+    return {
+      ...response,
+      products,
+      currentPage,
+      pages,
+      total: Number(response.total ?? products.length) || products.length,
+    };
+  });
+};
 
 export const fetchMerchantProductByIdRequest = (token: string, productId: string) =>
   apiRequest<{ success: boolean; product?: MerchantProduct; data?: MerchantProduct | { product?: MerchantProduct }; message?: string }>(
-    `https://bachatbazaar.tech/api/merchant/products/${productId}`,
+    `${MERCHANT_API_BASE}/products/${productId}`,
     {
       method: 'GET',
       token,
@@ -789,7 +846,7 @@ export const fetchMerchantProductByIdRequest = (token: string, productId: string
 
 export const fetchMerchantServicesRequest = (token: string) =>
   apiRequest<{ success: boolean; services: MerchantService[]; message?: string }>(
-    'https://bachatbazaar.tech/api/merchant/services',
+    `${MERCHANT_API_BASE}/services`,
     {
       method: 'GET',
       token,
@@ -831,7 +888,7 @@ export const createMerchantServiceRequest = async (token: string, payload: Creat
   await appendServiceProviderFormFields(formData, payload);
 
   const response = await apiRequest<{ success: boolean; message: string; service?: MerchantService }>(
-    'https://bachatbazaar.tech/api/merchant/services',
+    `${MERCHANT_API_BASE}/services`,
     {
       method: 'POST',
       body: formData,
@@ -878,7 +935,7 @@ type UpdateServicePayload = {
 
 export const fetchMerchantServiceByIdRequest = (token: string, serviceId: string) =>
   apiRequest<{ success: boolean; service?: MerchantService; message?: string }>(
-    `https://bachatbazaar.tech/api/merchant/services/${serviceId}`,
+    `${MERCHANT_API_BASE}/services/${serviceId}`,
     {
       method: 'GET',
       token,
@@ -978,7 +1035,7 @@ export const updateMerchantServiceRequest = async (token: string, serviceId: str
     const formData = new FormData();
     await appendServiceUpdateFormFields(formData, payload);
     const response = await apiRequest<{ success: boolean; message?: string; service?: MerchantService }>(
-      `https://bachatbazaar.tech/api/merchant/services/${serviceId}`,
+      `${MERCHANT_API_BASE}/services/${serviceId}`,
       {
         method: 'PUT',
         body: formData,
@@ -997,7 +1054,7 @@ export const updateMerchantServiceRequest = async (token: string, serviceId: str
   }
 
   return apiRequest<{ success: boolean; message?: string; service?: MerchantService }>(
-    `https://bachatbazaar.tech/api/merchant/services/${serviceId}`,
+    `${MERCHANT_API_BASE}/services/${serviceId}`,
     {
       method: 'PUT',
       body: {
@@ -1021,7 +1078,7 @@ export const updateMerchantServiceRequest = async (token: string, serviceId: str
 
 export const deleteMerchantServiceRequest = (token: string, serviceId: string) =>
   apiRequest<{ success: boolean; message?: string }>(
-    `https://bachatbazaar.tech/api/merchant/services/${serviceId}`,
+    `${MERCHANT_API_BASE}/services/${serviceId}`,
     {
       method: 'DELETE',
       token,
@@ -1185,6 +1242,8 @@ export type MerchantOfferFormInput = {
   latitude: number;
   longitude: number;
   productId?: string;
+  productIds?: string[];
+  extraThumbnails?: any[];
   categoryId?: string;
   isCustomImage?: boolean;
   redeemTimeHours?: number;
@@ -1195,22 +1254,26 @@ export type MerchantOfferFormInput = {
 const appendOfferThumbnail = async (formData: FormData, input: any) => {
   if (!input?.uri || typeof input.uri !== 'string') {
     if (input) {
-      const compressed = await compressImageIfNeeded(input, 'offer-thumbnail.jpg');
+      const compressed = await ensureUploadableImageFile(input, 'offer-thumbnail.jpg');
       formData.append('thumbnail', createFilePart(compressed, 'offer-thumbnail.jpg') as any);
     }
     return;
   }
 
-  if (/^https?:\/\//i.test(input.uri)) {
+  const sourceUri = /^https?:\/\//i.test(input.uri) || input.uri.startsWith('file:') || input.uri.startsWith('content:')
+    ? input.uri
+    : toAbsoluteMediaUrl(input.uri) || input.uri;
+
+  if (/^https?:\/\//i.test(sourceUri)) {
     try {
-      const extMatch = input.uri.match(/\.([a-zA-Z0-9]+)(?:\?|$)/);
+      const extMatch = sourceUri.match(/\.([a-zA-Z0-9]+)(?:\?|$)/);
       const ext = (extMatch?.[1] || 'jpg').toLowerCase();
       const mimeType = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
 
       const downloaded = await RNFetchBlob.config({
         fileCache: true,
         appendExt: ext,
-      }).fetch('GET', input.uri);
+      }).fetch('GET', sourceUri);
 
       const downloadedPath = downloaded.path();
       const localFileUri = downloadedPath.startsWith('file://') ? downloadedPath : `file://${downloadedPath}`;
@@ -1219,11 +1282,11 @@ const appendOfferThumbnail = async (formData: FormData, input: any) => {
         name: input?.name || `offer-thumbnail.${ext}`,
         type: input?.type || mimeType,
       };
-      const compressed = await compressImageIfNeeded(localThumb, `offer-thumbnail.${ext}`);
+      const compressed = await ensureUploadableImageFile(localThumb, `offer-thumbnail.${ext}`);
       formData.append('thumbnail', createFilePart(compressed, `offer-thumbnail.${ext}`) as any);
       return;
     } catch (error) {
-      throw new Error('Could not download template image. Please try another template or retry.');
+      throw new Error('Could not use the product image. Please try another photo or pick one from camera or gallery.');
     }
   }
 
@@ -1232,7 +1295,7 @@ const appendOfferThumbnail = async (formData: FormData, input: any) => {
     name: input?.name || 'offer-thumbnail.jpg',
     type: input?.type || 'image/jpeg',
   };
-  const compressed = await compressImageIfNeeded(preparedThumbnail, 'offer-thumbnail.jpg');
+  const compressed = await ensureUploadableImageFile(preparedThumbnail, 'offer-thumbnail.jpg');
   const part = createFilePart(compressed, 'offer-thumbnail.jpg');
   if (!part.uri) {
     throw new Error('Offer image file is missing. Please pick the image again and retry.');
@@ -1260,6 +1323,8 @@ const buildMerchantOfferFormData = async ({
   latitude,
   longitude,
   productId,
+  productIds,
+  extraThumbnails,
   categoryId,
   isCustomImage,
   redeemTimeHours,
@@ -1268,6 +1333,9 @@ const buildMerchantOfferFormData = async ({
 }: Omit<MerchantOfferFormInput, 'token'>) => {
   const formData = new FormData();
   await appendOfferThumbnail(formData, thumbnail);
+  // /offers/all accepts one thumbnail file. Extra files on the same field
+  // make Multer reject the request with "Unexpected field".
+  void extraThumbnails;
   formData.append('display_type', displayType);
   formData.append('offer_type_id', offerTypeId);
   if (subOfferTypeId) {
@@ -1294,13 +1362,20 @@ const buildMerchantOfferFormData = async ({
     formData.append('show_to_users_nearby_only', String(showToUsersNearbyOnly));
   }
   if (termsAndConditions?.trim()) {
-    formData.append('terms_and_conditions', termsAndConditions.trim());
+    formData.append('terms_and_conditions', withTermBullets(termsAndConditions));
   }
   formData.append('lat', String(latitude));
   formData.append('lng', String(longitude));
-  if (productId?.trim()) {
-    formData.append('product_id', productId.trim());
-  }
+  const uniqueProductIds = Array.from(
+    new Set(
+      [...(productIds || []), productId]
+        .map((id) => String(id || '').trim())
+        .filter(Boolean),
+    ),
+  );
+  uniqueProductIds.forEach((id) => {
+    formData.append('product_id', id);
+  });
   if (categoryId?.trim()) {
     formData.append('category_id', categoryId.trim());
   }
@@ -1340,6 +1415,8 @@ export const createMerchantOfferRequest = ({
   latitude,
   longitude,
   productId,
+  productIds,
+  extraThumbnails,
   categoryId,
   isCustomImage,
   redeemTimeHours,
@@ -1366,6 +1443,8 @@ export const createMerchantOfferRequest = ({
     latitude,
     longitude,
     productId,
+    productIds,
+    extraThumbnails,
     categoryId,
     isCustomImage,
     redeemTimeHours,
@@ -1418,7 +1497,7 @@ export const createCalendarOfferRequest = async ({
 }) => {
   const formData = new FormData();
   if (thumbnail?.uri) {
-    const compressed = await compressImageIfNeeded(
+    const compressed = await ensureUploadableImageFile(
       {
         ...thumbnail,
         name: thumbnail?.name || 'offer-thumbnail.jpg',
@@ -1461,10 +1540,27 @@ export type MerchantOffer = {
   _id: string;
   display_type?: string;
   offer_type_id?: string | { _id?: string; value?: string; label?: string };
-  product_id?: string | { _id?: string };
+  product_id?:
+    | string
+    | { _id?: string; name?: string; price?: number; discounted_price?: number | null; thumbnail?: string; unit_size?: string; images?: unknown[] }
+    | Array<string | { _id?: string; name?: string; price?: number; discounted_price?: number | null; thumbnail?: string; unit_size?: string; images?: unknown[] }>;
   title?: string;
   description?: string;
   thumbnail?: string;
+  images?: string[];
+  thumbnails?: string[];
+  gallery_images?: string[];
+  combo_products?: Array<{
+    name?: string;
+    image?: string | null;
+    original_price?: number;
+    combo_price?: number;
+    quantity?: number;
+    weight_size?: string;
+    description?: string;
+  }>;
+  combo_tags?: string[];
+  terms_and_conditions?: string;
   approval_status?: string;
   isCustomImage?: boolean;
   is_text_shown?: boolean;
@@ -1585,6 +1681,8 @@ export const saveOfferDraftRequest = (input: MerchantOfferFormInput) =>
     latitude: input.latitude,
     longitude: input.longitude,
     productId: input.productId,
+    productIds: input.productIds,
+    extraThumbnails: input.extraThumbnails,
     categoryId: input.categoryId,
     isCustomImage: input.isCustomImage,
     redeemTimeHours: input.redeemTimeHours,
@@ -1738,7 +1836,7 @@ export const fetchAiAutofillDescriptionRequest = async ({
   const localBase = Platform.OS === 'android' ? 'http://10.0.2.2:5001' : 'http://localhost:5001';
   const endpoints = [
     `${localBase}/api/ai/autofill`,
-    'https://bachatbazaar.tech/api/ai/autofill',
+    `${API_ROOT}/ai/autofill`,
   ];
 
   let lastError: Error | null = null;
@@ -1793,7 +1891,7 @@ export const fetchAiAutofillDescriptionRequest = async ({
 
 export const updateMerchantProductRequest = (token: string, productId: string, payload: UpdateProductPayload) =>
   apiRequest<{ success: boolean; message?: string; product?: MerchantProduct }>(
-    `https://bachatbazaar.tech/api/merchant/products/${productId}`,
+    `${MERCHANT_API_BASE}/products/${productId}`,
     {
       method: 'PUT',
       body: payload,
@@ -1812,7 +1910,7 @@ export const updateMerchantProductRequest = (token: string, productId: string, p
 
 export const deleteMerchantProductRequest = (token: string, productId: string) =>
   apiRequest<{ success: boolean; message?: string }>(
-    `https://bachatbazaar.tech/api/merchant/products/${productId}`,
+    `${MERCHANT_API_BASE}/products/${productId}`,
     {
       method: 'DELETE',
       token,
@@ -1853,7 +1951,7 @@ export const fetchProductSuggestionsRequest = (token: string, search: string, pa
     pagination?: { total?: number; page?: number; totalPages?: number };
     message?: string;
   }>(
-    `https://bachatbazaar.tech/api/merchant/products/suggestions?search=${encodeURIComponent(search.trim())}&page=${page}`,
+    `${MERCHANT_API_BASE}/products/suggestions?search=${encodeURIComponent(search.trim())}&page=${page}`,
     {
       method: 'GET',
       token,
@@ -1876,7 +1974,7 @@ export const fetchServiceSuggestionsRequest = (token: string, search = '', page 
     data?: ServiceCatalogSuggestion[];
     message?: string;
   }>(
-    `https://bachatbazaar.tech/api/merchant/services/suggestions?search=${encodeURIComponent(search.trim())}&page=${page}`,
+    `${MERCHANT_API_BASE}/services/suggestions?search=${encodeURIComponent(search.trim())}&page=${page}`,
     {
       method: 'GET',
       token,
@@ -1922,7 +2020,7 @@ export const createMerchantServiceFromSuggestionRequest = async (
     approval_status?: string;
     is_active?: boolean;
     service?: MerchantService;
-  }>('https://bachatbazaar.tech/api/merchant/services', {
+  }>(`${MERCHANT_API_BASE}/services`, {
     method: 'POST',
     body: formData,
     token,
@@ -1954,7 +2052,7 @@ export const createMerchantProductFromSuggestionRequest = (
   }
 
   return apiRequest<{ success: boolean; message?: string; autoApproved?: boolean; product?: MerchantProduct }>(
-    'https://bachatbazaar.tech/api/merchant/products',
+    `${MERCHANT_API_BASE}/products`,
     {
       method: 'POST',
       token,
@@ -2100,7 +2198,7 @@ export const createBannerRequest = ({
       formData.append('is_text_shown', String(isTextShown));
     }
     if (termsAndConditions?.trim()) {
-      formData.append('terms_and_conditions', termsAndConditions.trim());
+      formData.append('terms_and_conditions', withTermBullets(termsAndConditions));
     }
 
     return apiRequest<{ success: boolean; message: string; data?: Record<string, any> }>(
@@ -2321,31 +2419,35 @@ export const submitMerchantBidRequest = ({
   productId?: string;
   serviceId?: string;
 }) => {
-  const params = new URLSearchParams();
-  params.append('requestId', requestId);
-  params.append('offerPrice', String(offerPrice));
+  const body: {
+    requestId: string;
+    offerPrice: number;
+    gift_product_id?: string;
+    service_id?: string;
+    additionalOfferNotes?: string;
+    quickTemplateIds: string[];
+  } = {
+    requestId,
+    offerPrice,
+    quickTemplateIds: quickTemplateIds.filter(Boolean),
+  };
+
   if (additionalOfferNotes?.trim()) {
-    params.append('additionalOfferNotes', additionalOfferNotes.trim());
+    body.additionalOfferNotes = additionalOfferNotes.trim();
   }
   if (productId?.trim()) {
-    params.append('product_id', productId.trim());
+    body.gift_product_id = productId.trim();
   }
   if (serviceId?.trim()) {
-    params.append('service_id', serviceId.trim());
+    body.service_id = serviceId.trim();
   }
-  quickTemplateIds.forEach((templateId) => {
-    if (templateId) {
-      params.append('quickTemplateIds', templateId);
-    }
-  });
 
   return apiRequest<{ success: boolean; message?: string; data?: MerchantBidRecord }>(
     `${API_ROOT}/merchant-bids/merchant/submit`,
     {
       method: 'POST',
       token,
-      body: params.toString(),
-      isUrlEncoded: true,
+      body,
     },
   );
 };
@@ -2559,6 +2661,7 @@ export type OfferAnalyticsSummary = {
   totalClaims: number;
   totalFootfall: number;
   uniqueUsersCount?: number;
+  activeDaysCount?: number;
   clickToRedeemRate?: string;
   redeemToClaimRate?: string;
 };
@@ -2567,6 +2670,7 @@ export type OfferUserProfile = {
   _id?: string;
   name?: string;
   phone?: string;
+  email?: string;
   profileImage?: Record<string, any> | string;
 };
 
@@ -2591,6 +2695,28 @@ export type OfferClaimedUser = {
   userId?: OfferUserProfile | string;
 };
 
+export type OfferClickDay = {
+  date?: string;
+  totalClicks: number;
+  uniqueUsersCount: number;
+  clickedUsers: OfferUserActivity[];
+};
+
+export type OfferAnalyticsClickPage = {
+  data: OfferUserActivity[];
+  page: number;
+  total: number;
+  totalPages: number;
+};
+
+export type OfferAnalyticsOfferInfo = {
+  _id?: string;
+  title?: string;
+  description?: string;
+  offerModel?: string;
+  thumbnail?: string[];
+};
+
 export type OfferAnalyticsResponse = {
   success: boolean;
   offerDetails?: {
@@ -2599,8 +2725,11 @@ export type OfferAnalyticsResponse = {
     claimLimit?: number | string;
     isActive?: boolean;
   };
+  offer?: OfferAnalyticsOfferInfo;
   summary?: OfferAnalyticsSummary;
   userActivity?: OfferUserActivity[];
+  clickedUsers?: OfferAnalyticsClickPage | { data?: unknown[]; page?: number; total?: number; totalPages?: number };
+  dailyBreakdown?: OfferClickDay[] | unknown[];
   /** @deprecated Use userActivity */
   claimedUsers?: OfferClaimedUser[];
   message?: string;
@@ -2619,9 +2748,88 @@ const normalizeOfferUserActivity = (entry: Record<string, any>): OfferUserActivi
   redemptionCode: entry.redemptionCode,
 });
 
+const asAnalyticsObject = (value: unknown): Record<string, any> | null =>
+  value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, any>) : null;
+
+const analyticsSources = (response: Record<string, any>) => {
+  const nested = asAnalyticsObject(response.data);
+  const deep = nested ? asAnalyticsObject(nested.data) : null;
+  return [response, nested, deep].filter(Boolean) as Record<string, any>[];
+};
+
+const looksLikeClickRecord = (entry: Record<string, any>) =>
+  Boolean(entry.clickedAt || entry.user || (entry.userId && entry.rating == null && entry.description == null));
+
+const readClickedUserEntries = (response: Record<string, any>): Record<string, any>[] => {
+  for (const source of analyticsSources(response)) {
+    const clicked = source.clickedUsers || source.clicked_users || source.users;
+    if (Array.isArray(clicked) && clicked.length > 0) return clicked;
+    if (clicked && typeof clicked === 'object' && Array.isArray(clicked.data) && clicked.data.length > 0) {
+      return clicked.data;
+    }
+    if (Array.isArray(source.userActivity) && source.userActivity.length > 0) return source.userActivity;
+    if (Array.isArray(source.data)) {
+      const clicks = source.data.filter(
+        (item: unknown) => item && typeof item === 'object' && looksLikeClickRecord(item as Record<string, any>),
+      );
+      if (clicks.length > 0) return clicks as Record<string, any>[];
+    }
+  }
+  return [];
+};
+
+const readAnalyticsSummary = (response: Record<string, any>) => {
+  const summaries = analyticsSources(response)
+    .map((source) => asAnalyticsObject(source.summary))
+    .filter((summary): summary is Record<string, any> => Boolean(summary));
+  return (
+    summaries.find((summary) =>
+      Number(summary.totalClicks || summary.uniqueUsersCount || summary.activeDaysCount || summary.clicks) > 0,
+    ) ||
+    summaries[0] ||
+    {}
+  );
+};
+
+const readAnalyticsCount = (value: unknown): number | undefined => {
+  if (value == null || value === '') return undefined;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : undefined;
+};
+
+const preferCount = (explicit: number | undefined, fallback: number) =>
+  explicit && explicit > 0 ? explicit : fallback || explicit || 0;
+
+const normalizeClickedEntry = (entry: Record<string, any>): OfferUserActivity =>
+  normalizeOfferUserActivity({
+    ...entry,
+    user: entry.user || entry.userId,
+    clickedAt: entry.clickedAt ?? null,
+    hasClicked: entry.hasClicked != null ? Boolean(entry.hasClicked) : Boolean(entry.clickedAt || entry.user),
+  });
+
+const normalizeOfferClickDays = (value: unknown): OfferClickDay[] => {
+  if (!Array.isArray(value)) return [];
+  return value.map((entry) => {
+    const day = entry && typeof entry === 'object' ? (entry as Record<string, any>) : {};
+    const clickedUsers = Array.isArray(day.clickedUsers) ? day.clickedUsers.map(normalizeClickedEntry) : [];
+    return {
+      date: day.date ? String(day.date) : undefined,
+      totalClicks: Number(day.totalClicks ?? clickedUsers.length) || 0,
+      uniqueUsersCount: Number(day.uniqueUsersCount ?? clickedUsers.length) || 0,
+      clickedUsers,
+    };
+  });
+};
+
 const normalizeOfferUserActivityList = (response: OfferAnalyticsResponse): OfferUserActivity[] => {
   if (Array.isArray(response.userActivity) && response.userActivity.length > 0) {
     return response.userActivity.map((entry) => normalizeOfferUserActivity(entry as Record<string, any>));
+  }
+
+  const clickedUsers = readClickedUserEntries(response as Record<string, any>);
+  if (clickedUsers.length > 0) {
+    return clickedUsers.map(normalizeClickedEntry);
   }
 
   if (Array.isArray(response.claimedUsers) && response.claimedUsers.length > 0) {
@@ -2711,15 +2919,127 @@ const normalizeOfferRankSummary = (
   };
 };
 
-const normalizeDailyBreakdown = (entries?: MerchantAnalyticsDailyPoint[]) => {
-  if (!Array.isArray(entries)) return [];
-  return entries.map((entry) => ({
-    date: entry.date ? String(entry.date) : undefined,
-    totalViewers: Number(entry.totalViewers ?? 0),
-    offerClicks: Number(entry.offerClicks ?? 0),
-    redeems: Number(entry.redeems ?? 0),
-    footfall: Number(entry.footfall ?? 0),
-  }));
+const COUNT_KEYS = [
+  'count',
+  'total',
+  'value',
+  'clicks',
+  'views',
+  'shopClicks',
+  'offerClicks',
+  'redeems',
+  'totalShopClicks',
+  'totalOfferClicks',
+  'totalRedeems',
+  'totalViewers',
+  'footfall',
+  'storeViews',
+  'viewers',
+];
+
+const readBreakdownCount = (entry: unknown): number => {
+  if (typeof entry === 'number') return Number.isFinite(entry) ? entry : 0;
+  if (typeof entry === 'string' && entry.trim()) {
+    const parsed = Number(entry);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return 0;
+  const record = entry as Record<string, unknown>;
+  for (const key of COUNT_KEYS) {
+    const value = record[key];
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    if (typeof value === 'string' && value.trim()) {
+      const parsed = Number(value);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+  }
+  const numeric = Object.values(record).filter((value) => typeof value === 'number' && Number.isFinite(value) && value < 1000000);
+  if (numeric.length === 1) return numeric[0] as number;
+  return 0;
+};
+
+const readBreakdownDate = (entry: unknown, fallback?: string) => {
+  if (typeof entry === 'string' && /^\d{4}-\d{2}-\d{2}/.test(entry)) return entry;
+  if (!entry || typeof entry !== 'object') return fallback;
+  const record = entry as Record<string, unknown>;
+  const value = record.date || record.day || record.label || (typeof record._id === 'string' ? record._id : undefined);
+  return value ? String(value) : fallback;
+};
+
+const readBreakdownSeries = (value: unknown) => {
+  if (Array.isArray(value)) {
+    return value.map((entry) => ({
+      date: readBreakdownDate(entry),
+      count: readBreakdownCount(entry),
+    }));
+  }
+  if (value && typeof value === 'object') {
+    return Object.entries(value as Record<string, unknown>)
+      .map(([key, entry]) => ({
+        date: readBreakdownDate(entry, key),
+        count: readBreakdownCount(entry),
+      }))
+      .sort((left, right) => String(left.date || '').localeCompare(String(right.date || '')));
+  }
+  return [];
+};
+
+const readMetricCount = (value: unknown): number => {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (Array.isArray(value)) {
+    return value.reduce((sum, item) => sum + readBreakdownCount(item), 0);
+  }
+  if (!value || typeof value !== 'object') return 0;
+  return readBreakdownCount(value);
+};
+
+const normalizeDailyBreakdown = (
+  entries?: MerchantAnalyticsDailyPoint[],
+  breakdown?: {
+    shopClicks?: unknown;
+    offerClicks?: unknown;
+    offerRedeems?: unknown;
+  },
+) => {
+  const fromBreakdown = () => {
+    const shop = readBreakdownSeries(breakdown?.shopClicks);
+    const clicks = readBreakdownSeries(breakdown?.offerClicks);
+    const redeems = readBreakdownSeries(breakdown?.offerRedeems);
+    const length = Math.max(shop.length, clicks.length, redeems.length);
+    return Array.from({ length }, (_, index) => ({
+      date: shop[index]?.date || clicks[index]?.date || redeems[index]?.date,
+      totalViewers: shop[index]?.count ?? 0,
+      offerClicks: clicks[index]?.count ?? 0,
+      redeems: redeems[index]?.count ?? 0,
+      footfall: redeems[index]?.count ?? 0,
+    }));
+  };
+
+  if (Array.isArray(entries) && entries.length > 0) {
+    const mapped = entries.map((entry) => {
+      const record = entry as Record<string, unknown>;
+      const viewers = readMetricCount(
+        record.totalViewers ?? record.totalShopClicks ?? record.shopClicks ?? record.views ?? record.storeViews ?? record.viewers,
+      );
+      const clicks = readMetricCount(record.offerClicks ?? record.totalOfferClicks ?? record.clicks);
+      const redeems = readMetricCount(record.redeems ?? record.totalRedeems ?? record.offerRedeems);
+      return {
+        date: entry.date ? String(entry.date) : undefined,
+        totalViewers: viewers,
+        offerClicks: clicks,
+        redeems,
+        footfall: redeems,
+      };
+    });
+    const hasSignal = mapped.some((point) => point.totalViewers || point.offerClicks || point.redeems);
+    if (hasSignal) return mapped;
+  }
+
+  return fromBreakdown();
 };
 
 export const fetchMerchantAnalyticsRequest = (token: string, days: number) =>
@@ -2730,13 +3050,31 @@ export const fetchMerchantAnalyticsRequest = (token: string, days: number) =>
       token,
     },
   ).then((response) => {
-    const raw = (response.summary || {}) as Record<string, any>;
-    const shopClicks = Number(raw.totalShopClicks ?? raw.totalViewers ?? 0);
-    const offerClicks = Number(raw.totalOfferClicks ?? raw.offerClicks ?? 0);
-    const redeems = Number(raw.totalRedeems ?? raw.redeems ?? 0);
+    const nested =
+      response.data && typeof response.data === 'object' && !Array.isArray(response.data)
+        ? (response.data as Record<string, any>)
+        : null;
+    const raw = (response.summary || nested?.summary || {}) as Record<string, any>;
+    const shopClicks = Number(raw.totalShopClicks ?? raw.totalViewers ?? raw.shopClicks ?? 0);
+    const offerClicks = Number(raw.totalOfferClicks ?? raw.offerClicks ?? raw.clicks ?? 0);
+    const redeems = Number(raw.totalRedeems ?? raw.redeems ?? raw.offerRedeems ?? 0);
+    const breakdownSource = (response.breakdown ||
+      nested?.breakdown ||
+      raw.breakdown ||
+      nested) as { shopClicks?: unknown; offerClicks?: unknown; offerRedeems?: unknown } | null;
+    const breakdown = {
+      shopClicks: breakdownSource?.shopClicks || response.shopClicks || nested?.shopClicks || raw.shopClicks,
+      offerClicks: breakdownSource?.offerClicks || response.offerClicks || nested?.offerClicks || raw.offerClicks,
+      offerRedeems:
+        breakdownSource?.offerRedeems ||
+        response.offerRedeems ||
+        nested?.offerRedeems ||
+        raw.offerRedeems ||
+        raw.redeems,
+    };
     return {
       ...response,
-      timeframeDays: Number(response.timeframeDays ?? days),
+      timeframeDays: Number(response.timeframeDays ?? nested?.timeframeDays ?? days),
       summary: {
         totalViewers: shopClicks,
         offerClicks,
@@ -2748,7 +3086,10 @@ export const fetchMerchantAnalyticsRequest = (token: string, days: number) =>
         },
         merchantStatsOverview: raw.merchantStatsOverview,
       },
-      dailyBreakdown: normalizeDailyBreakdown(response.dailyBreakdown),
+      dailyBreakdown: normalizeDailyBreakdown(
+        response.dailyBreakdown || nested?.dailyBreakdown || nested?.daily_breakdown,
+        breakdown,
+      ),
     };
   });
 
@@ -2784,26 +3125,92 @@ export const fetchHighestRedemptionOffersRequest = (token: string, days?: number
   });
 };
 
-export const fetchOfferAnalyticsRequest = (token: string, offerId: string) =>
-  apiRequest<OfferAnalyticsResponse>(`${MERCHANT_API_BASE}/analytics/offers/${offerId}`, {
-    method: 'GET',
-    token,
-  }).then((response) => ({
-    ...response,
-    summary: response.summary
-      ? {
-          totalClicks: Number(response.summary.totalClicks ?? 0),
-          totalRedeems: Number(response.summary.totalRedeems ?? 0),
-          totalClaims: Number(response.summary.totalClaims ?? 0),
-          totalFootfall: Number(response.summary.totalFootfall ?? 0),
-          uniqueUsersCount: Number(response.summary.uniqueUsersCount ?? 0),
-          clickToRedeemRate: response.summary.clickToRedeemRate,
-          redeemToClaimRate: response.summary.redeemToClaimRate,
-        }
-      : undefined,
-    userActivity: normalizeOfferUserActivityList(response),
-    claimedUsers: normalizeOfferUserActivityList(response).filter((entry) => entry.hasClaimed),
-  }));
+const formatAnalyticsDate = (date: Date) => {
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+};
+
+export type OfferAnalyticsQuery = {
+  type?: string;
+  startDate?: string;
+  endDate?: string;
+  page?: number;
+  limit?: number;
+};
+
+export const fetchOfferAnalyticsRequest = (
+  token: string,
+  offerId: string,
+  query: OfferAnalyticsQuery = {},
+) => {
+  const end = new Date();
+  const start = new Date(end.getFullYear(), end.getMonth(), 1);
+  const params = new URLSearchParams({
+    type: query.type || 'Offer',
+    startDate: query.startDate || formatAnalyticsDate(start),
+    endDate: query.endDate || formatAnalyticsDate(end),
+    page: String(query.page ?? 1),
+    limit: String(query.limit ?? 20),
+  });
+
+  return apiRequest<OfferAnalyticsResponse>(
+    `${MERCHANT_API_BASE}/analytics/offers/${encodeURIComponent(offerId)}?${params.toString()}`,
+    {
+      method: 'GET',
+      token,
+    },
+  ).then((response) => {
+    const raw = response as OfferAnalyticsResponse & Record<string, any>;
+    const sources = analyticsSources(raw);
+    const clickedSource =
+      sources
+        .map((source) => source.clickedUsers || source.clicked_users)
+        .find((value) => value && typeof value === 'object' && !Array.isArray(value)) || {};
+    const dailySource = sources.find((source) => Array.isArray(source.dailyBreakdown) || Array.isArray(source.daily_breakdown));
+    const userActivity = normalizeOfferUserActivityList(raw);
+    const clickedData = readClickedUserEntries(raw).map(normalizeClickedEntry);
+    const clickers = clickedData.length > 0 ? clickedData : userActivity.filter((entry) => entry.hasClicked);
+    const dailyBreakdown = normalizeOfferClickDays(dailySource?.dailyBreakdown || dailySource?.daily_breakdown);
+    const summary = readAnalyticsSummary(raw);
+    const dayClicks = dailyBreakdown.reduce((sum, day) => sum + day.totalClicks, 0);
+    const dayUsers = dailyBreakdown.reduce((sum, day) => sum + day.uniqueUsersCount, 0);
+    const offer = sources.map((source) => source.offer).find((value) => value && typeof value === 'object');
+
+    return {
+      ...response,
+      summary: {
+        totalClicks: preferCount(
+          readAnalyticsCount(summary.totalClicks ?? summary.clicks ?? summary.total_clicks ?? summary.clickCount),
+          clickers.length || dayClicks,
+        ),
+        totalRedeems: Number(summary.totalRedeems ?? summary.redeems ?? 0) || 0,
+        totalClaims: Number(summary.totalClaims ?? summary.claims ?? 0) || 0,
+        totalFootfall: Number(summary.totalFootfall ?? summary.footfall ?? 0) || 0,
+        uniqueUsersCount: preferCount(
+          readAnalyticsCount(summary.uniqueUsersCount ?? summary.uniqueUsers ?? summary.unique_users ?? clickedSource.total),
+          clickers.length || dayUsers,
+        ),
+        activeDaysCount: preferCount(
+          readAnalyticsCount(summary.activeDaysCount ?? summary.activeDays ?? summary.active_days),
+          dailyBreakdown.length,
+        ),
+        clickToRedeemRate: summary.clickToRedeemRate,
+        redeemToClaimRate: summary.redeemToClaimRate,
+      },
+      userActivity: userActivity.length > 0 ? userActivity : clickers,
+      claimedUsers: userActivity.filter((entry) => entry.hasClaimed),
+      clickedUsers: {
+        data: clickers,
+        page: Number(clickedSource.page ?? raw.page ?? 1) || 1,
+        total: preferCount(readAnalyticsCount(clickedSource.total ?? raw.total), clickers.length),
+        totalPages: Number(clickedSource.totalPages ?? raw.totalPages ?? 1) || 1,
+      },
+      dailyBreakdown,
+      offer,
+    };
+  });
+};
 
 const MERCHANTS_API_BASE = `${API_ROOT}/merchants`;
 
@@ -2893,3 +3300,104 @@ export const extractPublishedOfferId = (response?: { data?: Record<string, any> 
   if (typeof data === 'string') return data;
   return String(data._id || data.id || '');
 };
+
+export type OfferReviewSummary = {
+  averageRating: number;
+  totalCount: number;
+  verifiedCount: number;
+  breakdown: Record<'1' | '2' | '3' | '4' | '5', number>;
+};
+
+export type OfferReviewItem = {
+  id: string;
+  rating: number;
+  title: string;
+  comment: string;
+  author: string;
+  avatar?: string;
+  createdAt?: string;
+  verified: boolean;
+  approvalStatus?: string;
+  tags: string[];
+  images: string[];
+  helpfulVotesCount: number;
+  merchantReply?: string;
+};
+
+const readReviewAuthor = (record: Record<string, any>) => {
+  const user = record.userId || record.user || record.customer || record.reviewer;
+  const nestedName = user && typeof user === 'object' ? user.name || user.fullName || user.full_name : '';
+  return String(record.userName || record.user_name || record.customerName || record.customer_name || nestedName || 'Customer').trim();
+};
+
+const readReviewAvatar = (record: Record<string, any>) => {
+  const user = record.userId || record.user || record.customer || record.reviewer;
+  const image = user && typeof user === 'object' ? user.profileImage || user.avatar || user.image : record.profileImage;
+  return resolveProfileImageUri(image);
+};
+
+const readReviewImages = (record: Record<string, any>) => {
+  const raw = Array.isArray(record.images) ? record.images : [];
+  return raw
+    .map((item: unknown) => {
+      if (typeof item === 'string') return item;
+      if (item && typeof item === 'object') {
+        const file = item as Record<string, unknown>;
+        return String(file.url || file.path || file.uri || '');
+      }
+      return '';
+    })
+    .filter(Boolean);
+};
+
+export const fetchOfferReviewsRequest = (token: string, offerId: string) =>
+  apiRequest<{
+    success?: boolean;
+    summary?: Partial<OfferReviewSummary> & { breakdown?: Record<string, number> };
+    data?: Array<Record<string, any>> | { data?: Array<Record<string, any>>; summary?: Record<string, any> };
+  }>(`${MERCHANT_API_BASE}/user-offer-reviews/${encodeURIComponent(offerId)}`, {
+    method: 'GET',
+    token,
+  }).then((response) => {
+    const nested = response.data && !Array.isArray(response.data) ? response.data : undefined;
+    const summary = response.summary || nested?.summary || {};
+    const breakdown = summary.breakdown || {};
+    const source = Array.isArray(response.data)
+      ? response.data
+      : Array.isArray(nested?.data)
+        ? nested.data
+        : [];
+    const reviews = source.map((item, index) => {
+      const reply = item.merchantResponse?.replyText || item.merchantReply || item.reply;
+      return {
+        id: String(item._id || item.id || index),
+        rating: Math.max(0, Math.min(5, Number(item.rating ?? item.stars ?? 0) || 0)),
+        title: String(item.title || '').trim(),
+        comment: String(item.description || item.comment || item.review || item.message || item.text || item.feedback || '').trim(),
+        author: readReviewAuthor(item),
+        avatar: readReviewAvatar(item) || undefined,
+        createdAt: item.createdAt || item.created_at ? String(item.createdAt || item.created_at) : undefined,
+        verified: Boolean(item.isVerifiedPurchase || item.verified || item.isVerified || item.is_verified),
+        approvalStatus: item.approvalStatus ? String(item.approvalStatus) : undefined,
+        tags: Array.isArray(item.tags) ? item.tags.map((tag: unknown) => String(tag)).filter(Boolean) : [],
+        images: readReviewImages(item),
+        helpfulVotesCount: Number(item.helpfulVotesCount ?? item.helpful_votes_count ?? 0) || 0,
+        merchantReply: reply ? String(reply).trim() : undefined,
+      };
+    });
+    return {
+      summary: {
+        averageRating: Number(summary.averageRating) || 0,
+        totalCount: Number(summary.totalCount) || reviews.length,
+        verifiedCount: Number(summary.verifiedCount) || 0,
+        breakdown: {
+          1: Number(breakdown['1'] ?? breakdown[1] ?? 0) || 0,
+          2: Number(breakdown['2'] ?? breakdown[2] ?? 0) || 0,
+          3: Number(breakdown['3'] ?? breakdown[3] ?? 0) || 0,
+          4: Number(breakdown['4'] ?? breakdown[4] ?? 0) || 0,
+          5: Number(breakdown['5'] ?? breakdown[5] ?? 0) || 0,
+        },
+      } as OfferReviewSummary,
+      reviews,
+    };
+  });

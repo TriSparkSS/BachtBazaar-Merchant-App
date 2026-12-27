@@ -1,54 +1,36 @@
-import { ActivityIndicator, StyleSheet, Text, View, Image, TextInput, TouchableOpacity, ScrollView, InteractionManager, Platform } from 'react-native'
+import { ActivityIndicator, StyleSheet, Text, View, TextInput, TouchableOpacity } from 'react-native'
 import React, { useState } from 'react'
 import Feather from 'react-native-vector-icons/Feather';
-import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
-import { colors, screenWidth } from '../../../helpers/styles';
-import { useNavigation, useRoute, CommonActions } from '@react-navigation/native';
-import SuccessModal from '../../../components/SuccessModal';
-import { navigationRef } from '../../../navigation';
-import ScreenSafeArea from '../../../components/ScreenSafeArea';
-import { useSafeBottomPadding } from '../../../helpers/safeArea';
-
-/** Defer navigation until after Modal close / layout (avoids failed transitions). */
-const afterModalNavigate = (go: () => void) => {
-    InteractionManager.runAfterInteractions(() => {
-        requestAnimationFrame(() => {
-            setTimeout(go, Platform.OS === 'android' ? 80 : 0);
-        });
-    });
-};
-import CallIcon from '../../../assets/icons/call.svg';
-import DownArrowIcon from '../../../assets/icons/down-arrow.svg';
+import { colors } from '../../../helpers/styles';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import { ScreenBackButton } from '../../../components/ScreenHeader';
 import { formatPhoneForDisplay, loginWithPasswordRequest, requestLoginOtp } from '../../../services/authApi';
 import { useAppContext } from '../../../context/AppContext';
 import { appAlert } from '../../../services/dialogService';
 import { handleMerchantLoginSession } from '../../../helpers/authLoginNavigation';
+import { useSafeBottomPadding } from '../../../helpers/safeArea';
+import AuthScreenShell from './AuthScreenShell';
+import { AuthWelcome } from './AuthWelcome';
 
 const PasswordLoginView = () => {
     const navigation = useNavigation<any>();
     const route = useRoute<any>();
-    const { phoneNumber } = route.params || {};
-    const { setSession, clearSession } = useAppContext();
+    const { phoneNumber: routePhone } = route.params || {};
+    const { setSession } = useAppContext();
 
-    const phoneDisplay = phoneNumber || '••••• •••••';
-
+    const [phoneNumber, setPhoneNumber] = useState(String(routePhone || ''));
     const [password, setPassword] = useState('');
     const [showPassword, setShowPassword] = useState(false);
-    const [showSuccess, setShowSuccess] = useState(false);
     const [isLoggingIn, setIsLoggingIn] = useState(false);
-    const scrollBottomPadding = useSafeBottomPadding(40);
     const [isSendingForgotOtp, setIsSendingForgotOtp] = useState(false);
+    const scrollBottomPadding = useSafeBottomPadding(28);
 
-    // Requirement checks (Simulated)
-    const hasMinLength = password.length >= 8;
-    const hasUpperCase = /[A-Z]/.test(password);
-    const hasSymbol = /[!@#$%^&*(),.?":{}|<>]/.test(password);
+    const normalizedPhone = phoneNumber.replace(/\D/g, '').slice(-10);
 
     const handleLogin = async () => {
         try {
-            if (!phoneNumber) {
-                appAlert('Missing phone', 'Please go back and enter your phone number.');
+            if (normalizedPhone.length !== 10) {
+                appAlert('Invalid phone number', 'Please enter a valid 10-digit mobile number.');
                 return;
             }
 
@@ -58,12 +40,10 @@ const PasswordLoginView = () => {
             }
 
             setIsLoggingIn(true);
-            const response = await loginWithPasswordRequest(phoneNumber, password);
+            const response = await loginWithPasswordRequest(normalizedPhone, password);
             const sessionStatus = await setSession(response.token, response.merchant);
             await handleMerchantLoginSession({
                 sessionStatus,
-                clearSession,
-                onIncompleteSetup: () => setShowSuccess(true),
             });
         } catch (error: any) {
             appAlert('Login failed', error?.message || 'Unable to log in with password.');
@@ -74,21 +54,21 @@ const PasswordLoginView = () => {
 
     const handleForgotPassword = async () => {
         try {
-            if (!phoneNumber) {
-                appAlert('Missing phone', 'Please go back and enter your phone number.');
+            if (normalizedPhone.length !== 10) {
+                appAlert('Invalid phone number', 'Please enter a valid 10-digit mobile number.');
                 return;
             }
 
             setIsSendingForgotOtp(true);
-            const otpCheck = await requestLoginOtp(phoneNumber);
+            const otpCheck = await requestLoginOtp(normalizedPhone);
             if (!otpCheck.exists) {
                 appAlert('Account not found', 'This mobile number is not registered.');
                 return;
             }
 
             navigation.navigate('VerifyOTP', {
-                phoneNumber: formatPhoneForDisplay(phoneNumber),
-                rawPhoneNumber: phoneNumber,
+                phoneNumber: formatPhoneForDisplay(normalizedPhone),
+                rawPhoneNumber: normalizedPhone,
                 flow: 'forgot',
             });
         } catch (error: any) {
@@ -99,317 +79,224 @@ const PasswordLoginView = () => {
     };
 
     return (
-        <ScreenSafeArea style={styles.container} edges={['top']}>
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}>
-                {/* Back Button */}
-                <ScreenBackButton style={styles.backButton} />
+        <AuthScreenShell bottomPadding={scrollBottomPadding}>
+            <ScreenBackButton style={styles.backButton} />
+            <AuthWelcome />
 
-                {/* Logo & Brand Section */}
-                <View style={styles.brandContainer}>
-                    <Image
-                        source={require('../../../assets/logo.png')}
-                        style={styles.logo}
-                        resizeMode="contain"
-                    />
-                    <Text style={styles.brandName}>Bacht Bazaar</Text>
-                    <Text style={styles.tagline}>“Lets brings yours offers live today”</Text>
+            <Text style={styles.formTitle}>Login with password</Text>
+            <Text style={styles.formSubtitle}>Enter your registered credentials</Text>
+
+            <Text style={styles.label}>Mobile number</Text>
+            <View style={styles.inputWrapper}>
+                <View style={styles.countryPicker}>
+                    <Text style={styles.flag}>🇮🇳</Text>
+                    <Text style={styles.countryCode}>+91</Text>
+                    <Feather name="chevron-down" size={14} color="#64748B" />
                 </View>
+                <View style={styles.verticalDivider} />
+                <TextInput
+                    placeholder="Enter mobile number"
+                    placeholderTextColor="#94A3B8"
+                    style={styles.input}
+                    keyboardType="phone-pad"
+                    value={phoneNumber}
+                    onChangeText={setPhoneNumber}
+                    maxLength={14}
+                />
+            </View>
 
-                {/* Header Section */}
-                <View style={styles.header}>
-                    <Text style={styles.title}>Login to your Account</Text>
-                    <Text style={styles.subtitle}>Enter your phone number and password to log in</Text>
-                </View>
-
-                {/* Main Card */}
-                <View style={styles.card}>
-                    {/* Phone Number (Read-only or pre-filled) */}
-                    <Text style={styles.label}>Phone Number</Text>
-                    <View style={styles.inputWrapper}>
-                        <View style={styles.countryPicker}>
-                            <Text style={styles.flag}>🇮🇳</Text>
-                            <Text style={styles.countryCode}>+91</Text>
-                            <DownArrowIcon width={12} height={12} fill={colors.lighterGray} />
-                        </View>
-                        <View style={styles.verticalDivider} />
-                        <View style={styles.phoneInputContainer}>
-                            <CallIcon width={18} height={18} fill={colors.lighterGray} style={styles.phoneIcon} />
-                            <Text style={styles.staticPhoneText}>{phoneDisplay}</Text>
-                        </View>
-                    </View>
-
-                    {/* Password Field */}
-                    <Text style={styles.label}>Password</Text>
-                    <View style={styles.passwordInputContainer}>
-                        <TextInput
-                            placeholder="••••••••"
-                            placeholderTextColor={colors.lighterGray}
-                            style={styles.passwordInput}
-                            secureTextEntry={!showPassword}
-                            value={password}
-                            onChangeText={setPassword}
-                        />
-                        <TouchableOpacity onPress={() => setShowPassword(!showPassword)}>
-                            <Feather name={showPassword ? "eye" : "eye-off"} size={20} color={colors.lighterGray} />
-                        </TouchableOpacity>
-                    </View>
-
-                    {/* Requirement Checklist */}
-                    <View style={styles.requirementsContainer}>
-                        <View style={styles.requirementRow}>
-                            <MaterialIcons 
-                                name={hasMinLength ? "check-circle" : "radio-button-unchecked"} 
-                                size={18} 
-                                color={hasMinLength ? "#166534" : colors.lighterGray} 
-                            />
-                            <Text style={[styles.requirementText, hasMinLength && styles.reqValid]}>8+ characters</Text>
-                        </View>
-                        <View style={styles.requirementRow}>
-                            <MaterialIcons 
-                                name={hasUpperCase ? "check-circle" : "radio-button-unchecked"} 
-                                size={18} 
-                                color={hasUpperCase ? "#166534" : colors.lighterGray} 
-                            />
-                            <Text style={[styles.requirementText, hasUpperCase && styles.reqValid]}>1 uppercase letter</Text>
-                        </View>
-                        <View style={styles.requirementRow}>
-                            <MaterialIcons 
-                                name={hasSymbol ? "check-circle" : "radio-button-unchecked"} 
-                                size={18} 
-                                color={hasSymbol ? "#166534" : colors.lighterGray} 
-                            />
-                            <Text style={[styles.requirementText, hasSymbol && styles.reqValid]}>1 symbol (!@#$%)</Text>
-                        </View>
-                    </View>
-                </View>
-
-                {/* Login Button */}
-                <TouchableOpacity style={styles.primaryButton} onPress={handleLogin} disabled={isLoggingIn}>
-                    {isLoggingIn ? (
-                        <ActivityIndicator color={colors.white} />
-                    ) : (
-                        <Text style={styles.primaryButtonText}>Login</Text>
-                    )}
+            <View style={styles.passwordLabelRow}>
+                <Text style={styles.label}>Password</Text>
+                <TouchableOpacity onPress={handleForgotPassword} disabled={isSendingForgotOtp}>
+                    <Text style={styles.forgotText}>{isSendingForgotOtp ? 'Sending...' : 'Forgot password?'}</Text>
                 </TouchableOpacity>
-
-                <TouchableOpacity
-                    style={styles.forgotPasswordButton}
-                    onPress={handleForgotPassword}
-                    disabled={isSendingForgotOtp}
-                >
-                    <Text style={styles.forgotPasswordText}>
-                        {isSendingForgotOtp ? 'Sending OTP...' : 'Forgot Password?'}
-                    </Text>
+            </View>
+            <View style={styles.inputWrapper}>
+                <TextInput
+                    placeholder="Enter password"
+                    placeholderTextColor="#94A3B8"
+                    style={styles.input}
+                    secureTextEntry={!showPassword}
+                    value={password}
+                    onChangeText={setPassword}
+                />
+                <TouchableOpacity onPress={() => setShowPassword((value) => !value)}>
+                    <Text style={styles.showText}>{showPassword ? 'Hide' : 'Show'}</Text>
                 </TouchableOpacity>
-            </ScrollView>
+            </View>
 
-            {/* Success Modal */}
-            <SuccessModal
-                visible={showSuccess}
-                onClose={() => setShowSuccess(false)}
-                onCompleteProfile={() => {
-                    setShowSuccess(false);
-                    afterModalNavigate(() => {
-                        navigation.dispatch(
-                            CommonActions.reset({
-                                index: 0,
-                                routes: [{ name: 'MerchantOnBoarding' }],
-                            })
-                        );
-                    });
-                }}
-                onGoToDashboard={() => {
-                    setShowSuccess(false);
-                    afterModalNavigate(() => {
-                        if (!navigationRef.isReady()) return;
-                        navigationRef.dispatch(
-                            CommonActions.reset({
-                                index: 0,
-                                routes: [{ name: 'MainStack' }],
-                            })
-                        );
-                    });
-                }}
-            />
-        </ScreenSafeArea>
+            <TouchableOpacity style={styles.primaryButton} onPress={handleLogin} disabled={isLoggingIn}>
+                {isLoggingIn ? (
+                    <ActivityIndicator color={colors.white} />
+                ) : (
+                    <View style={styles.buttonRow}>
+                        <Text style={styles.primaryButtonText}>Continue to login</Text>
+                        <Feather name="arrow-right" size={18} color="#FFFFFF" />
+                    </View>
+                )}
+            </TouchableOpacity>
+
+            <Text style={styles.switchLine}>
+                <Text style={styles.switchLink} onPress={() => navigation.goBack()}>Or login with OTP</Text>
+            </Text>
+
+            <View style={styles.dividerRow}>
+                <View style={styles.divider} />
+                <Text style={styles.dividerText}>or continue with</Text>
+                <View style={styles.divider} />
+            </View>
+
+            <TouchableOpacity
+                style={styles.googleButton}
+                onPress={() => appAlert('Google sign-in', 'Google sign-in is not available yet. Continue with your mobile number.')}
+            >
+                <Text style={styles.googleMark}>G</Text>
+                <Text style={styles.googleText}>Google</Text>
+            </TouchableOpacity>
+        </AuthScreenShell>
     )
 }
 
 export default PasswordLoginView
 
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: '#F9FAFB',
-    },
-    scrollContent: {
-        alignItems: 'center',
-    },
     backButton: {
         alignSelf: 'flex-start',
-        marginLeft: 20,
-        marginTop: 10,
+        marginTop: 4,
+        marginBottom: 4,
     },
-    brandContainer: {
-        alignItems: 'center',
-        marginTop: 20,
-        marginBottom: 30,
-    },
-    logo: {
-        width: 80,
-        height: 80,
-        marginBottom: 10,
-    },
-    brandName: {
-        fontSize: 24,
-        fontWeight: 'bold',
-        color: colors.primary,
-    },
-    tagline: {
-        fontSize: 14,
-        color: colors.darkGray,
-        marginTop: 5,
-    },
-    header: {
-        alignItems: 'center',
-        marginBottom: 25,
-        paddingHorizontal: 20,
-    },
-    title: {
-        fontSize: 26,
+    formTitle: {
+        marginTop: 18,
+        fontSize: 18,
         fontWeight: '700',
-        color: colors.black,
-        marginBottom: 8,
-        textAlign: 'center',
+        color: '#0F172A',
     },
-    subtitle: {
-        fontSize: 16,
-        color: colors.lightGray,
-        textAlign: 'center',
-    },
-    card: {
-        width: screenWidth * 0.9,
-        backgroundColor: colors.white,
-        borderRadius: 24,
-        padding: 20,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 10 },
-        shadowOpacity: 0.1,
-        shadowRadius: 20,
-        elevation: 10,
-        marginBottom: 30,
+    formSubtitle: {
+        marginTop: 4,
+        marginBottom: 14,
+        fontSize: 13,
+        color: '#64748B',
     },
     label: {
-        fontSize: 14,
+        fontSize: 13,
         fontWeight: '600',
-        color: colors.darkGray,
+        color: '#334155',
         marginBottom: 8,
-        marginLeft: 4,
+    },
+    passwordLabelRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+    },
+    forgotText: {
+        fontSize: 13,
+        fontWeight: '600',
+        color: colors.primary,
+        marginBottom: 8,
     },
     inputWrapper: {
         flexDirection: 'row',
         alignItems: 'center',
+        backgroundColor: '#FFFFFF',
         borderWidth: 1,
-        borderColor: '#E5E7EB',
-        borderRadius: 12,
-        height: 56,
-        marginBottom: 20,
+        borderColor: '#E2E8F0',
+        borderRadius: 14,
+        height: 52,
+        marginBottom: 14,
         paddingHorizontal: 12,
     },
     countryPicker: {
         flexDirection: 'row',
         alignItems: 'center',
-        paddingRight: 8,
+        gap: 4,
     },
     flag: {
-        fontSize: 18,
-        marginRight: 6,
+        fontSize: 16,
     },
     countryCode: {
-        fontSize: 16,
-        fontWeight: '500',
-        color: colors.black,
-        marginRight: 4,
+        fontSize: 14,
+        fontWeight: '600',
+        color: '#0F172A',
     },
     verticalDivider: {
         width: 1,
-        height: '60%',
-        backgroundColor: '#E5E7EB',
-        marginHorizontal: 12,
+        height: 22,
+        backgroundColor: '#E2E8F0',
+        marginHorizontal: 10,
     },
-    phoneInputContainer: {
+    input: {
         flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
+        fontSize: 15,
+        color: '#0F172A',
+        padding: 0,
     },
-    phoneIcon: {
-        marginRight: 10,
-    },
-    staticPhoneText: {
-        fontSize: 16,
-        color: colors.black,
-    },
-    passwordInputContainer: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#E5E7EB',
-        borderRadius: 12,
-        height: 56,
-        paddingHorizontal: 16,
-        marginBottom: 20,
-    },
-    passwordInput: {
-        flex: 1,
-        fontSize: 18,
-        color: colors.black,
-        letterSpacing: 2,
-    },
-    requirementsContainer: {
-        marginTop: 10,
-    },
-    requirementRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#F3F4F6',
-        padding: 12,
-        borderRadius: 12,
-        marginBottom: 8,
-    },
-    requirementText: {
-        marginLeft: 10,
-        fontSize: 14,
-        color: colors.darkGray,
-        fontWeight: '500',
-    },
-    reqValid: {
-        color: colors.black,
+    showText: {
+        fontSize: 13,
         fontWeight: '700',
+        color: colors.primary,
     },
     primaryButton: {
         backgroundColor: colors.primary,
-        borderRadius: 30,
-        height: 56,
-        width: screenWidth * 0.9,
+        borderRadius: 14,
+        height: 52,
         justifyContent: 'center',
         alignItems: 'center',
-        shadowColor: '#2563EB',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.3,
-        shadowRadius: 8,
-        elevation: 6,
-        marginTop: 20,
+    },
+    buttonRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
     },
     primaryButtonText: {
-        fontSize: 18,
-        fontWeight: 'bold',
+        fontSize: 16,
+        fontWeight: '700',
         color: colors.white,
     },
-    forgotPasswordButton: {
-        marginTop: 12,
-    },
-    forgotPasswordText: {
+    switchLine: {
+        marginTop: 16,
+        textAlign: 'center',
         fontSize: 14,
-        fontWeight: '700',
+        color: '#475569',
+    },
+    switchLink: {
         color: colors.primary,
+        fontWeight: '700',
+    },
+    dividerRow: {
+        marginTop: 16,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+    },
+    divider: {
+        flex: 1,
+        height: 1,
+        backgroundColor: '#E2E8F0',
+    },
+    dividerText: {
+        fontSize: 12,
+        color: '#94A3B8',
+    },
+    googleButton: {
+        marginTop: 14,
+        height: 48,
+        borderRadius: 14,
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
+        backgroundColor: '#FFFFFF',
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+    },
+    googleMark: {
+        fontSize: 18,
+        fontWeight: '700',
+        color: '#4285F4',
+    },
+    googleText: {
+        fontSize: 15,
+        fontWeight: '600',
+        color: '#334155',
     },
 });

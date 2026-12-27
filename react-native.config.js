@@ -1,4 +1,5 @@
 module.exports = {
+  assets: ['./assets/fonts/'],
   project: {
     android: {
       sourceDir: './android',

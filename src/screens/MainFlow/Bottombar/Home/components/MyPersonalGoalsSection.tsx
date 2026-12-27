@@ -10,42 +10,52 @@ import {
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import Feather from 'react-native-vector-icons/Feather';
 import { colors } from '../../../../../helpers/styles';
-import { getGoalProgressPercent, getGoalVisuals } from '../../../../../helpers/goalUtils';
+import { getMilestoneActionLabel, getMilestoneProgressPercent } from '../../../../../helpers/milestoneUtils';
 import { appAlert } from '../../../../../services/dialogService';
-import { deleteMerchantGoalRequest, MerchantGoal } from '../../../../../services/goalApi';
+import { cancelUserMilestoneRequest, UserMilestone } from '../../../../../services/milestoneApi';
+// Personal goals stay in the project, but this home card no longer uses them.
+// import { getGoalProgressPercent, getGoalVisuals } from '../../../../../helpers/goalUtils';
+// import { deleteMerchantGoalRequest, MerchantGoal } from '../../../../../services/goalApi';
 
 type Props = {
-  goals: MerchantGoal[];
+  goals: UserMilestone[];
   isLoading?: boolean;
   authToken?: string | null;
   onRefresh?: () => void;
   onCreateGoalPress?: () => void;
+  onOpenGoal?: (goal: UserMilestone) => void;
   /** Renders below Active Offers with tighter top spacing */
   embedded?: boolean;
 };
 
 const HOME_PREVIEW_COUNT = 3;
 
+const isUserGoalDone = (goal: UserMilestone) => {
+  const status = String(goal.status || '').toUpperCase();
+  return status === 'COMPLETED' || status === 'CLAIMED';
+};
+
 const GoalRow = ({
   goal,
   onDelete,
+  onOpen,
   isDeleting,
 }: {
-  goal: MerchantGoal;
+  goal: UserMilestone;
   onDelete: () => void;
+  onOpen?: () => void;
   isDeleting: boolean;
 }) => {
-  const visuals = getGoalVisuals(goal);
-  const completed = goal.isCompleted;
-  const percent = getGoalProgressPercent(goal);
-  const progressLabel = `${goal.currentProgress ?? 0}/${goal.targetValue}`;
+  const completed = isUserGoalDone(goal);
+  const percent = getMilestoneProgressPercent(goal);
+  const progressLabel = `${goal.currentCount ?? 0}/${goal.targetCount}`;
 
   return (
-    <View style={styles.goalBlock}>
+    <TouchableOpacity style={styles.goalBlock} activeOpacity={0.9} onPress={onOpen}>
       <View style={styles.taskTopRow}>
         <View style={styles.taskLeft}>
           <MaterialCommunityIcons
-            name={visuals.icon as any}
+            name="account-star-outline"
             size={17}
             color={completed ? colors.lightGray : colors.primary}
           />
@@ -59,12 +69,13 @@ const GoalRow = ({
           ) : (
             <Text style={styles.taskAction}>{progressLabel}</Text>
           )}
+          {!completed ? (
           <TouchableOpacity
             style={styles.deleteBtn}
             onPress={onDelete}
             disabled={isDeleting}
             hitSlop={8}
-            accessibilityLabel="Delete goal"
+            accessibilityLabel="Cancel user goal"
           >
             {isDeleting ? (
               <ActivityIndicator size="small" color="#94A3B8" />
@@ -72,6 +83,7 @@ const GoalRow = ({
               <MaterialCommunityIcons name="trash-can-outline" size={17} color="#94A3B8" />
             )}
           </TouchableOpacity>
+          ) : null}
         </View>
       </View>
       <View style={styles.goalProgressTrack}>
@@ -80,13 +92,17 @@ const GoalRow = ({
             styles.goalProgressFill,
             {
               width: `${Math.min(percent, 100)}%`,
-              backgroundColor: completed ? '#10B981' : visuals.color,
+              backgroundColor: completed ? '#10B981' : colors.primary,
             },
           ]}
         />
       </View>
-      <Text style={styles.goalProgressMeta}>{percent}% · {progressLabel}</Text>
-    </View>
+      <Text style={styles.goalProgressMeta}>
+        {percent}% · {progressLabel}
+        {goal.user?.name ? ` · ${goal.user.name}` : ''}
+        {` · ${getMilestoneActionLabel(goal.actionType)}`}
+      </Text>
+    </TouchableOpacity>
   );
 };
 
@@ -96,14 +112,15 @@ const MyPersonalGoalsSection = ({
   authToken,
   onRefresh,
   onCreateGoalPress,
+  onOpenGoal,
   embedded = false,
 }: Props) => {
   const [showAll, setShowAll] = useState(false);
   const [deletingGoalId, setDeletingGoalId] = useState<string | null>(null);
 
   const sortedGoals = useMemo(() => {
-    const active = goals.filter((goal) => !goal.isCompleted);
-    const done = goals.filter((goal) => goal.isCompleted);
+    const active = goals.filter((goal) => !isUserGoalDone(goal));
+    const done = goals.filter((goal) => isUserGoalDone(goal));
     return [...active, ...done];
   }, [goals]);
 
@@ -112,30 +129,30 @@ const MyPersonalGoalsSection = ({
     [showAll, sortedGoals],
   );
 
-  const completedCount = useMemo(() => goals.filter((goal) => goal.isCompleted).length, [goals]);
+  const completedCount = useMemo(() => goals.filter((goal) => isUserGoalDone(goal)).length, [goals]);
   const overallPercent = useMemo(() => {
     if (!goals.length) return 0;
     const avgProgress =
-      goals.reduce((sum, goal) => sum + getGoalProgressPercent(goal), 0) / goals.length;
+      goals.reduce((sum, goal) => sum + getMilestoneProgressPercent(goal), 0) / goals.length;
     return Math.round(avgProgress);
   }, [goals]);
 
   const canViewAll = sortedGoals.length > HOME_PREVIEW_COUNT;
 
   const confirmDelete = (goalId: string, title: string) => {
-    appAlert('Delete goal?', `Remove "${title}" from your personal goals?`, [
-      { text: 'Cancel', style: 'cancel' },
+    appAlert('Cancel user goal?', `Cancel "${title}" for this customer?`, [
+      { text: 'Keep', style: 'cancel' },
       {
-        text: 'Delete',
+        text: 'Cancel goal',
         style: 'destructive',
         onPress: async () => {
           if (!authToken) return;
           try {
             setDeletingGoalId(goalId);
-            await deleteMerchantGoalRequest(authToken, goalId);
+            await cancelUserMilestoneRequest(authToken, goalId);
             onRefresh?.();
           } catch (error: any) {
-            appAlert('Delete failed', error?.message || 'Unable to delete this goal.');
+            appAlert('Cancel failed', error?.message || 'Unable to cancel this user goal.');
           } finally {
             setDeletingGoalId(null);
           }
@@ -143,13 +160,15 @@ const MyPersonalGoalsSection = ({
       },
     ]);
   };
+  // Personal goal delete is not shown on Home:
+  // await deleteMerchantGoalRequest(authToken, goalId);
 
   return (
     <View style={[styles.container, embedded && styles.containerEmbedded]}>
       <View style={styles.sectionHeader}>
         <View style={styles.sectionTitleRow}>
           <MaterialCommunityIcons name="bullseye-arrow" size={16} color={colors.primary} />
-          <Text style={styles.sectionTitle}>My Personal Goals</Text>
+          <Text style={styles.sectionTitle}>User Goals</Text>
         </View>
         <TouchableOpacity style={styles.newLink} activeOpacity={0.85} onPress={onCreateGoalPress}>
           <MaterialCommunityIcons name="plus" size={14} color="#3B82F6" />
@@ -168,9 +187,9 @@ const MyPersonalGoalsSection = ({
         <TouchableOpacity style={styles.tasksCard} activeOpacity={0.9} onPress={onCreateGoalPress}>
           <View style={styles.emptyRow}>
             <MaterialCommunityIcons name="flag-checkered" size={20} color={colors.primary} />
-            <Text style={styles.emptyLabel}>No personal goals yet</Text>
+            <Text style={styles.emptyLabel}>No user goals yet</Text>
           </View>
-          <Text style={styles.emptyHint}>Tap to create your first growth target</Text>
+          <Text style={styles.emptyHint}>Tap to add a goal for a customer</Text>
         </TouchableOpacity>
       ) : (
         <View style={styles.tasksCard}>
@@ -179,6 +198,7 @@ const MyPersonalGoalsSection = ({
               key={goal._id}
               goal={goal}
               isDeleting={deletingGoalId === goal._id}
+              onOpen={() => onOpenGoal?.(goal)}
               onDelete={() => confirmDelete(goal._id, goal.title)}
             />
           ))}

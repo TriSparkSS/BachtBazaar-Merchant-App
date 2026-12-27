@@ -255,7 +255,7 @@ const ProgressRewards = ({
             <MaterialCommunityIcons name="gift-outline" size={28} color="#94A3B8" />
             <Text style={styles.emptyTitle}>No admin quests yet</Text>
             <Text style={styles.emptySub}>
-              Platform reward quests from Bachat Bazaar will show up here when available.
+              Platform reward quests from NearEt will show up here when available.
             </Text>
           </View>
         )}

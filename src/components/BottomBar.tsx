@@ -15,7 +15,7 @@ interface BottomBarProps {
 }
 
 const TAB_WIDTH = Dimensions.get('window').width / 5;
-const SPOTLIGHT_HEIGHT = 58;
+const SPOTLIGHT_HEIGHT = 52;
 const INDICATOR_WIDTH = TAB_WIDTH * 0.8;
 const TOP_INSET = (TAB_WIDTH - INDICATOR_WIDTH) / 2;
 
@@ -60,11 +60,11 @@ const BottomBar: React.FC<BottomBarProps> = ({ activeTab = 'Home', onTabPress })
   const bottomPadding = Math.max(insets.bottom, Platform.OS === 'android' ? 8 : 4);
 
   const tabs = [
-    { name: 'Home', icon: 'home-outline', activeIcon: 'home', route: 'HomeScreen', stack: 'bottom' },
-    { name: 'Offers', icon: 'tag-outline', activeIcon: 'tag', route: 'BannerScreen', stack: 'bottom' },
-    { name: 'Calendar', icon: 'calendar-blank-outline', activeIcon: 'calendar-blank', route: 'CalendarOverviewScreen' },
-    { name: 'Insights', icon: 'chart-bar', activeIcon: 'chart-bar', route: 'InsightsScreen', stack: 'bottom' },
-    { name: 'Profile', icon: 'account-outline', activeIcon: 'account', route: 'ProfileScreen', stack: 'bottom' },
+    { name: 'Home', icon: 'home-variant-outline', activeIcon: 'home-variant', route: 'HomeScreen', stack: 'bottom' },
+    { name: 'Offers', icon: 'ticket-percent-outline', activeIcon: 'ticket-percent', route: 'BannerScreen', stack: 'bottom' },
+    { name: 'Calendar', icon: 'calendar-month-outline', activeIcon: 'calendar-month', route: 'CalendarOverviewScreen' },
+    { name: 'Insights', icon: 'chart-donut', activeIcon: 'chart-donut', route: 'InsightsScreen', stack: 'bottom' },
+    { name: 'Profile', icon: 'account-circle-outline', activeIcon: 'account-circle', route: 'ProfileScreen', stack: 'bottom' },
   ];
 
   const activeIndex = useMemo(
@@ -91,12 +91,20 @@ const BottomBar: React.FC<BottomBarProps> = ({ activeTab = 'Home', onTabPress })
 
     const bottomTabRoute = BOTTOM_TAB_ROUTE_MAP[tab.name];
     if (bottomTabContext && bottomTabRoute) {
-      bottomTabContext.setActiveTab(bottomTabRoute);
+      if (tab.name === 'Home' || tab.name === 'Profile' || accountAccess.isActive) {
+        bottomTabContext.setActiveTab(bottomTabRoute);
+        return;
+      }
+      runIfAccountActive(accountAccess, () => bottomTabContext.setActiveTab(bottomTabRoute));
       return;
     }
 
     if (tab.route) {
-      runIfAccountActive(accountAccess.isActive, () => navigation.navigate(tab.route));
+      if (tab.name === 'Home' || tab.name === 'Profile' || accountAccess.isActive) {
+        navigation.navigate(tab.route);
+        return;
+      }
+      runIfAccountActive(accountAccess, () => navigation.navigate(tab.route));
     }
   };
 
@@ -144,8 +152,8 @@ const BottomBar: React.FC<BottomBarProps> = ({ activeTab = 'Home', onTabPress })
           >
             <MaterialCommunityIcons
               name={(isActive ? tab.activeIcon : tab.icon) as any}
-              size={26}
-              color={isActive ? colors.primary : '#94A3B8'}
+              size={22}
+              color={isActive ? colors.primary : '#64748B'}
             />
             <Text style={[styles.tabLabel, isActive && styles.activeTabLabel]}>{tab.name}</Text>
           </TouchableOpacity>
@@ -178,9 +186,9 @@ const styles = StyleSheet.create({
   },
   tab: {
     alignItems: 'center',
-    justifyContent: 'flex-start',
-    gap: 4,
-    paddingTop: 12,
+    justifyContent: 'center',
+    gap: 2,
+    paddingTop: 6,
     flex: 1,
     minHeight: SPOTLIGHT_HEIGHT,
     position: 'relative',

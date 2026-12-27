@@ -347,7 +347,7 @@ const CustomizeOfferQrScreen = () => {
         setIsSaving(true);
         const uri = await previewRef.current.capture();
         const safeTitle = (offer?.title || 'offer').replace(/[^\w\-]+/g, '_').slice(0, 24);
-        await saveImageToGallery(uri, `bachatbazaar_offer_qr_${safeTitle}_${Date.now()}.png`);
+        await saveImageToGallery(uri, `nearet_offer_qr_${safeTitle}_${Date.now()}.png`);
         appAlert('Saved to gallery', 'Your customized offer QR has been saved.');
         return;
       } catch (error: any) {
@@ -362,7 +362,7 @@ const CustomizeOfferQrScreen = () => {
       try {
         setIsSaving(true);
         const safeTitle = (offer?.title || 'offer').replace(/[^\w\-]+/g, '_').slice(0, 24);
-        await saveImageToGallery(editedBannerUri, `bachatbazaar_offer_qr_${safeTitle}_${Date.now()}.png`);
+        await saveImageToGallery(editedBannerUri, `nearet_offer_qr_${safeTitle}_${Date.now()}.png`);
         appAlert('Saved to gallery', 'Your customized offer QR has been saved.');
       } catch (error: any) {
         appAlert('Download failed', error?.message || 'Unable to save customized QR right now.');
@@ -439,7 +439,7 @@ const CustomizeOfferQrScreen = () => {
               <Text style={styles.sectionSubtitle}>
                 {templates.length > 0
                   ? `${templates.length} ready-made designs · portrait & landscape`
-                  : 'Professional designs from BachatBazaar'}
+                  : 'Professional designs from NearEt'}
               </Text>
             </View>
           </View>

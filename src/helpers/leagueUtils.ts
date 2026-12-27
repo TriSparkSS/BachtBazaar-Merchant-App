@@ -1,6 +1,6 @@
 import { LeagueTask, LeagueTier, MerchantLeagueDashboard } from '../services/leagueApi';
 
-const API_HOST = 'https://bachatbazaar.tech';
+import { API_HOST } from '../config/env';
 
 export const resolveLeagueBadgeUri = (badgeIcon?: string): string | null => {
   if (!badgeIcon) return null;

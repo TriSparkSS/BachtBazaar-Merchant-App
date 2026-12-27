@@ -30,6 +30,12 @@ export const AuthStack = () => {
             <AuthStackNav.Screen component={screens.BusinessAddress} name='BusinessAddress' />
             <AuthStackNav.Screen component={screens.StoreFrontPhoto} name='StoreFrontPhoto' />
             <AuthStackNav.Screen component={screens.LegalDocumentScreen} name='LegalDocumentScreen' />
+            <AuthStackNav.Screen component={screens.HelpCenterScreen} name='HelpCenterScreen' />
+            <AuthStackNav.Screen component={screens.RequestCallSupportScreen} name='RequestCallSupportScreen' />
+            <AuthStackNav.Screen component={screens.HelpFaqScreen} name='HelpFaqScreen' />
+            <AuthStackNav.Screen component={screens.HelpVideoTutorialsScreen} name='HelpVideoTutorialsScreen' />
+            <AuthStackNav.Screen component={screens.HelpArticlesListScreen} name='HelpArticlesListScreen' />
+            <AuthStackNav.Screen component={screens.HelpArticleDetailScreen} name='HelpArticleDetailScreen' />
         </AuthStackNav.Navigator>
     )
 };

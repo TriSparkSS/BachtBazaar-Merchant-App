@@ -110,7 +110,7 @@ const NotificationSettingsScreen = () => {
           <View style={styles.infoCard}>
             <MaterialCommunityIcons name="information-outline" size={18} color="#64748B" />
             <Text style={styles.infoText}>
-              When notifications are enabled, your device token is saved securely so Bachat Bazaar can send you
+              When notifications are enabled, your device token is saved securely so NearEt Merchant can send you
               merchant updates.
             </Text>
           </View>

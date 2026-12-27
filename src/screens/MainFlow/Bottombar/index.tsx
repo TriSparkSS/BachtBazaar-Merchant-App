@@ -2,7 +2,7 @@ import HomeScreen from './Home';
 import InsightsScreen from './Insights';
 import UserMilestoneDetailScreen from './Home/UserMilestoneDetailScreen';
 import MerchantNotificationsScreen from './Home/MerchantNotificationsScreen';
-import { AddOfferScreen, AddProductScreen, AddCatalogServiceScreen, AddServiceScreen, BannerDetailScreen, BannerScreen, BulkOffersScreen, CalendarOverviewScreen, CreateBannerScreen, CreateCalendarOfferScreen, CreateMerchantGoalScreen, CreateUserMilestoneScreen, CustomizeOfferQrScreen, CustomerJournalDetailScreen, CustomerJournalFormScreen, CustomerJournalListScreen, OfferCatalogPickerScreen, OfferClaimedUsersScreen, OfferQrScanScreen, OfferTemplateEditorScreen, ProductDetailScreen, ProductListScreen, RepublishExpiredOfferScreen, SelectMilestoneUserScreen, ServiceDetailScreen, ServiceListScreen, UserMilestonesScreen } from './Home';
+import { AddOfferScreen, AddProductScreen, AddCatalogServiceScreen, AddServiceScreen, BannerDetailScreen, BannerScreen, BulkOffersScreen, CalendarOverviewScreen, ComboOffersScreen, CreateBannerScreen, CreateCalendarOfferScreen, CreateComboOfferScreen, CreateFirstOfferScreen, CreateMerchantGoalScreen, CreateUserMilestoneScreen, CustomizeOfferQrScreen, CustomerJournalDetailScreen, CustomerJournalFormScreen, CustomerJournalListScreen, OfferCameraScreen, OfferCatalogPickerScreen, OfferClaimedUsersScreen, OfferQrScanScreen, OfferTemplateEditorScreen, ProductDetailScreen, ProductListScreen, RepublishExpiredOfferScreen, SelectMilestoneUserScreen, ServiceDetailScreen, ServiceListScreen, UserMilestonesScreen } from './Home';
 import ProfileScreen from './Profile';
 import UserRequestsListScreen from './Profile/UserRequestsListScreen';
 import SubmitUserRequestOfferScreen from './Profile/SubmitUserRequestOfferScreen';
@@ -39,7 +39,11 @@ export default {
 	HomeScreen,
 	InsightsScreen,
 	AddOfferScreen,
+	OfferCameraScreen,
 	CreateCalendarOfferScreen,
+	CreateComboOfferScreen,
+	CreateFirstOfferScreen,
+	ComboOffersScreen,
 	CreateBannerScreen,
 	OfferTemplateEditorScreen,
 	OfferCatalogPickerScreen,

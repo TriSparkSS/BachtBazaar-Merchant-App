@@ -56,7 +56,7 @@ const BrandedQrPreview = ({
       {designConfig.headerBar ? (
         <View style={[styles.headerBar, { backgroundColor: designConfig.headerColor || colors.primary }]}>
           <MaterialCommunityIcons name="storefront-outline" size={16} color="#FFFFFF" />
-          <Text style={styles.headerBarText}>{badgeLabel || 'BachatBazaar'}</Text>
+          <Text style={styles.headerBarText}>{badgeLabel || 'NearEt'}</Text>
         </View>
       ) : badgeLabel ? (
         <View style={[styles.previewBadge, isDarkCard && styles.previewBadgeDark]}>
@@ -94,7 +94,7 @@ const BrandedQrPreview = ({
       {designStyle === 'marble' ? (
         <View style={styles.marbleFooter}>
           <Image source={APP_LOGO} style={styles.footerLogo} resizeMode="contain" />
-          <Text style={styles.marbleFooterText}>Powered by BachatBazaar</Text>
+          <Text style={styles.marbleFooterText}>Powered by NearEt</Text>
         </View>
       ) : null}
     </View>

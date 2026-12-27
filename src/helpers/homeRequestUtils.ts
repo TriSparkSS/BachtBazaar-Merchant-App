@@ -58,19 +58,28 @@ export const mapUserRequestToHomeRequest = (request: UserRequestRecord): HomeInc
 export const buildHomeIncomingRequests = (
   deliveryOrders: DeliveryOrder[],
   userRequests: UserRequestRecord[],
-  dismissed: { delivery: string[]; userRequest: string[] },
+  navbar: {
+    delivery: { entityId: string | null; isClosed: boolean };
+    bestPriceRequest: { entityId: string | null; isClosed: boolean };
+  },
 ): HomeIncomingRequest[] => {
-  const deliveryItems = deliveryOrders
-    .filter(isPendingDeliveryOrder)
-    .filter((order) => !dismissed.delivery.includes(order._id))
-    .map(mapDeliveryOrderToHomeRequest);
+  const items: HomeIncomingRequest[] = [];
 
-  const userItems = userRequests
-    .filter(isActiveUserRequest)
-    .filter((request) => !dismissed.userRequest.includes(request._id))
-    .map(mapUserRequestToHomeRequest);
+  if (navbar.delivery.entityId && !navbar.delivery.isClosed) {
+    const order = deliveryOrders.find((entry) => entry._id === navbar.delivery.entityId);
+    if (order && isPendingDeliveryOrder(order)) {
+      items.push(mapDeliveryOrderToHomeRequest(order));
+    }
+  }
 
-  return [...deliveryItems, ...userItems].sort((a, b) => {
+  if (navbar.bestPriceRequest.entityId && !navbar.bestPriceRequest.isClosed) {
+    const request = userRequests.find((entry) => entry._id === navbar.bestPriceRequest.entityId);
+    if (request && isActiveUserRequest(request)) {
+      items.push(mapUserRequestToHomeRequest(request));
+    }
+  }
+
+  return items.sort((a, b) => {
     const aTime = new Date(a.createdAt || 0).getTime();
     const bTime = new Date(b.createdAt || 0).getTime();
     return bTime - aTime;

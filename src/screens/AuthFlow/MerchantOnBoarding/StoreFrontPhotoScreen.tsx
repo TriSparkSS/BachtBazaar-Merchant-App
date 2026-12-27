@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { pickCompressedImage } from '../../../helpers/imageCompression';
 import ScreenSafeArea from '../../../components/ScreenSafeArea';
 import ScreenHeader from '../../../components/ScreenHeader';
@@ -37,6 +37,7 @@ const SAMPLE_LABELS = ['Royal Cafe', 'Shreeji Emporium', 'Daily Mart', 'Style Bo
 
 const StoreFrontPhotoScreen = () => {
   const navigation = useNavigation<any>();
+  const route = useRoute<any>();
   const { shopDraft, saveStoreBrandingDraft, storeBrandingDraft, refreshMerchantProfile, authToken } =
     useAppContext();
   const [photo, setPhoto] = useState<any>(storeBrandingDraft.storeFrontImage);
@@ -54,42 +55,75 @@ const StoreFrontPhotoScreen = () => {
     }, [authToken, refreshMerchantProfile, storeBrandingDraft.storeFrontImage?.uri, storeBrandingDraft.storeFrontUrl]),
   );
 
-  const capturePhoto = async () => {
-    try {
-      setIsCapturing(true);
-      const shopCoords = resolveStoreCoordinates(shopDraft);
-      if (!shopCoords) {
-        appAlert('Set shop location first', 'Pin your business address on the map, then capture the shop photo from that spot.');
-        navigation.navigate('MapPicker');
-        return;
-      }
+  const confirmShopDistance = async () => {
+    const shopCoords = resolveStoreCoordinates(shopDraft);
+    if (!shopCoords) {
+      appAlert(
+        'Set shop location first',
+        'Pin your business address on the map, then add the shop photo from that spot.',
+      );
+      navigation.navigate('MapPicker');
+      return null;
+    }
 
+    try {
       const hasPermission = await requestLocationPermission();
       if (!hasPermission) {
-        appAlert('Location required', 'Please allow location access so we can confirm you are at the shop.');
-        return;
+        return { shopCoords, distanceMeters: null as number | null, coords: null };
       }
-
       const coords = await getCurrentPosition();
       const distanceMeters = Math.round(distanceMetersBetween(shopCoords, coords));
       if (distanceMeters > PREMISE_PHOTO_MAX_DISTANCE_METERS) {
         const message = `You are about ${distanceMeters} m away from the pinned shop. Stand within 100 m of your store and try again.`;
         setPhotoError(message);
         appAlert('Too far from shop', message);
+        return null;
+      }
+      return { shopCoords, distanceMeters, coords };
+    } catch {
+      return { shopCoords, distanceMeters: null as number | null, coords: null };
+    }
+  };
+
+  const savePickedPhoto = async (normalized: { uri?: string; type?: string; name?: string } | null, distanceMeters: number | null, coords: { latitude: number; longitude: number } | null) => {
+    if (!normalized?.uri) {
+      return;
+    }
+    const slimPhoto = {
+      uri: normalized.uri,
+      type: normalized.type || 'image/jpeg',
+      name: normalized.name || `store-front-${Date.now()}.jpg`,
+    };
+    setPhoto(slimPhoto);
+    setPhotoError('');
+    if (distanceMeters != null && coords) {
+      setCoordsText(
+        `${distanceMeters} m from pinned shop · ${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}`,
+      );
+    } else {
+      setCoordsText('Photo saved. Location check was skipped because GPS was unavailable.');
+    }
+    await saveStoreBrandingDraft({ storeFrontImage: slimPhoto });
+  };
+
+  const capturePhoto = async () => {
+    try {
+      setIsCapturing(true);
+      const location = await confirmShopDistance();
+      if (!location) {
         return;
       }
-
-      const normalized = await pickCompressedImage('camera', `store-front-${Date.now()}.jpg`);
+      const normalized = await pickCompressedImage('camera', `store-front-${Date.now()}.jpg`, {
+        allowGalleryFallback: false,
+      });
       if (!normalized?.uri) {
+        appAlert('Camera required', 'Premise photo must be taken with the camera at the shop. Gallery photos are not allowed.');
         return;
       }
-
-      setPhoto(normalized);
-      setPhotoError('');
-      setCoordsText(`${distanceMeters} m from pinned shop · ${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}`);
-      await saveStoreBrandingDraft({ storeFrontImage: normalized });
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      await savePickedPhoto(normalized, location.distanceMeters, location.coords);
     } catch (error: any) {
-      appAlert('Capture failed', error?.message || 'Unable to capture shop photo right now.');
+      appAlert('Capture failed', error?.message || 'Unable to capture shop photo. Please try the camera again.');
     } finally {
       setIsCapturing(false);
     }
@@ -105,7 +139,7 @@ const StoreFrontPhotoScreen = () => {
     try {
       setIsSaving(true);
       await saveStoreBrandingDraft({ storeFrontImage: photo, storeFrontUploaded: false });
-      navigation.navigate('FinalizingDetails');
+      navigation.navigate('FinalizingDetails', route.params);
     } finally {
       setIsSaving(false);
     }
@@ -126,7 +160,7 @@ const StoreFrontPhotoScreen = () => {
           <TouchableOpacity
             style={styles.continueBtn}
             activeOpacity={0.9}
-            onPress={() => navigation.navigate('FinalizingDetails')}
+            onPress={() => navigation.navigate('FinalizingDetails', route.params)}
           >
             <Text style={styles.continueBtnText}>Continue to branding</Text>
           </TouchableOpacity>
@@ -171,7 +205,8 @@ const StoreFrontPhotoScreen = () => {
           ) : (
             <>
               <MaterialCommunityIcons name="camera-outline" size={42} color={colors.primary} />
-              <Text style={styles.captureText}>Capture Business Premise Front Photo</Text>
+              <Text style={styles.captureText}>Capture business premise front photo</Text>
+              <Text style={styles.captureHint}>Camera only — gallery photos are not allowed</Text>
             </>
           )}
           {isCapturing ? <ActivityIndicator style={styles.captureLoader} color={colors.primary} /> : null}
@@ -201,7 +236,7 @@ const StoreFrontPhotoScreen = () => {
           <TouchableOpacity
             style={[styles.continueBtn, styles.secondaryContinueBtn]}
             activeOpacity={0.9}
-            onPress={() => navigation.navigate('FinalizingDetails')}
+            onPress={() => navigation.navigate('FinalizingDetails', route.params)}
           >
             <Text style={styles.secondaryContinueBtnText}>Keep existing photo</Text>
           </TouchableOpacity>
@@ -253,6 +288,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   captureText: { marginTop: 10, fontSize: 15, fontWeight: '700', color: colors.primary, textAlign: 'center' },
+  captureHint: { marginTop: 4, fontSize: 12, fontWeight: '600', color: '#64748B', textAlign: 'center' },
   previewImage: { width: '100%', height: 220, borderRadius: 12 },
   captureLoader: { position: 'absolute' },
   coordsPill: {

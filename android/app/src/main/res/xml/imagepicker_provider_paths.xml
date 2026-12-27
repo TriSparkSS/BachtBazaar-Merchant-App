@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="imagepicker_cache" path="." />
+    <external-cache-path name="imagepicker_ext_cache" path="." />
+    <files-path name="imagepicker_files" path="." />
+    <external-path name="imagepicker_external" path="." />
+    <external-files-path name="imagepicker_ext_files" path="." />
+</paths>

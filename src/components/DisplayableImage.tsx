@@ -22,6 +22,7 @@ type Props = {
   onDimensions?: (width: number, height: number) => void;
   fallbackSource?: ImageSourcePropType;
   fallbackCaption?: string;
+  onError?: () => void;
 };
 
 const isLocalUri = (value: string) => /^(file:|content:)/i.test(value);
@@ -34,6 +35,7 @@ const DisplayableImage = ({
   onDimensions,
   fallbackSource,
   fallbackCaption,
+  onError,
 }: Props) => {
   const [displayUri, setDisplayUri] = useState('');
   const [isLoading, setIsLoading] = useState(Boolean(uri));
@@ -136,6 +138,10 @@ const DisplayableImage = ({
         if (fallback && fallback !== displayUri) {
           setDisplayUri(fallback);
           setHasError(false);
+          return;
+        }
+        if (onError) {
+          onError();
           return;
         }
         setHasError(true);

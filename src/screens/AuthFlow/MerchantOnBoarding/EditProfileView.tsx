@@ -17,10 +17,13 @@ import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityI
 import Feather from 'react-native-vector-icons/Feather';
 import { colors, fonts, screenWidth } from '../../../helpers/styles';
 import ScreenHeader from '../../../components/ScreenHeader';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import { pickCompressedImage } from '../../../helpers/imageCompression';
 import { useAppContext } from '../../../context/AppContext';
-import { updateMerchantProfileRequest } from '../../../services/merchantApi';
+import { submitMerchantEditRequest, updateMerchantProfileRequest } from '../../../services/merchantApi';
+import { editRequestStatusMessage } from '../../../helpers/editRequest';
+import { EDIT_WIZARD_PARAMS, isEditWizardRoute, setWizardPersonalDraft } from '../../../helpers/editWizard';
+import EditWizardProgress from '../../../components/EditWizardProgress';
 import { appAlert } from '../../../services/dialogService';
 import { toAbsoluteMediaUrl } from '../../../helpers/mediaUrl';
 import { resolveProfileImageUri } from '../../../helpers/profileDocumentUtils';
@@ -106,7 +109,20 @@ const InputCard = ({
 
 const EditProfileView = () => {
     const navigation = useNavigation<any>();
-    const { authToken, merchant, merchantProfileSnapshot, updateMerchant } = useAppContext();
+    const route = useRoute<any>();
+    const {
+        authToken,
+        merchant,
+        merchantProfileSnapshot,
+        updateMerchant,
+        accountAccess,
+        isSetupComplete,
+        refreshMerchantProfile,
+    } = useAppContext();
+    const isEditMode = route.params?.mode === 'edit';
+    const isWizard = isEditWizardRoute(route);
+    const needsEditRequest = isSetupComplete && !accountAccess.canEditProfile;
+    const [isRequestingEdit, setIsRequestingEdit] = useState(false);
 
     // State for fields
     const [fullName, setFullName] = useState(merchant?.name || '');
@@ -169,9 +185,43 @@ const EditProfileView = () => {
         }
     };
 
+    const handleRequestEdit = async () => {
+        if (!authToken) {
+            appAlert('Session expired', 'Please log in again.');
+            return;
+        }
+        try {
+            setIsRequestingEdit(true);
+            await submitMerchantEditRequest(authToken);
+            if (merchant) {
+                await updateMerchant({
+                    ...merchant,
+                    editRequestStatus: 'pending',
+                    editRequest: { ...(merchant.editRequest || {}), status: 'pending' },
+                });
+            }
+            await refreshMerchantProfile();
+            appAlert(
+                'Edit request sent',
+                'Your request is waiting for admin review. After it is allowed, you can edit personal details, store details, and documents.',
+            );
+        } catch (error: any) {
+            appAlert('Request failed', error?.message || 'Unable to send edit request right now.');
+        } finally {
+            setIsRequestingEdit(false);
+        }
+    };
+
     const handleSaveChanges = async () => {
         if (!authToken) {
             appAlert('Session expired', 'Please log in again.');
+            return;
+        }
+        if (needsEditRequest) {
+            appAlert(
+                'Editing locked',
+                editRequestStatusMessage({ status: accountAccess.editRequestStatus }),
+            );
             return;
         }
 
@@ -194,6 +244,29 @@ const EditProfileView = () => {
         }
         setFieldErrors({});
 
+        if (isWizard) {
+            setWizardPersonalDraft({
+                name: fullName.trim(),
+                gender,
+                city: city.trim(),
+                phone: normalizedPhone,
+                email: email.trim(),
+                profileImage: newProfileImage,
+            });
+            if (merchant) {
+                await updateMerchant({
+                    ...merchant,
+                    name: fullName.trim(),
+                    gender: gender.toLowerCase(),
+                    city: city.trim(),
+                    phone: normalizedPhone,
+                    email: email.trim(),
+                });
+            }
+            navigation.navigate('ShopDetails', EDIT_WIZARD_PARAMS);
+            return;
+        }
+
         try {
             setIsSaving(true);
             const response = await updateMerchantProfileRequest({
@@ -206,7 +279,19 @@ const EditProfileView = () => {
                 profileImage: newProfileImage,
             });
             await updateMerchant(response.merchant);
-            navigation.navigate('BusinessDocumentation');
+            if (isSetupComplete || isEditMode) {
+                appAlert(
+                    'Profile updated',
+                    accountAccess.canEditProfile
+                        ? 'Your profile is inactive while you edit. Features work again after admin verifies your changes.'
+                        : 'Profile saved.',
+                );
+                if (navigation.canGoBack()) {
+                    navigation.goBack();
+                }
+                return;
+            }
+            navigation.navigate('ShopDetails');
         } catch (error: any) {
             appAlert('Profile update failed', error?.message || 'Unable to update profile right now.');
         } finally {
@@ -223,10 +308,10 @@ const EditProfileView = () => {
 
     return (
         <ScreenSafeArea style={styles.container} edges={['top']}>
-            {/* Header */}
-            <ScreenHeader title="Edit Profile" />
+            <ScreenHeader title={isWizard ? 'Your details' : 'Edit Profile'} />
 
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}>
+                {isWizard ? <EditWizardProgress step={1} /> : null}
                 {/* Profile Image Section */}
                 <View style={styles.avatarSection}>
                     <View style={styles.avatarWrapper}>
@@ -237,12 +322,42 @@ const EditProfileView = () => {
                                 <MaterialCommunityIcons name="account-circle-outline" size={72} color="#CBD5E1" />
                             </View>
                         )}
-                        <TouchableOpacity style={styles.editBadge} onPress={pickProfileImage}>
+                        <TouchableOpacity
+                            style={styles.editBadge}
+                            onPress={pickProfileImage}
+                            disabled={needsEditRequest}
+                        >
                             <MaterialCommunityIcons name="pencil" size={16} color={colors.white} />
                         </TouchableOpacity>
                     </View>
-                    <Text style={styles.memberSince}>BachatBazaar Member since 2023</Text>
+                    <Text style={styles.memberSince}>NearEt Merchant member</Text>
                 </View>
+
+                {!isSetupComplete && !isWizard ? (
+                    <View style={styles.lockBanner}>
+                        <MaterialCommunityIcons name="storefront-outline" size={18} color="#9A3412" />
+                        <Text style={styles.lockBannerText}>
+                            New account: save your personal details, then you go straight to store information. Shop is not created until you finish that page.
+                        </Text>
+                    </View>
+                ) : null}
+
+                {isSetupComplete ? (
+                    <View style={styles.lockBanner}>
+                        <MaterialCommunityIcons
+                            name={accountAccess.canEditProfile ? 'pencil-lock-open' : 'lock-outline'}
+                            size={18}
+                            color="#9A3412"
+                        />
+                        <Text style={styles.lockBannerText}>
+                            {isWizard
+                                ? 'Go page by page. Nothing is sent until you submit on the last Business documents page.'
+                                : accountAccess.canEditProfile
+                                ? 'Admin has allowed editing. You can update personal details, store details, and documents.'
+                                : editRequestStatusMessage({ status: accountAccess.editRequestStatus })}
+                        </Text>
+                    </View>
+                ) : null}
 
                 {/* Form Fields */}
                 <View style={styles.formContainer}>
@@ -254,6 +369,7 @@ const EditProfileView = () => {
                             if (value.trim()) setFieldErrors((prev) => clearFieldError(prev, 'fullName'));
                         }}
                         icon="user-orange"
+                        isLocked={needsEditRequest}
                         hasError={Boolean(fieldErrors.fullName)}
                         errorMessage={fieldErrors.fullName}
                     />
@@ -267,6 +383,7 @@ const EditProfileView = () => {
                             }
                         }}
                         icon="phone"
+                        isLocked={needsEditRequest}
                         hasError={Boolean(fieldErrors.phone)}
                         errorMessage={fieldErrors.phone}
                     />
@@ -275,6 +392,7 @@ const EditProfileView = () => {
                         value={email}
                         onChangeText={setEmail}
                         icon="mail"
+                        isLocked={needsEditRequest}
                     />
                     <InputCard
                         label="CITY"
@@ -284,6 +402,7 @@ const EditProfileView = () => {
                             if (value.trim()) setFieldErrors((prev) => clearFieldError(prev, 'city'));
                         }}
                         icon="map-pin"
+                        isLocked={needsEditRequest}
                         hasError={Boolean(fieldErrors.city)}
                         errorMessage={fieldErrors.city}
                     />
@@ -292,8 +411,10 @@ const EditProfileView = () => {
                         value={gender}
                         onChangeText={setGender}
                         icon="user-blue"
-                        isDropdown={true}
+                        isDropdown={!needsEditRequest}
+                        isLocked={needsEditRequest}
                         onPress={() => {
+                            if (needsEditRequest) return;
                             handleGenderPress();
                             setFieldErrors((prev) => clearFieldError(prev, 'gender'));
                         }}
@@ -302,7 +423,21 @@ const EditProfileView = () => {
                     />
                 </View>
 
-                {/* Save Button */}
+                {needsEditRequest ? (
+                    <TouchableOpacity
+                        style={styles.saveButton}
+                        onPress={handleRequestEdit}
+                        disabled={isRequestingEdit || accountAccess.editRequestPending}
+                    >
+                        {isRequestingEdit ? (
+                            <ActivityIndicator color={colors.white} />
+                        ) : (
+                            <Text style={styles.saveButtonText}>
+                                {accountAccess.editRequestPending ? 'Edit request sent' : 'Send edit request'}
+                            </Text>
+                        )}
+                    </TouchableOpacity>
+                ) : (
                 <TouchableOpacity style={styles.saveButton} onPress={handleSaveChanges} disabled={isSaving}>
                     {isSaving ? (
                         <ActivityIndicator color={colors.white} />
@@ -311,10 +446,17 @@ const EditProfileView = () => {
                             <View style={styles.checkCircle}>
                                 <MaterialCommunityIcons name="check" size={16} color={colors.primary} />
                             </View>
-                            <Text style={styles.saveButtonText}>Save Changes</Text>
+                            <Text style={styles.saveButtonText}>
+                                {isWizard
+                                    ? 'Next: Store details'
+                                    : isSetupComplete
+                                      ? 'Save Changes'
+                                      : 'Save and go to store'}
+                            </Text>
                         </>
                     )}
                 </TouchableOpacity>
+                )}
             </ScrollView>
         </ScreenSafeArea>
     );
@@ -325,7 +467,7 @@ export default EditProfileView;
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#FBFBFB', // Subtle off-white background
+        backgroundColor: '#FBFBFB',
     },
     scrollContent: {},
     avatarSection: {
@@ -415,6 +557,25 @@ const styles = StyleSheet.create({
         color: '#1B202D',
         fontWeight: '700',
         padding: 0,
+    },
+    lockBanner: {
+        marginHorizontal: 20,
+        marginBottom: 16,
+        backgroundColor: '#FFF7ED',
+        borderRadius: 12,
+        padding: 12,
+        flexDirection: 'row',
+        gap: 8,
+        alignItems: 'flex-start',
+        borderWidth: 1,
+        borderColor: '#FDBA74',
+    },
+    lockBannerText: {
+        flex: 1,
+        color: '#9A3412',
+        fontSize: 12,
+        fontWeight: '600',
+        lineHeight: 17,
     },
     saveButton: {
         backgroundColor: colors.primary,

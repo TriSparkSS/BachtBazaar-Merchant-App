@@ -1,14 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  StyleSheet,
-  Switch,
-  Text,
-  View,
-} from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useFocusEffect } from '@react-navigation/native';
-import { colors } from '../../../../../helpers/styles';
 import { useAppContext } from '../../../../../context/AppContext';
 import {
   fetchShopOperatingStatusRequest,
@@ -51,8 +44,9 @@ const StoreStatusBar = () => {
     loadStatus();
   }, [loadStatus]);
 
-  const handleToggle = async (nextOpen: boolean) => {
-    if (!authToken || isSaving) return;
+  const handleToggle = async () => {
+    if (!authToken || isSaving || isLoading) return;
+    const nextOpen = !isOpen;
     try {
       setIsSaving(true);
       const response = await updateShopOperatingStatusRequest(
@@ -75,91 +69,99 @@ const StoreStatusBar = () => {
   };
 
   return (
-    <View style={[styles.wrap, isOpen ? styles.wrapOpen : styles.wrapClosed]}>
-      <View style={styles.left}>
-        <View style={[styles.iconWrap, isOpen ? styles.iconWrapOpen : styles.iconWrapClosed]}>
-          {isLoading ? (
-            <ActivityIndicator size="small" color={isOpen ? '#16A34A' : '#DC2626'} />
-          ) : (
-            <MaterialCommunityIcons
-              name={isOpen ? 'store-check-outline' : 'store-off-outline'}
-              size={20}
-              color={isOpen ? '#16A34A' : '#DC2626'}
-            />
-          )}
-        </View>
-        <View style={styles.textWrap}>
-          <Text style={styles.title}>{isOpen ? 'Store Open' : 'Store Closed'}</Text>
-          <Text style={styles.subtitle} numberOfLines={1}>
-            {status?.liveStatus?.reason || status?.shopName || 'Manage your live store status'}
-          </Text>
-        </View>
+    <TouchableOpacity
+      activeOpacity={0.88}
+      onPress={handleToggle}
+      disabled={isLoading || isSaving || !authToken}
+      style={[styles.pill, isOpen ? styles.pillOpen : styles.pillClosed]}
+    >
+      {isOpen ? <Text style={styles.label}>OPEN</Text> : null}
+      <View style={styles.knob}>
+        {isLoading || isSaving ? (
+          <ActivityIndicator size="small" color={isOpen ? '#16A34A' : '#DC2626'} />
+        ) : (
+          <MaterialCommunityIcons name="storefront-outline" size={13} color={isOpen ? '#16A34A' : '#DC2626'} />
+        )}
       </View>
-      <Switch
-        value={isOpen}
-        onValueChange={handleToggle}
-        disabled={isLoading || isSaving || !authToken}
-        trackColor={{ false: '#FECACA', true: '#BBF7D0' }}
-        thumbColor={isOpen ? '#16A34A' : '#DC2626'}
-        ios_backgroundColor="#FECACA"
-      />
-    </View>
+      {isOpen ? null : <Text style={styles.label}>CLOSED</Text>}
+      <View style={[styles.spark, isOpen ? styles.sparkOpen : styles.sparkClosed]} pointerEvents="none">
+        <View style={styles.sparkLine} />
+        <View style={[styles.sparkLine, styles.sparkLineShort]} />
+      </View>
+    </TouchableOpacity>
   );
 };
 
 export default StoreStatusBar;
 
 const styles = StyleSheet.create({
-  wrap: {
-    marginHorizontal: 16,
-    marginBottom: 12,
-    borderRadius: 16,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+  pill: {
+    minHeight: 28,
+    borderRadius: 999,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
+    gap: 4,
+    paddingHorizontal: 4,
+    paddingVertical: 3,
   },
-  wrapOpen: {
-    backgroundColor: '#F0FDF4',
-    borderColor: '#BBF7D0',
+  pillOpen: {
+    backgroundColor: '#22A34A',
+    paddingLeft: 10,
+    shadowColor: '#16A34A',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.28,
+    shadowRadius: 8,
+    elevation: 4,
   },
-  wrapClosed: {
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FECACA',
+  pillClosed: {
+    backgroundColor: '#E11D48',
+    paddingRight: 10,
+    shadowColor: '#E11D48',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.24,
+    shadowRadius: 8,
+    elevation: 4,
   },
-  left: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
+  label: {
+    color: '#fff',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.4,
   },
-  iconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
+  knob: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#fff',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  iconWrapOpen: {
-    backgroundColor: '#DCFCE7',
+  spark: {
+    position: 'absolute',
+    top: -6,
+    width: 14,
+    height: 14,
   },
-  iconWrapClosed: {
-    backgroundColor: '#FEE2E2',
+  sparkOpen: {
+    right: 4,
   },
-  textWrap: {
-    flex: 1,
-    gap: 2,
+  sparkClosed: {
+    left: 4,
   },
-  title: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#0F172A',
+  sparkLine: {
+    position: 'absolute',
+    width: 8,
+    height: 2,
+    borderRadius: 2,
+    backgroundColor: '#FDE68A',
+    transform: [{ rotate: '-35deg' }],
+    top: 4,
+    right: 0,
   },
-  subtitle: {
-    fontSize: 12,
-    color: '#64748B',
+  sparkLineShort: {
+    width: 5,
+    top: 0,
+    right: 6,
+    transform: [{ rotate: '40deg' }],
   },
 });

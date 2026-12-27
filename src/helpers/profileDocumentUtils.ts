@@ -61,7 +61,7 @@ export const resolveProfileImageUri = (value: any): string => {
   return '';
 };
 
-export type BusinessDocOptionId = 'gst' | 'pan' | 'trade' | 'shop' | 'fssai';
+export type BusinessDocOptionId = 'gst' | 'udhyam' | 'trade' | 'shop' | 'fssai';
 
 export type BusinessDocUiOption = {
   id: BusinessDocOptionId;
@@ -72,7 +72,7 @@ export type BusinessDocUiOption = {
 
 export const BUSINESS_DOC_UI_OPTIONS: BusinessDocUiOption[] = [
   { id: 'gst', title: 'GST Certificate', subtitle: 'Max image size 1MB (PDF or JPG)', icon: 'file-document-outline' },
-  { id: 'pan', title: 'PAN', subtitle: 'PAN number with PAN image', icon: 'card-account-details-outline' },
+  { id: 'udhyam', title: 'Udyam', subtitle: 'Udyam image for registry verification', icon: 'certificate-outline' },
   { id: 'trade', title: 'Trade License', subtitle: 'Valid till current year', icon: 'file-certificate-outline' },
   { id: 'shop', title: 'Shop Registration', subtitle: 'Gumasta or equivalent', icon: 'storefront-outline' },
   { id: 'fssai', title: 'FSSAI License', subtitle: 'Required for food merchants', icon: 'silverware-variant' },
@@ -89,8 +89,13 @@ export const isBusinessDocTypeOnProfile = (
   switch (docId) {
     case 'gst':
       return getDocUploaded(business.gstImage) || hasBusinessDocNumber(business.gstNumber);
-    case 'pan':
-      return getDocUploaded(business.panImage) || hasBusinessDocNumber(business.panNumber);
+    case 'udhyam':
+      return (
+        getDocUploaded(business.udhyamImage) ||
+        getDocUploaded(business.udyamImage) ||
+        hasBusinessDocNumber(business.udhyamNumber) ||
+        hasBusinessDocNumber(business.uamNumber)
+      );
     case 'trade':
       return getDocUploaded(business.tradeLicenseImage) || hasBusinessDocNumber(business.tradeLicenseNumber);
     case 'shop':
@@ -113,6 +118,8 @@ export const hasAnyBusinessDocumentOnProfile = (businessDocuments: Record<string
 const UPLOAD_CODE_TO_DOC_TITLE: Record<string, string> = {
   GST: 'GST Certificate',
   PAN: 'PAN',
+  UDHYAM: 'Udyam',
+  UDYAM: 'Udyam',
   TRADE: 'Trade License',
   SHOP: 'Shop Registration',
   FSSAI: 'FSSAI License',
@@ -171,8 +178,8 @@ export const getBusinessDocNumberForType = (
   switch (docId) {
     case 'gst':
       return String(business.gstNumber ?? '').trim();
-    case 'pan':
-      return String(business.panNumber ?? '').trim();
+    case 'udhyam':
+      return String(business.udhyamNumber ?? business.uamNumber ?? '').trim();
     case 'trade':
       return String(business.tradeLicenseNumber ?? '').trim();
     case 'shop':

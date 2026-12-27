@@ -34,14 +34,14 @@ export const saveImageToGallery = async (fileUri: string, fileName: string) => {
       return await RNFetchBlob.MediaCollection.copyToMediaStore(
         {
           name: fileName,
-          parentFolder: 'BachatBazaar',
+          parentFolder: 'NearEt',
           mimeType: 'image/png',
         },
         'Image',
         sourcePath,
       );
     } catch {
-      const folderPath = `${RNFetchBlob.fs.dirs.PictureDir}/BachatBazaar`;
+      const folderPath = `${RNFetchBlob.fs.dirs.PictureDir}/NearEt`;
       const destPath = `${folderPath}/${fileName}`;
       await RNFetchBlob.fs.mkdir(folderPath).catch(() => undefined);
       await RNFetchBlob.fs.cp(sourcePath, destPath);

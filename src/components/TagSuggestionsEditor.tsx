@@ -30,12 +30,13 @@ const TagSuggestionsEditor = ({
   value,
   onChangeText,
   label = 'Tags',
-  placeholder = 'Type tags separated by commas',
+  placeholder = 'Type a tag, then tap Add',
   inputIcon,
 }: Props) => {
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [draft, setDraft] = useState('');
   const requestIdRef = useRef(0);
 
   const selectedTags = useMemo(() => parseCommaTags(value), [value]);
@@ -79,6 +80,16 @@ const TagSuggestionsEditor = ({
     return () => clearTimeout(timer);
   }, [authToken, categoryId, subcategoryId]);
 
+  const commitDraft = (raw = draft) => {
+    const next = raw.trim().replace(/^#/, '');
+    if (!next) {
+      setDraft('');
+      return;
+    }
+    onChangeText(appendCommaTag(value, next));
+    setDraft('');
+  };
+
   const addSuggestion = (tag: string) => {
     onChangeText(appendCommaTag(value, tag));
   };
@@ -95,14 +106,20 @@ const TagSuggestionsEditor = ({
           <MaterialCommunityIcons name={inputIcon as any} size={18} color={colors.primary} style={styles.inputIcon} />
         ) : null}
         <TextInput
-          value={value}
-          onChangeText={onChangeText}
+          value={draft}
+          onChangeText={setDraft}
+          onSubmitEditing={() => commitDraft()}
           placeholder={placeholder}
           placeholderTextColor={colors.lighterGray}
           style={[styles.input, inputIcon ? styles.inputWithIcon : null]}
           autoCapitalize="none"
           autoCorrect={false}
+          returnKeyType="done"
+          blurOnSubmit
         />
+        <Pressable style={styles.addBtn} onPress={() => commitDraft()} disabled={!draft.trim()}>
+          <Text style={styles.addBtnText}>Add</Text>
+        </Pressable>
       </View>
 
       {selectedTags.length > 0 ? (
@@ -115,7 +132,7 @@ const TagSuggestionsEditor = ({
           ))}
         </View>
       ) : (
-        <Text style={styles.hint}>Type your own tags or tap suggestions below</Text>
+        <Text style={styles.hint}>Type one tag, tap Add, then type the next. Tap a chip to remove it.</Text>
       )}
 
       {!categoryId?.trim() ? (
@@ -166,6 +183,15 @@ const styles = StyleSheet.create({
     color: colors.darkblue,
     paddingVertical: 10,
   },
+  addBtn: {
+    backgroundColor: colors.primary,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    minHeight: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addBtnText: { color: '#fff', fontWeight: '800', fontSize: 13 },
   inputWithIcon: { paddingLeft: 0 },
   hint: { fontSize: 11, color: '#94A3B8' },
   mutedHint: { fontSize: 11, color: '#94A3B8', lineHeight: 16 },

@@ -2,10 +2,9 @@ import { Image, Platform } from 'react-native';
 import RNFetchBlob from 'react-native-blob-util';
 import ImageResizer from 'react-native-image-resizer';
 import { toAbsoluteMediaUrl } from './mediaUrl';
+import { TRUSTED_MEDIA_HOSTS } from '../config/env';
 
 const uriCache = new Map<string, string>();
-
-const TRUSTED_MEDIA_HOSTS = new Set(['bachatbazaar.tech', 'www.bachatbazaar.tech']);
 
 const toFileUri = (path: string) => {
   if (path.startsWith('file://')) return path;
@@ -92,9 +91,10 @@ export const resolveDisplayableImageUri = async (uri: string): Promise<string> =
     return uri;
   }
 
-  const displayUrl = buildRasterDisplayUrl(uri);
+  const absolute = normalizeHttps(toAbsoluteMediaUrl(uri));
+  const displayUrl = buildRasterDisplayUrl(absolute || uri);
 
-  if (!needsRasterConversion(uri)) {
+  if (!needsRasterConversion(absolute || uri)) {
     uriCache.set(uri, displayUrl);
     return displayUrl;
   }
@@ -107,7 +107,7 @@ export const resolveDisplayableImageUri = async (uri: string): Promise<string> =
     return displayUrl;
   } catch {
     try {
-      const converted = await convertLocalImageToJpeg(displayUrl);
+      const converted = await convertLocalImageToJpeg(absolute || uri);
       uriCache.set(uri, converted);
       return converted;
     } catch {

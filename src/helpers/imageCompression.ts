@@ -1,4 +1,5 @@
 import { PermissionsAndroid, Platform } from 'react-native';
+import RNFetchBlob from 'react-native-blob-util';
 import { launchCamera, launchImageLibrary } from 'react-native-image-picker';
 import ImageResizer from 'react-native-image-resizer';
 import { createFilePart } from '../services/apiClient';
@@ -14,14 +15,8 @@ export type CompressedImageFile = {
 };
 
 const COMPRESS_STEPS = [
-  { size: 1600, quality: 78 },
   { size: 1280, quality: 70 },
-  { size: 1024, quality: 62 },
-  { size: 900, quality: 54 },
-  { size: 800, quality: 48 },
-  { size: 720, quality: 42 },
-  { size: 640, quality: 36 },
-  { size: 512, quality: 30 },
+  { size: 960, quality: 58 },
 ];
 
 const normalizeLocalImageUri = (uri: string): string => {
@@ -61,6 +56,47 @@ const resizeLocalImage = async (
   };
 };
 
+/** Copy content:// photos into a real cache file and reject an empty upload. */
+export const ensureUploadableImageFile = async (file: any, fallbackName: string) => {
+  const compressed = await compressImageIfNeeded(file, fallbackName);
+  const sourceUri = String(compressed?.uri || '');
+  if (/^https?:\/\//i.test(sourceUri)) {
+    return {
+      ...compressed,
+      uri: sourceUri,
+      name: compressed?.name || fallbackName,
+      type: compressed?.type || 'image/jpeg',
+    };
+  }
+  if (!sourceUri) {
+    throw new Error('Offer image file is missing. Please pick the image again.');
+  }
+
+  let localUri = normalizeLocalImageUri(sourceUri);
+  if (localUri.startsWith('content://')) {
+    const destPath = `${RNFetchBlob.fs.dirs.CacheDir}/${Date.now()}-${fallbackName}`;
+    const bytes = await RNFetchBlob.fs.readFile(localUri, 'base64');
+    await RNFetchBlob.fs.writeFile(destPath, bytes, 'base64');
+    localUri = `file://${destPath}`;
+  }
+
+  const statPath = localUri.replace(/^file:\/\//, '');
+  const stat = await RNFetchBlob.fs.stat(statPath);
+  const size = Number(stat?.size || 0);
+  if (!Number.isFinite(size) || size <= 0) {
+    throw new Error('Offer image file is empty. Please pick the image again.');
+  }
+
+  return {
+    ...compressed,
+    uri: localUri,
+    name: compressed?.name || fallbackName,
+    type: compressed?.type || 'image/jpeg',
+    fileSize: size,
+    size,
+  };
+};
+
 /** Compress local images until they are under 1MB for multipart upload. */
 export const compressImageIfNeeded = async (file: any, fallbackName: string) => {
   if (!file?.uri) {
@@ -76,6 +112,16 @@ export const compressImageIfNeeded = async (file: any, fallbackName: string) => 
   }
 
   try {
+    const existingSize = getFileSizeBytes(file);
+    if (existingSize != null && existingSize <= ONE_MB_IN_BYTES) {
+      return {
+        ...file,
+        uri: normalizeLocalImageUri(file.uri),
+        name: file?.name || fallbackName,
+        type: file?.type || 'image/jpeg',
+      };
+    }
+
     let currentUri = file.uri;
     let resized = {
       uri: normalizeLocalImageUri(currentUri),
@@ -85,8 +131,12 @@ export const compressImageIfNeeded = async (file: any, fallbackName: string) => 
     };
 
     for (const step of COMPRESS_STEPS) {
-      resized = await resizeLocalImage(currentUri, step.size, step.size, step.quality, 'contain');
-      currentUri = resized.uri;
+      try {
+        resized = await resizeLocalImage(currentUri, step.size, step.size, step.quality, 'contain');
+        currentUri = resized.uri;
+      } catch {
+        break;
+      }
       const sizeBytes = getFileSizeBytes({ fileSize: resized.size, size: resized.size });
       if (sizeBytes == null || sizeBytes <= ONE_MB_IN_BYTES) {
         break;
@@ -138,10 +188,64 @@ const requestAndroidGalleryPermission = async () => {
   return granted === PermissionsAndroid.RESULTS.GRANTED;
 };
 
+const IMAGE_PICKER_OPTIONS = {
+  mediaType: 'photo' as const,
+  selectionLimit: 1,
+  quality: 0.55,
+  maxWidth: 1280,
+  maxHeight: 1280,
+  includeBase64: false,
+  saveToPhotos: false,
+  cameraType: 'back' as const,
+};
+
+const toSlimPickedFile = (
+  asset: { uri?: string; type?: string; fileName?: string; fileSize?: number },
+  fallbackName: string,
+): CompressedImageFile => ({
+  uri: normalizeLocalImageUri(asset.uri || ''),
+  type: asset.type || 'image/jpeg',
+  name: asset.fileName || fallbackName,
+  fileSize: asset.fileSize,
+  size: asset.fileSize,
+});
+
+const compressPickedAsset = async (
+  asset: { uri?: string; type?: string; fileName?: string; fileSize?: number } | undefined,
+  fallbackName: string,
+  skipResize = false,
+): Promise<CompressedImageFile | null> => {
+  if (!asset?.uri) {
+    return null;
+  }
+  const slim = toSlimPickedFile(asset, fallbackName);
+  if (skipResize) {
+    return slim;
+  }
+  try {
+    const compressed = await compressImageIfNeeded(slim, fallbackName);
+    if (compressed?.uri) {
+      return {
+        uri: compressed.uri,
+        type: compressed.type || 'image/jpeg',
+        name: compressed.name || fallbackName,
+        fileSize: compressed.fileSize ?? compressed.size,
+        size: compressed.size ?? compressed.fileSize,
+        path: compressed.path,
+      };
+    }
+  } catch {
+    // Keep the camera file if native resize is unavailable.
+  }
+  return slim;
+};
+
 export const pickCompressedImage = async (
   source: 'camera' | 'gallery',
   fallbackName = 'image.jpg',
+  options?: { allowGalleryFallback?: boolean },
 ): Promise<CompressedImageFile | null> => {
+  const allowGalleryFallback = options?.allowGalleryFallback !== false;
   if (source === 'camera') {
     const allowed = await requestAndroidCameraPermission();
     if (!allowed) {
@@ -153,30 +257,35 @@ export const pickCompressedImage = async (
       return null;
     }
   }
-  const pickerFn = source === 'camera' ? launchCamera : launchImageLibrary;
-  const result = await pickerFn({
-    mediaType: 'photo',
-    selectionLimit: 1,
-    quality: 0.9,
-    includeBase64: false,
-    saveToPhotos: false,
-  });
-  if (result.didCancel) {
-    return null;
+
+  try {
+    const pickerFn = source === 'camera' ? launchCamera : launchImageLibrary;
+    const result = await pickerFn(IMAGE_PICKER_OPTIONS);
+    if (result.errorCode && source === 'camera' && allowGalleryFallback) {
+      const galleryResult = await launchImageLibrary(IMAGE_PICKER_OPTIONS);
+      if (galleryResult.didCancel || galleryResult.errorCode) {
+        return null;
+      }
+      return compressPickedAsset(galleryResult.assets?.[0], fallbackName);
+    }
+    if (result.didCancel || result.errorCode) {
+      return null;
+    }
+    return compressPickedAsset(result.assets?.[0], fallbackName, source === 'camera');
+  } catch {
+    if (source !== 'camera' || !allowGalleryFallback) {
+      return null;
+    }
+    try {
+      const galleryResult = await launchImageLibrary(IMAGE_PICKER_OPTIONS);
+      if (galleryResult.didCancel || galleryResult.errorCode) {
+        return null;
+      }
+      return compressPickedAsset(galleryResult.assets?.[0], fallbackName);
+    } catch {
+      return null;
+    }
   }
-  const asset = result.assets?.[0];
-  if (!asset?.uri) {
-    return null;
-  }
-  return compressImageIfNeeded(
-    {
-      uri: asset.uri,
-      type: asset.type || 'image/jpeg',
-      name: asset.fileName || fallbackName,
-      fileSize: asset.fileSize,
-    },
-    fallbackName,
-  );
 };
 
 export const preparePickedFileUnderOneMb = async (file: any, fallbackName: string) => {

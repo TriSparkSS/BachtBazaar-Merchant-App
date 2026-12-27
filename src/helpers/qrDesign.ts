@@ -1,4 +1,4 @@
-export const APP_LOGO = require('../assets/bachatbazaar-logo.png');
+export const APP_LOGO = require('../assets/logo.png');
 
 export type QrDesignStyle =
   | 'classic'

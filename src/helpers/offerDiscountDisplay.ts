@@ -49,6 +49,12 @@ export const formatOfferDiscountDisplay = (offer: OfferLike): string => {
   if (category === 'custom') {
     return 'Custom reward';
   }
+  if (category === 'combo') {
+    if (Number.isFinite(flat) && flat > 0) {
+      return `${formatRupee(flat)} Combo`;
+    }
+    return 'Combo deal';
+  }
 
   if (Number.isFinite(flat) && flat > 0 && (!Number.isFinite(pct) || pct <= 0)) {
     return `${formatRupee(flat)} OFF`;

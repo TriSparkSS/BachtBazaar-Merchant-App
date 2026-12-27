@@ -1,6 +1,7 @@
 import { apiRequest } from './apiClient';
+import { API_ROOT } from '../config/env';
 
-const LEAGUE_API_BASE = 'https://bachatbazaar.tech/api/league';
+const LEAGUE_API_BASE = `${API_ROOT}/league`;
 
 export type LeagueTier = {
   _id: string;

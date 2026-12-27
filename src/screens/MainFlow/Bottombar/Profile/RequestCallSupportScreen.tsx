@@ -178,7 +178,7 @@ const RequestCallSupportScreen = () => {
             <View style={styles.heroBody}>
               <Text style={styles.heroTitle}>Callback support</Text>
               <Text style={styles.heroSub}>
-                Describe what you need help with. A Bachat Bazaar specialist will reach you at the time you choose.
+                Describe what you need help with. A NearEt Merchant specialist will reach you at the time you choose.
               </Text>
             </View>
           </View>

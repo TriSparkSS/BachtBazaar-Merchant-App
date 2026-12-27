@@ -10,11 +10,12 @@ import {
   View,
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import LinearGradient from 'react-native-linear-gradient';
 import { useNavigation } from '@react-navigation/native';
 import DeliveryTimePickerField from '../../../../components/DeliveryTimePickerField';
 import ScreenSafeArea from '../../../../components/ScreenSafeArea';
 import ScreenHeader from '../../../../components/ScreenHeader';
-import { formatApiTime, isValidApiTime } from '../../../../helpers/deliveryTimeUtils';
+import { formatApiTime, formatDisplayTime12h, isValidApiTime } from '../../../../helpers/deliveryTimeUtils';
 import { colors } from '../../../../helpers/styles';
 import { deliveryTheme } from '../../../../helpers/deliveryTheme';
 import { useAppContext } from '../../../../context/AppContext';
@@ -81,6 +82,7 @@ const HomeDeliverySettingsScreen = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isSavingPricing, setIsSavingPricing] = useState(false);
+  const [panel, setPanel] = useState<'hub' | 'pricing' | 'timing' | 'partners'>('hub');
 
   const normalizePricingTimes = (next: DeliveryPricing): DeliveryPricing => ({
     ...next,
@@ -225,233 +227,321 @@ const HomeDeliverySettingsScreen = () => {
 
   const pricingChanged = JSON.stringify(pricing) !== JSON.stringify(savedPricing);
 
+  const headerTitle =
+    panel === 'pricing' ? 'Delivery Pricing' : panel === 'timing' ? 'Delivery Timing' : panel === 'partners' ? 'Delivery Partners' : 'Delivery Settings';
+  const headerSubtitle =
+    panel === 'pricing'
+      ? 'Set how you want to charge for delivery'
+      : panel === 'timing'
+        ? 'Set available hours for delivery'
+        : panel === 'partners'
+          ? 'How delivery orders are handled'
+          : 'Enable delivery and manage your delivery service';
+
+  const saveButton = (
+    <TouchableOpacity
+      style={[styles.saveBtn, (!pricingChanged || isSavingPricing) && styles.saveBtnDisabled]}
+      activeOpacity={0.9}
+      disabled={!pricingChanged || isSavingPricing}
+      onPress={handleSavePricing}
+    >
+      {isSavingPricing ? (
+        <ActivityIndicator size="small" color="#fff" />
+      ) : (
+        <Text style={styles.saveBtnText}>{panel === 'timing' ? 'Save Timing' : 'Save Changes'}</Text>
+      )}
+    </TouchableOpacity>
+  );
+
   return (
     <ScreenSafeArea style={styles.container}>
-      <ScreenHeader title="Delivery Settings" subtitle="Enable delivery and manage customer requests" />
+      <ScreenHeader
+        title={headerTitle}
+        subtitle={headerSubtitle}
+        onBack={panel === 'hub' ? undefined : () => setPanel('hub')}
+      />
 
       {isLoading ? (
         <View style={styles.centerWrap}>
           <ActivityIndicator size="large" color={colors.primary} />
         </View>
       ) : (
-        <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-          <View style={styles.heroBanner}>
-            <View style={styles.heroGlow} />
-            <View style={styles.heroContent}>
-              <View style={styles.heroIconCircle}>
-                <MaterialCommunityIcons name="truck-delivery" size={32} color="#fff" />
-              </View>
-              <Text style={styles.heroTitle}>Home Delivery</Text>
-              <Text style={styles.heroSub}>
-                Offer fast local delivery and grow sales from customers near your store.
-              </Text>
-              <View style={[styles.statusPill, enabled ? styles.statusPillOn : styles.statusPillOff]}>
-                <View style={[styles.statusDot, enabled ? styles.statusDotOn : styles.statusDotOff]} />
-                <Text style={[styles.statusPillText, enabled ? styles.statusPillTextOn : styles.statusPillTextOff]}>
-                  {enabled ? 'Delivery is live' : 'Delivery is off'}
-                </Text>
-              </View>
-            </View>
-          </View>
-
-          <View style={styles.card}>
-            <View style={styles.row}>
-              <View style={styles.iconWrap}>
-                <MaterialCommunityIcons name="storefront-outline" size={22} color={deliveryTheme.primary} />
-              </View>
-              <View style={styles.body}>
-                <Text style={styles.title}>Delivery service</Text>
-                <Text style={styles.subtitle}>
-                  {enabled
-                    ? 'Your store is visible for home delivery orders.'
-                    : 'Turn on home delivery to accept nearby customer requests.'}
-                </Text>
-              </View>
-              {isSaving ? (
-                <ActivityIndicator size="small" color={colors.primary} />
-              ) : (
-                <Switch
-                  value={enabled}
-                  onValueChange={handleToggle}
-                  trackColor={{ false: '#CBD5E1', true: '#93C5FD' }}
-                  thumbColor={enabled ? deliveryTheme.primary : '#F8FAFC'}
-                />
-              )}
-            </View>
-          </View>
-
-          {enabled ? (
-            <TouchableOpacity
-              style={styles.requestsBtn}
-              activeOpacity={0.9}
-              onPress={() => navigation.navigate('DeliveryOrdersScreen')}
-            >
-              <View style={styles.requestsBtnIcon}>
-                <MaterialCommunityIcons name="clipboard-list-outline" size={24} color="#fff" />
-              </View>
-              <View style={styles.requestsBtnTextWrap}>
-                <Text style={styles.requestsBtnTitle}>View Delivery Requests</Text>
-                <Text style={styles.requestsBtnSub}>Accept, prepare and deliver customer orders</Text>
-              </View>
-              <MaterialCommunityIcons name="arrow-right" size={22} color="#fff" />
-            </TouchableOpacity>
-          ) : (
-            <View style={styles.infoCard}>
-              <MaterialCommunityIcons name="information-outline" size={20} color={deliveryTheme.primary} />
-              <Text style={styles.infoText}>
-                Enable home delivery to start receiving delivery requests from customers near your store.
-              </Text>
-            </View>
-          )}
-
-          <View style={styles.sectionCard}>
-            <Text style={styles.sectionTitle}>Set delivery price</Text>
-            <Text style={styles.sectionSub}>
-              Set your rate per kilometre. Optional night or peak rates can apply during selected hours.
-            </Text>
-
-            <View style={styles.fieldGroup}>
-              <Text style={styles.fieldLabel}>Rate per km (₹)</Text>
-              <TextInput
-                style={styles.input}
-                keyboardType="decimal-pad"
-                value={String(pricing.ratePerKm)}
-                onChangeText={(text) => setPricing((p) => ({ ...p, ratePerKm: parseAmount(text) }))}
-                placeholder="5"
-                placeholderTextColor="#94A3B8"
-              />
-            </View>
-
-            <View style={styles.subSection}>
-              <View style={styles.subSectionRow}>
-                <View style={styles.subSectionBody}>
-                  <Text style={styles.subSectionTitle}>Night pricing</Text>
-                  <Text style={styles.subSectionSub}>Higher per-km rate during night hours</Text>
+        <View style={styles.flex}>
+        <ScrollView style={styles.flex} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+          {panel === 'hub' ? (
+            <>
+              <LinearGradient colors={['#3B6EF5', '#2F5BEA']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero}>
+                <View style={styles.heroCopy}>
+                  <Text style={styles.heroKicker}>GROW YOUR BUSINESS</Text>
+                  <Text style={styles.heroTitle}>Start Home Delivery</Text>
+                  <Text style={styles.heroSub}>Reach more customers and increase your sales in your local area.</Text>
+                  <View style={[styles.livePill, !enabled && styles.livePillOff]}>
+                    <View style={[styles.liveDot, !enabled && styles.liveDotOff]} />
+                    <Text style={[styles.liveText, !enabled && styles.liveTextOff]}>
+                      {enabled ? 'Delivery is live' : 'Delivery is off'}
+                    </Text>
+                  </View>
                 </View>
-                <Switch
-                  value={pricing.nightConfig.isEnabled}
-                  onValueChange={(value) => updateTimeRateConfig('nightConfig', { isEnabled: value })}
-                  trackColor={{ false: '#CBD5E1', true: '#93C5FD' }}
-                  thumbColor={pricing.nightConfig.isEnabled ? deliveryTheme.primary : '#F8FAFC'}
-                />
+                <View style={styles.heroArt}>
+                  <MaterialCommunityIcons name="truck-fast" size={28} color="#2F5BEA" />
+                  <MaterialCommunityIcons name="map-marker" size={16} color="#EF4444" style={styles.heroPin} />
+                </View>
+              </LinearGradient>
+
+              <View style={styles.menuCard}>
+                <View style={[styles.menuIcon, { backgroundColor: '#E8F1FF' }]}>
+                  <MaterialCommunityIcons name="moped" size={16} color="#2563EB" />
+                </View>
+                <View style={styles.menuBody}>
+                  <Text style={styles.menuTitle}>Delivery Service</Text>
+                  <Text style={styles.menuSub}>Your store is visible for home delivery orders</Text>
+                </View>
+                {isSaving ? (
+                  <ActivityIndicator size="small" color={colors.primary} />
+                ) : (
+                  <Switch
+                    value={enabled}
+                    onValueChange={handleToggle}
+                    trackColor={{ false: '#E2E8F0', true: '#93B4FF' }}
+                    thumbColor={enabled ? '#2F5BEA' : '#F8FAFC'}
+                  />
+                )}
               </View>
-              {pricing.nightConfig.isEnabled ? (
-                <>
-                  <View style={styles.fieldGroup}>
+
+              <TouchableOpacity style={styles.menuCard} activeOpacity={0.85} onPress={() => navigation.navigate('DeliveryOrdersScreen')}>
+                <View style={[styles.menuIcon, { backgroundColor: '#E9F9EF' }]}>
+                  <MaterialCommunityIcons name="clipboard-text-outline" size={16} color="#16A34A" />
+                </View>
+                <View style={styles.menuBody}>
+                  <Text style={styles.menuTitle}>View Delivery Requests</Text>
+                  <Text style={styles.menuSub}>Accept, prepare and assign orders.</Text>
+                </View>
+                <MaterialCommunityIcons name="chevron-right" size={18} color="#94A3B8" />
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.menuCard} activeOpacity={0.85} onPress={() => setPanel('pricing')}>
+                <View style={[styles.menuIcon, { backgroundColor: '#FEE2E2' }]}>
+                  <MaterialCommunityIcons name="currency-inr" size={16} color="#EF4444" />
+                </View>
+                <View style={styles.menuBody}>
+                  <Text style={styles.menuTitle}>Delivery Pricing</Text>
+                  <Text style={styles.menuSub}>Set your delivery charge per km and minimum order value for free delivery.</Text>
+                </View>
+                <MaterialCommunityIcons name="chevron-right" size={18} color="#94A3B8" />
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.menuCard} activeOpacity={0.85} onPress={() => setPanel('partners')}>
+                <View style={[styles.menuIcon, { backgroundColor: '#FFEDD5' }]}>
+                  <MaterialCommunityIcons name="account-hard-hat" size={16} color="#F59E0B" />
+                </View>
+                <View style={styles.menuBody}>
+                  <Text style={styles.menuTitle}>Delivery Partners</Text>
+                  <Text style={styles.menuSub}>Manage your delivery partners.</Text>
+                </View>
+                <MaterialCommunityIcons name="chevron-right" size={18} color="#94A3B8" />
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.menuCard} activeOpacity={0.85} onPress={() => setPanel('timing')}>
+                <View style={[styles.menuIcon, { backgroundColor: '#FFEDD5' }]}>
+                  <MaterialCommunityIcons name="clock-outline" size={16} color="#F59E0B" />
+                </View>
+                <View style={styles.menuBody}>
+                  <Text style={styles.menuTitle}>Delivery Timing</Text>
+                  <Text style={styles.menuSub}>Set available hours for delivery.</Text>
+                </View>
+                <MaterialCommunityIcons name="chevron-right" size={18} color="#94A3B8" />
+              </TouchableOpacity>
+
+              <View style={styles.tipCard}>
+                <MaterialCommunityIcons name="information-outline" size={18} color="#2F5BEA" />
+                <Text style={styles.tipText}>
+                  Set a realistic delivery charge and timing to keep your customers happy and get better reviews.
+                </Text>
+              </View>
+            </>
+          ) : null}
+
+          {panel === 'pricing' ? (
+            <>
+              <View style={styles.whiteCard}>
+                <View style={styles.cardHead}>
+                  <View style={[styles.menuIcon, { backgroundColor: '#E8F0FF' }]}>
+                    <MaterialCommunityIcons name="currency-inr" size={16} color="#2F5BEA" />
+                  </View>
+                  <View style={styles.menuBody}>
+                    <Text style={styles.menuTitle}>Delivery Charge (Per KM)</Text>
+                    <Text style={styles.menuSub}>Set the delivery fee that will be charged to customers based on distance.</Text>
+                  </View>
+                </View>
+                <Text style={styles.fieldLabel}>Price per km</Text>
+                <View style={styles.amountBox}>
+                  <Text style={styles.rupee}>₹</Text>
+                  <TextInput
+                    style={styles.amountInput}
+                    keyboardType="decimal-pad"
+                    value={String(pricing.ratePerKm)}
+                    onChangeText={(text) => setPricing((p) => ({ ...p, ratePerKm: parseAmount(text) }))}
+                    placeholder="0"
+                    placeholderTextColor="#94A3B8"
+                  />
+                  <Text style={styles.perKm}>/ km</Text>
+                </View>
+                <View style={styles.infoBlue}>
+                  <Text style={styles.infoBlueText}>
+                    Delivery fee will be calculated automatically. Example: 3.5 km × ₹{pricing.ratePerKm || 0} = ₹{Math.round(Number(pricing.ratePerKm || 0) * 3.5)}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.whiteCard}>
+                <View style={styles.cardHead}>
+                  <View style={[styles.menuIcon, { backgroundColor: '#DCFCE7' }]}>
+                    <MaterialCommunityIcons name="gift-outline" size={16} color="#22C55E" />
+                  </View>
+                  <View style={styles.menuBody}>
+                    <Text style={styles.menuTitle}>Free Delivery</Text>
+                    <Text style={styles.menuSub}>Offer free delivery on orders above a certain amount.</Text>
+                  </View>
+                  <Switch value={false} disabled trackColor={{ false: '#E2E8F0', true: '#93B4FF' }} thumbColor="#F8FAFC" />
+                </View>
+                <Text style={styles.fieldLabel}>Minimum order value for free delivery</Text>
+                <View style={styles.amountBox}>
+                  <Text style={styles.rupee}>₹</Text>
+                  <Text style={styles.staticAmount}>—</Text>
+                </View>
+                <View style={styles.infoGreen}>
+                  <Text style={styles.infoGreenText}>
+                    Orders of ₹200 or more will get free delivery. For orders below ₹200, normal delivery charges (per km) will apply.
+                  </Text>
+                </View>
+              </View>
+            </>
+          ) : null}
+
+          {panel === 'timing' ? (
+            <>
+              <View style={styles.timingBanner}>
+                <View style={styles.menuBody}>
+                  <View style={styles.bannerTitleRow}>
+                    <MaterialCommunityIcons name="clock-outline" size={18} color="#2F5BEA" />
+                    <Text style={styles.menuTitle}>Set your delivery hours</Text>
+                  </View>
+                  <Text style={styles.menuSub}>Let customers know when they can place delivery orders from your store.</Text>
+                </View>
+                <View style={styles.heroArt}>
+                  <MaterialCommunityIcons name="moped" size={26} color="#2F5BEA" />
+                </View>
+              </View>
+              <View style={styles.whiteCard}>
+                <View style={styles.slotRow}>
+                  <View style={[styles.menuIcon, { backgroundColor: '#EEF2FF' }]}>
+                    <MaterialCommunityIcons name="weather-night" size={16} color="#4F46E5" />
+                  </View>
+                  <View style={styles.menuBody}>
+                    <Text style={styles.menuTitle}>Night</Text>
+                    <Text style={styles.menuSub}>
+                      {formatDisplayTime12h(pricing.nightConfig.startTime)} - {formatDisplayTime12h(pricing.nightConfig.endTime)}
+                    </Text>
+                  </View>
+                  <Switch
+                    value={pricing.nightConfig.isEnabled}
+                    onValueChange={(value) => updateTimeRateConfig('nightConfig', { isEnabled: value })}
+                    trackColor={{ false: '#E2E8F0', true: '#93C5FD' }}
+                    thumbColor={pricing.nightConfig.isEnabled ? '#2563EB' : '#F8FAFC'}
+                  />
+                </View>
+                {pricing.nightConfig.isEnabled ? (
+                  <>
                     <Text style={styles.fieldLabel}>Night rate per km (₹)</Text>
                     <TextInput
                       style={styles.input}
                       keyboardType="decimal-pad"
                       value={String(pricing.nightConfig.ratePerKm)}
-                      onChangeText={(text) =>
-                        updateTimeRateConfig('nightConfig', { ratePerKm: parseAmount(text) })
-                      }
+                      onChangeText={(text) => updateTimeRateConfig('nightConfig', { ratePerKm: parseAmount(text) })}
                       placeholder="10"
                       placeholderTextColor="#94A3B8"
                     />
-                  </View>
-                  <View style={styles.timeRow}>
-                    <DeliveryTimePickerField
-                      label="Start time"
-                      value={pricing.nightConfig.startTime}
-                      onChange={(startTime) => updateTimeRateConfig('nightConfig', { startTime })}
-                    />
-                    <DeliveryTimePickerField
-                      label="End time"
-                      value={pricing.nightConfig.endTime}
-                      onChange={(endTime) => updateTimeRateConfig('nightConfig', { endTime })}
-                    />
-                  </View>
-                </>
-              ) : null}
-            </View>
-
-            <View style={styles.subSection}>
-              <View style={styles.subSectionRow}>
-                <View style={styles.subSectionBody}>
-                  <Text style={styles.subSectionTitle}>Peak pricing</Text>
-                  <Text style={styles.subSectionSub}>Optional rush-hour per-km rate</Text>
-                </View>
-                <Switch
-                  value={Boolean(pricing.peakConfig?.isEnabled)}
-                  onValueChange={(value) => updateTimeRateConfig('peakConfig', { isEnabled: value })}
-                  trackColor={{ false: '#CBD5E1', true: '#93C5FD' }}
-                  thumbColor={pricing.peakConfig?.isEnabled ? deliveryTheme.primary : '#F8FAFC'}
-                />
+                    <View style={styles.timeRow}>
+                      <DeliveryTimePickerField
+                        label="Start time"
+                        value={pricing.nightConfig.startTime}
+                        onChange={(startTime) => updateTimeRateConfig('nightConfig', { startTime })}
+                      />
+                      <DeliveryTimePickerField
+                        label="End time"
+                        value={pricing.nightConfig.endTime}
+                        onChange={(endTime) => updateTimeRateConfig('nightConfig', { endTime })}
+                      />
+                    </View>
+                  </>
+                ) : null}
               </View>
-              {pricing.peakConfig?.isEnabled ? (
-                <>
-                  <View style={styles.fieldGroup}>
+
+              <View style={styles.whiteCard}>
+                <View style={styles.slotRow}>
+                  <View style={[styles.menuIcon, { backgroundColor: '#FFF7ED' }]}>
+                    <MaterialCommunityIcons name="weather-sunset" size={16} color="#EA580C" />
+                  </View>
+                  <View style={styles.menuBody}>
+                    <Text style={styles.menuTitle}>Peak</Text>
+                    <Text style={styles.menuSub}>
+                      {formatDisplayTime12h(pricing.peakConfig?.startTime)} - {formatDisplayTime12h(pricing.peakConfig?.endTime)}
+                    </Text>
+                  </View>
+                  <Switch
+                    value={Boolean(pricing.peakConfig?.isEnabled)}
+                    onValueChange={(value) => updateTimeRateConfig('peakConfig', { isEnabled: value })}
+                    trackColor={{ false: '#E2E8F0', true: '#93C5FD' }}
+                    thumbColor={pricing.peakConfig?.isEnabled ? '#2563EB' : '#F8FAFC'}
+                  />
+                </View>
+                {pricing.peakConfig?.isEnabled ? (
+                  <>
                     <Text style={styles.fieldLabel}>Peak rate per km (₹)</Text>
                     <TextInput
                       style={styles.input}
                       keyboardType="decimal-pad"
-                      value={String(pricing.peakConfig.ratePerKm)}
-                      onChangeText={(text) =>
-                        updateTimeRateConfig('peakConfig', { ratePerKm: parseAmount(text) })
-                      }
+                      value={String(pricing.peakConfig?.ratePerKm ?? 0)}
+                      onChangeText={(text) => updateTimeRateConfig('peakConfig', { ratePerKm: parseAmount(text) })}
                       placeholder="14"
                       placeholderTextColor="#94A3B8"
                     />
-                  </View>
-                  <View style={styles.timeRow}>
-                    <DeliveryTimePickerField
-                      label="Start time"
-                      value={pricing.peakConfig.startTime}
-                      onChange={(startTime) => updateTimeRateConfig('peakConfig', { startTime })}
-                    />
-                    <DeliveryTimePickerField
-                      label="End time"
-                      value={pricing.peakConfig.endTime}
-                      onChange={(endTime) => updateTimeRateConfig('peakConfig', { endTime })}
-                    />
-                  </View>
-                </>
-              ) : null}
-            </View>
-
-            <TouchableOpacity
-              style={[styles.savePricingBtn, (!pricingChanged || isSavingPricing) && styles.savePricingBtnDisabled]}
-              activeOpacity={0.9}
-              disabled={!pricingChanged || isSavingPricing}
-              onPress={handleSavePricing}
-            >
-              {isSavingPricing ? (
-                <ActivityIndicator size="small" color="#fff" />
-              ) : (
-                <>
-                  <MaterialCommunityIcons name="content-save-outline" size={20} color="#fff" />
-                  <Text style={styles.savePricingBtnText}>Save delivery prices</Text>
-                </>
-              )}
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.sectionCard}>
-            <Text style={styles.sectionTitle}>How it works</Text>
-            {HOW_IT_WORKS.map((step, index) => (
-              <View key={step.title} style={[styles.stepRow, index < HOW_IT_WORKS.length - 1 && styles.stepRowBorder]}>
-                <View style={styles.stepNumber}>
-                  <Text style={styles.stepNumberText}>{index + 1}</Text>
-                </View>
-                <View style={styles.stepIconWrap}>
-                  <MaterialCommunityIcons name={step.icon as any} size={20} color={deliveryTheme.primary} />
-                </View>
-                <View style={styles.stepBody}>
-                  <Text style={styles.stepTitle}>{step.title}</Text>
-                  <Text style={styles.stepSub}>{step.subtitle}</Text>
-                </View>
+                    <View style={styles.timeRow}>
+                      <DeliveryTimePickerField
+                        label="Start time"
+                        value={pricing.peakConfig?.startTime || '19:00'}
+                        onChange={(startTime) => updateTimeRateConfig('peakConfig', { startTime })}
+                      />
+                      <DeliveryTimePickerField
+                        label="End time"
+                        value={pricing.peakConfig?.endTime || '21:30'}
+                        onChange={(endTime) => updateTimeRateConfig('peakConfig', { endTime })}
+                      />
+                    </View>
+                  </>
+                ) : null}
               </View>
-            ))}
-          </View>
+            </>
+          ) : null}
 
-          <View style={styles.tipCard}>
-            <MaterialCommunityIcons name="lightbulb-on-outline" size={20} color={deliveryTheme.accent} />
-            <Text style={styles.tipText}>
-              Set realistic delivery times when accepting orders — happy customers leave better reviews.
-            </Text>
-          </View>
+          {panel === 'partners' ? (
+            <View style={styles.whiteCard}>
+              {HOW_IT_WORKS.map((step, index) => (
+                <View key={step.title} style={[styles.stepRow, index < HOW_IT_WORKS.length - 1 && styles.stepBorder]}>
+                  <View style={[styles.menuIcon, { backgroundColor: '#F3EEFF' }]}>
+                    <MaterialCommunityIcons name={step.icon as any} size={16} color="#7C3AED" />
+                  </View>
+                  <View style={styles.menuBody}>
+                    <Text style={styles.menuTitle}>{step.title}</Text>
+                    <Text style={styles.menuSub}>{step.subtitle}</Text>
+                  </View>
+                </View>
+              ))}
+            </View>
+          ) : null}
         </ScrollView>
+        {panel === 'pricing' || panel === 'timing' ? <View style={styles.footer}>{saveButton}</View> : null}
+        </View>
       )}
     </ScreenSafeArea>
   );
@@ -460,183 +550,140 @@ const HomeDeliverySettingsScreen = () => {
 export default HomeDeliverySettingsScreen;
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: deliveryTheme.bg },
+  container: { flex: 1, backgroundColor: '#F7F8FA' },
+  flex: { flex: 1 },
   centerWrap: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  content: { padding: 14, paddingBottom: 28, gap: 14 },
-  heroBanner: {
-    borderRadius: 20,
-    overflow: 'hidden',
-    backgroundColor: deliveryTheme.primary,
-    ...deliveryTheme.shadow,
-  },
-  heroGlow: {
-    position: 'absolute',
-    width: 180,
-    height: 180,
-    borderRadius: 90,
-    backgroundColor: 'rgba(255,255,255,0.12)',
-    top: -40,
-    right: -30,
-  },
-  heroContent: { padding: 22, alignItems: 'center', gap: 10 },
-  heroIconCircle: {
-    width: 64,
-    height: 64,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 4,
-  },
-  heroTitle: { fontSize: 22, fontWeight: '800', color: '#fff' },
-  heroSub: { fontSize: 13, color: 'rgba(255,255,255,0.88)', textAlign: 'center', lineHeight: 20, paddingHorizontal: 8 },
-  statusPill: {
+  content: { padding: 12, paddingBottom: 16, gap: 8 },
+  hero: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
-    marginTop: 4,
-  },
-  statusPillOn: { backgroundColor: 'rgba(255,255,255,0.22)' },
-  statusPillOff: { backgroundColor: 'rgba(0,0,0,0.15)' },
-  statusDot: { width: 8, height: 8, borderRadius: 4 },
-  statusDotOn: { backgroundColor: '#4ADE80' },
-  statusDotOff: { backgroundColor: '#FCA5A5' },
-  statusPillText: { fontSize: 12, fontWeight: '800' },
-  statusPillTextOn: { color: '#fff' },
-  statusPillTextOff: { color: 'rgba(255,255,255,0.9)' },
-  card: {
-    backgroundColor: deliveryTheme.surface,
-    borderRadius: deliveryTheme.cardRadius,
-    borderWidth: 1,
-    borderColor: deliveryTheme.border,
-    padding: 16,
-    ...deliveryTheme.shadow,
-  },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  iconWrap: {
-    width: 48,
-    height: 48,
     borderRadius: 14,
-    backgroundColor: deliveryTheme.primaryLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  body: { flex: 1, gap: 4 },
-  title: { fontSize: 16, fontWeight: '800', color: deliveryTheme.text },
-  subtitle: { fontSize: 13, color: deliveryTheme.textMuted, lineHeight: 18 },
-  requestsBtn: {
-    backgroundColor: deliveryTheme.success,
-    borderRadius: deliveryTheme.cardRadius,
-    padding: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    ...deliveryTheme.shadow,
-  },
-  requestsBtnIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  requestsBtnTextWrap: { flex: 1, gap: 2 },
-  requestsBtnTitle: { fontSize: 16, fontWeight: '800', color: '#fff' },
-  requestsBtnSub: { fontSize: 12, color: 'rgba(255,255,255,0.85)', fontWeight: '600' },
-  infoCard: {
-    flexDirection: 'row',
+    padding: 12,
     gap: 10,
-    backgroundColor: deliveryTheme.primaryLight,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
-    padding: 14,
   },
-  infoText: { flex: 1, fontSize: 13, color: deliveryTheme.textMuted, lineHeight: 19 },
-  sectionCard: {
-    backgroundColor: deliveryTheme.surface,
-    borderRadius: deliveryTheme.cardRadius,
-    borderWidth: 1,
-    borderColor: deliveryTheme.border,
-    padding: 16,
+  heroCopy: { flex: 1, gap: 4 },
+  heroKicker: { fontSize: 10, fontWeight: '800', color: 'rgba(255,255,255,0.8)', letterSpacing: 0.5 },
+  heroTitle: { fontSize: 16, fontWeight: '800', color: '#fff' },
+  heroSub: { fontSize: 11, color: 'rgba(255,255,255,0.9)', lineHeight: 15 },
+  livePill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 4,
+    backgroundColor: '#22C55E',
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    marginTop: 2,
+  },
+  livePillOff: { backgroundColor: 'rgba(255,255,255,0.2)' },
+  liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#fff' },
+  liveDotOff: { backgroundColor: '#F8FAFC' },
+  liveText: { fontSize: 10, fontWeight: '700', color: '#fff' },
+  liveTextOff: { color: '#fff' },
+  heroArt: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  heroPin: { position: 'absolute', top: 8, right: 8 },
+  menuCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    padding: 10,
     ...deliveryTheme.shadow,
   },
-  sectionTitle: { fontSize: 15, fontWeight: '800', color: deliveryTheme.text, marginBottom: 8 },
-  sectionSub: { fontSize: 12, color: deliveryTheme.textMuted, lineHeight: 18, marginBottom: 12 },
-  fieldGroup: { marginBottom: 12, gap: 6 },
-  fieldLabel: { fontSize: 12, fontWeight: '700', color: deliveryTheme.textMuted },
+  menuIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  menuBody: { flex: 1, gap: 1 },
+  menuTitle: { fontSize: 13, fontWeight: '800', color: '#0F172A' },
+  menuSub: { fontSize: 11, color: '#64748B', lineHeight: 15 },
+  pageLead: { fontSize: 13, color: '#64748B', lineHeight: 18, marginBottom: 2 },
+  whiteCard: {
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    padding: 12,
+    gap: 8,
+    ...deliveryTheme.shadow,
+  },
+  cardHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  amountBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    backgroundColor: '#F8FAFC',
+    paddingHorizontal: 10,
+    minHeight: 40,
+  },
+  rupee: { fontSize: 14, fontWeight: '800', color: '#94A3B8' },
+  amountInput: { flex: 1, fontSize: 15, fontWeight: '800', color: '#0F172A', paddingVertical: 6 },
+  perKm: { fontSize: 14, fontWeight: '700', color: '#94A3B8' },
+  slotRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  fieldLabel: { fontSize: 12, fontWeight: '700', color: '#64748B' },
   input: {
     borderWidth: 1,
-    borderColor: deliveryTheme.border,
+    borderColor: '#E2E8F0',
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 15,
-    fontWeight: '600',
-    color: deliveryTheme.text,
-    backgroundColor: deliveryTheme.bg,
+    fontWeight: '700',
+    color: '#0F172A',
+    backgroundColor: '#F8FAFC',
   },
-  subSection: {
-    marginTop: 4,
-    marginBottom: 8,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: deliveryTheme.borderLight,
-    gap: 4,
-  },
-  subSectionRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 },
-  subSectionBody: { flex: 1, gap: 2 },
-  subSectionTitle: { fontSize: 14, fontWeight: '800', color: deliveryTheme.text },
-  subSectionSub: { fontSize: 12, color: deliveryTheme.textMuted, lineHeight: 17 },
   timeRow: { flexDirection: 'row', gap: 10 },
-  timeField: { flex: 1 },
-  savePricingBtn: {
-    marginTop: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: deliveryTheme.primary,
-    borderRadius: 14,
-    paddingVertical: 14,
-  },
-  savePricingBtnDisabled: { opacity: 0.5 },
-  savePricingBtnText: { fontSize: 15, fontWeight: '800', color: '#fff' },
-  stepRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 12 },
-  stepRowBorder: { borderBottomWidth: 1, borderBottomColor: deliveryTheme.borderLight },
-  stepNumber: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: deliveryTheme.primaryLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepNumberText: { fontSize: 11, fontWeight: '800', color: deliveryTheme.primary },
-  stepIconWrap: {
-    width: 36,
-    height: 36,
+  saveBtn: {
+    backgroundColor: '#2F5BEA',
     borderRadius: 10,
-    backgroundColor: deliveryTheme.bg,
+    minHeight: 42,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  stepBody: { flex: 1, gap: 2 },
-  stepTitle: { fontSize: 14, fontWeight: '800', color: deliveryTheme.text },
-  stepSub: { fontSize: 12, color: deliveryTheme.textMuted, lineHeight: 17 },
+  saveBtnDisabled: { opacity: 0.5 },
+  saveBtnText: { fontSize: 14, fontWeight: '800', color: '#fff' },
+  footer: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 16,
+    backgroundColor: '#F7F8FA',
+  },
   tipCard: {
     flexDirection: 'row',
     gap: 10,
-    backgroundColor: deliveryTheme.accentLight,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#FED7AA',
+    backgroundColor: '#E8F0FF',
+    borderRadius: 16,
     padding: 14,
   },
-  tipText: { flex: 1, fontSize: 12, color: '#9A3412', lineHeight: 18, fontWeight: '600' },
+  tipText: { flex: 1, fontSize: 12, color: '#1E3A8A', lineHeight: 18, fontWeight: '600' },
+  infoBlue: { backgroundColor: '#E8F0FF', borderRadius: 12, padding: 12 },
+  infoBlueText: { fontSize: 12, color: '#1D4ED8', lineHeight: 18, fontWeight: '600' },
+  infoGreen: { backgroundColor: '#DCFCE7', borderRadius: 12, padding: 12 },
+  infoGreenText: { fontSize: 12, color: '#166534', lineHeight: 18, fontWeight: '600' },
+  staticAmount: { flex: 1, fontSize: 18, fontWeight: '800', color: '#94A3B8', paddingVertical: 10 },
+  timingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#E8F0FF',
+    borderRadius: 16,
+    padding: 14,
+  },
+  bannerTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 },
+  stepRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
+  stepBorder: { borderBottomWidth: 1, borderBottomColor: '#EEF2F7', paddingBottom: 14, marginBottom: 6 },
 });

@@ -33,13 +33,18 @@ import {
     validateFieldChecks,
 } from '../../../helpers/formValidationUtils';
 import { isShopBusinessAddressComplete, resolveShopAreaLabel } from '../../../helpers/addressUtils';
+import { runIfCanEditMerchant } from '../../../helpers/editRequest';
+import { EDIT_WIZARD_PARAMS, isEditWizardRoute } from '../../../helpers/editWizard';
+import { resolveSavedShopName } from '../../../helpers/shopDraftFields';
+import EditWizardProgress from '../../../components/EditWizardProgress';
 
 const { width } = Dimensions.get('window');
 
 const ShopDetailsView = () => {
     const navigation = useNavigation<any>();
     const route = useRoute<any>();
-    const { authToken, shopDraft, saveShopDraft, merchant, storeBrandingDraft } = useAppContext();
+    const { authToken, shopDraft, saveShopDraft, merchant, storeBrandingDraft, accountAccess, merchantProfileSnapshot } = useAppContext();
+    const isWizard = isEditWizardRoute(route);
     const scrollBottomPadding = useStickyFooterScrollPadding();
 
     // State for categories
@@ -55,7 +60,9 @@ const ShopDetailsView = () => {
             ? shopDraft.subCategoryIds
             : (shopDraft.subCategoryId ? [shopDraft.subCategoryId] : []),
     );
-    const [shopName, setShopName] = useState(shopDraft.shopName);
+    const [shopName, setShopName] = useState(
+        resolveSavedShopName(shopDraft, merchantProfileSnapshot?.shop, merchantProfileSnapshot?.merchantShop),
+    );
     const [shopAddress, setShopAddress] = useState(shopDraft.address);
     const [shopAddress1, setShopAddress1] = useState(shopDraft.address1 || '');
     const [city, setCity] = useState(shopDraft.city);
@@ -163,8 +170,13 @@ const ShopDetailsView = () => {
     }, [authToken, selectedCategoryId, selectedSubCategoryIds]);
 
     const syncLocalStateFromShopDraft = React.useCallback(() => {
-        if (shopDraft.shopName) {
-            setShopName(shopDraft.shopName);
+        const nextShopName = resolveSavedShopName(
+            shopDraft,
+            merchantProfileSnapshot?.shop,
+            merchantProfileSnapshot?.merchantShop,
+        );
+        if (nextShopName) {
+            setShopName(nextShopName);
         }
         if (shopDraft.categoryId) {
             setSelectedCategoryId(shopDraft.categoryId);
@@ -205,6 +217,7 @@ const ShopDetailsView = () => {
         shopDraft.longitude,
         shopDraft.subCategoryIds,
         shopDraft.subCategories,
+        merchantProfileSnapshot,
     ]);
 
     useEffect(() => {
@@ -303,28 +316,33 @@ const ShopDetailsView = () => {
     return (
         <ScreenSafeArea style={styles.container} edges={['top']}>
             {/* Header */}
-            <ScreenHeader title="Merchant Profile" />
+            <ScreenHeader title={isWizard ? 'Store details' : 'Merchant Profile'} />
 
             <ScrollView
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}
             >
-                {/* Progress Bar Section */}
-                <View style={styles.progressContainer}>
-                    <View style={styles.progressTextRow}>
-                        <Text style={styles.progressLabel}>Shop Details</Text>
-                        <Text style={styles.stepLabel}>Step 2 of 3</Text>
+                {isWizard ? (
+                    <EditWizardProgress step={2} />
+                ) : (
+                    <View style={styles.progressContainer}>
+                        <View style={styles.progressTextRow}>
+                            <Text style={styles.progressLabel}>Shop Details</Text>
+                            <Text style={styles.stepLabel}>Step 2 of 3</Text>
+                        </View>
+                        <View style={styles.progressBarBg}>
+                            <View style={[styles.progressBarFill, { width: '66%' }]} />
+                        </View>
                     </View>
-                    <View style={styles.progressBarBg}>
-                        <View style={[styles.progressBarFill, { width: '66%' }]} />
-                    </View>
-                </View>
+                )}
 
                 {/* Content */}
                 <View style={styles.content}>
-                    <Text style={styles.title}>Tell us about your shop</Text>
+                    <Text style={styles.title}>{isWizard ? 'Store details' : 'Tell us about your shop'}</Text>
                     <Text style={styles.subtitle}>
-                        Help customers find you by providing accurate information about your business.
+                        {isWizard
+                            ? 'Update shop name, category and address. These stay on this phone until you submit at the last step.'
+                            : 'Help customers find you by providing accurate information about your business.'}
                     </Text>
 
                     {/* Shop Name Card */}
@@ -495,7 +513,13 @@ const ShopDetailsView = () => {
                                 </Text>
                                 <TouchableOpacity
                                     style={styles.photoCta}
-                                    onPress={() => navigation.navigate('StoreFrontPhoto')}
+                                    onPress={() => {
+                                        try {
+                                            navigation.navigate('StoreFrontPhoto');
+                                        } catch {
+                                            appAlert('Could not open photo', 'Please try again from Continue at the bottom.');
+                                        }
+                                    }}
                                     activeOpacity={0.85}
                                 >
                                     <MaterialCommunityIcons name="camera-outline" size={16} color={colors.primaryDark} />
@@ -551,6 +575,9 @@ const ShopDetailsView = () => {
                 <TouchableOpacity 
                     style={styles.continueButton}
                     onPress={async () => {
+                        if (!isWizard && !runIfCanEditMerchant(accountAccess, () => undefined)) {
+                            return;
+                        }
                         const normalizedPhone = phone.replace(/\D/g, '').slice(-10);
                         const addressSnapshot = {
                             address: shopAddress.trim() || shopDraft.address?.trim() || '',
@@ -583,7 +610,7 @@ const ShopDetailsView = () => {
                         }
                         setFieldErrors({});
 
-                        await saveShopDraft({
+                        const nextShopDraft = {
                             shopName,
                             categoryId: selectedCategoryId,
                             category: selectedCategory,
@@ -607,14 +634,24 @@ const ShopDetailsView = () => {
                                 : typeof shopDraft.latitude === 'number' && typeof shopDraft.longitude === 'number'
                                   ? { latitude: shopDraft.latitude, longitude: shopDraft.longitude }
                                   : {}),
-                        });
+                        };
+                        await saveShopDraft(nextShopDraft);
+                        if (isWizard) {
+                            navigation.navigate('FinalizingDetails', { ...EDIT_WIZARD_PARAMS, shopSnapshot: nextShopDraft });
+                            return;
+                        }
                         navigation.navigate(
                             storeBrandingDraft.storeFrontUploaded ? 'FinalizingDetails' : 'StoreFrontPhoto',
+                            { shopSnapshot: nextShopDraft },
                         );
                     }}
                 >
                     <Text style={styles.continueButtonText}>
-                        {storeBrandingDraft.storeFrontUploaded ? 'Continue to branding' : 'Continue to Premise Photo'}
+                        {isWizard
+                            ? 'Next: Store look'
+                            : storeBrandingDraft.storeFrontUploaded
+                              ? 'Continue to branding'
+                              : 'Continue to Premise Photo'}
                     </Text>
                     <Feather name="arrow-right" size={20} color={colors.white} />
                 </TouchableOpacity>

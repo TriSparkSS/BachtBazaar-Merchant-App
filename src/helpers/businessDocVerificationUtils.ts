@@ -1,12 +1,14 @@
 import { normalizeBusinessDocUiTitle } from './profileDocumentUtils';
 
-export type BusinessDocUploadType = 'GST' | 'PAN' | 'FSSAI' | 'TRADE' | 'SHOP';
+export type BusinessDocUploadType = 'GST' | 'PAN' | 'FSSAI' | 'TRADE' | 'SHOP' | 'UDHYAM';
 
-export type BusinessDocVerificationKind = 'gst' | 'pan' | 'fssai';
+export type BusinessDocVerificationKind = 'gst' | 'pan' | 'fssai' | 'udhyam';
 
 const DOC_TITLE_TO_UPLOAD: Record<string, BusinessDocUploadType> = {
   'GST Certificate': 'GST',
   PAN: 'PAN',
+  Udyam: 'UDHYAM',
+  Udhyam: 'UDHYAM',
   'FSSAI License': 'FSSAI',
   'Trade License': 'TRADE',
   'Shop Registration': 'SHOP',
@@ -15,6 +17,8 @@ const DOC_TITLE_TO_UPLOAD: Record<string, BusinessDocUploadType> = {
 const DOC_TITLE_TO_VERIFY: Record<string, BusinessDocVerificationKind> = {
   'GST Certificate': 'gst',
   PAN: 'pan',
+  Udyam: 'udhyam',
+  Udhyam: 'udhyam',
   'FSSAI License': 'fssai',
 };
 
@@ -33,6 +37,11 @@ export const supportsOnlineRegistryVerification = (selectedDocTitle: string): bo
 
 export const isBusinessPanDocSelected = (selectedDocTitle: string): boolean =>
   normalizeBusinessDocUiTitle(selectedDocTitle) === 'PAN';
+
+export const isBusinessUdhyamDocSelected = (selectedDocTitle: string): boolean => {
+  const title = normalizeBusinessDocUiTitle(selectedDocTitle);
+  return title === 'Udyam' || title === 'Udhyam';
+};
 
 export const isPanDobFormatValid = (dob: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(dob.trim());
 
@@ -64,6 +73,8 @@ export const verificationKindLabel = (kind: BusinessDocVerificationKind): string
       return 'GST';
     case 'pan':
       return 'PAN';
+    case 'udhyam':
+      return 'Udyam';
     case 'fssai':
       return 'FSSAI';
     default:

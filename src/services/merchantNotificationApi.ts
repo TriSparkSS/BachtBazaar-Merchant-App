@@ -1,7 +1,7 @@
 import { apiRequest } from './apiClient';
+import { MERCHANT_API_BASE, MERCHANTS_API_BASE } from '../config/env';
 
-const MERCHANTS_API_BASE = 'https://bachatbazaar.tech/api/merchants';
-const MERCHANT_NOTIFY_API = 'https://bachatbazaar.tech/api/merchant/notify';
+const MERCHANT_NOTIFY_API = `${MERCHANT_API_BASE}/notify`;
 
 export const saveMerchantFcmTokenRequest = (token: string, fcmToken: string) =>
   apiRequest<{ success: boolean; message?: string }>(`${MERCHANTS_API_BASE}/fcm-token`, {

@@ -13,6 +13,7 @@ import ScreenSafeArea from '../../../../components/ScreenSafeArea';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { colors } from '../../../../helpers/styles';
+import { API_HOST } from '../../../../config/env';
 import { formatRupee } from '../../../../helpers/currency';
 import ScreenHeader from '../../../../components/ScreenHeader';
 import { useAppContext } from '../../../../context/AppContext';
@@ -37,8 +38,8 @@ const resolveImageUri = (value: any): string => {
   const toAbsolute = (uri: string) => {
     if (!uri) return '';
     if (/^(https?:|file:|content:|data:)/i.test(uri)) return uri;
-    if (uri.startsWith('/')) return `https://bachatbazaar.tech${uri}`;
-    return `https://bachatbazaar.tech/${uri}`;
+    if (uri.startsWith('/')) return `${API_HOST}${uri}`;
+    return `${API_HOST}/${uri}`;
   };
   const normalize = (uri: string) => encodeURI(uri.trim());
   if (!value) return '';

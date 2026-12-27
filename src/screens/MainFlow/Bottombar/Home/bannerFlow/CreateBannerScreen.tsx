@@ -15,6 +15,8 @@ import {
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import ScreenSafeArea from '../../../../../components/ScreenSafeArea';
+import { TermsBulletField, TermsBulletList } from '../../../../../components/TermsBulletField';
+import { withTermBullets } from '../../../../../helpers/termsBullets';
 import ScreenFooter from '../../../../../components/ScreenFooter';
 import ScreenHeader from '../../../../../components/ScreenHeader';
 import { useStickyFooterScrollPadding } from '../../../../../helpers/safeArea';
@@ -25,6 +27,7 @@ import { resolveStoreCoordinates } from '../../../../../helpers/deviceLocation';
 import { compressImageIfNeeded, pickCompressedImage } from '../../../../../helpers/imageCompression';
 import { cropImageToAspectRatio } from '../../../../../helpers/cropImageToAspectRatio';
 import OfferFeedbackModal from '../../../../../components/OfferFeedbackModal';
+import BannerPublishCelebration from '../../../../../components/BannerPublishCelebration';
 import DisplayableImage from '../../../../../components/DisplayableImage';
 import {
   BannerType,
@@ -129,6 +132,9 @@ const CreateBannerScreen = () => {
   const [isPublishing, setIsPublishing] = useState(false);
   const [feedbackOfferId, setFeedbackOfferId] = useState('');
   const [feedbackOfferTitle, setFeedbackOfferTitle] = useState('');
+  const [celebrateVisible, setCelebrateVisible] = useState(false);
+  const [celebrateTitle, setCelebrateTitle] = useState('');
+  const celebrateNextRef = useRef<(() => void) | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [activeBanner, setActiveBanner] = useState<MerchantOffer | null>(null);
   const [isCheckingActiveBanner, setIsCheckingActiveBanner] = useState(true);
@@ -495,7 +501,7 @@ const CreateBannerScreen = () => {
       }
 
       const fullDescription = attachTermsEnabled && termsText.trim()
-        ? `${description.trim()}\n\nTerms & Conditions:\n${termsText.trim()}`
+        ? `${description.trim()}\n\nTerms & Conditions:\n${withTermBullets(termsText)}`
         : description.trim();
 
       const response = await createBannerRequest({
@@ -515,15 +521,17 @@ const CreateBannerScreen = () => {
       });
 
       const offerId = extractPublishedOfferId(response);
-      if (offerId) {
-        setFeedbackOfferTitle(title.trim());
-        setFeedbackOfferId(offerId);
-        return;
-      }
-
-      appAlert('Banner published', 'Your banner campaign is now live.', [
-        { text: 'OK', onPress: () => navigation.navigate('BottomStack', { screen: 'BannerScreen' }) },
-      ]);
+      const publishedTitle = title.trim();
+      setCelebrateTitle(publishedTitle);
+      celebrateNextRef.current = () => {
+        if (offerId) {
+          setFeedbackOfferTitle(publishedTitle);
+          setFeedbackOfferId(offerId);
+          return;
+        }
+        navigation.navigate('BottomStack', { screen: 'BannerScreen' });
+      };
+      setCelebrateVisible(true);
     } catch (error: any) {
       appAlert('Publish failed', error?.message || 'Unable to publish banner right now.');
     } finally {
@@ -790,18 +798,16 @@ const CreateBannerScreen = () => {
         </View>
         {attachTermsEnabled ? (
           <View style={[styles.inputWrap, fieldErrors.terms && styles.inputWrapError]}>
-            <TextInput
+            <TermsBulletField
               style={[styles.input, styles.termsInput]}
               value={termsText}
+              maxLength={TERMS_MAX}
+              editable={!hasActiveBanner}
               onChangeText={(value) => {
                 setTermsText(value.slice(0, TERMS_MAX));
                 clearFieldError('terms');
               }}
-              placeholder="Write terms & conditions for this banner"
-              placeholderTextColor="#9CA3AF"
-              multiline
-              maxLength={TERMS_MAX}
-              editable={!hasActiveBanner}
+              placeholder="• Write terms & conditions for this banner"
             />
             <Text style={styles.charCount}>{termsText.length}/{TERMS_MAX}</Text>
           </View>
@@ -1006,7 +1012,7 @@ const CreateBannerScreen = () => {
       {attachTermsEnabled && termsText.trim() ? (
         <FormSectionCard>
           <Text style={styles.descriptionCardTitle}>Terms & Conditions</Text>
-          <Text style={styles.descriptionCardText}>{termsText.trim()}</Text>
+          <TermsBulletList text={termsText} textStyle={styles.descriptionCardText} />
         </FormSectionCard>
       ) : null}
     </>
@@ -1020,12 +1026,7 @@ const CreateBannerScreen = () => {
         rightElement={
           <TouchableOpacity
             style={styles.helpBtn}
-            onPress={() =>
-              appAlert(
-                'Banner help',
-                'Publish one banner at a time. It stays live for your selected dates, then moves to Draft automatically so you can publish the next one.',
-              )
-            }
+            onPress={() => navigation.navigate('HelpCenterScreen')}
           >
             <MaterialCommunityIcons name="help-circle-outline" size={18} color="#64748B" />
             <Text style={styles.helpBtnText}>Help</Text>
@@ -1127,6 +1128,17 @@ const CreateBannerScreen = () => {
           </View>
         </View>
       </Modal>
+
+      <BannerPublishCelebration
+        visible={celebrateVisible}
+        bannerTitle={celebrateTitle}
+        onFinished={() => {
+          setCelebrateVisible(false);
+          const next = celebrateNextRef.current;
+          celebrateNextRef.current = null;
+          next?.();
+        }}
+      />
 
       {authToken ? (
         <OfferFeedbackModal

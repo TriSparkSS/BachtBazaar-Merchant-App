@@ -10,10 +10,24 @@ export type RewardCategory =
   | 'bogo'
   | 'free_item'
   | 'custom'
+  | 'combo'
   | 'generic';
+
+export const isComboOfferType = (type: MerchantOfferType | null | undefined): boolean => {
+  const value = String(type?.value || '').trim().toLowerCase();
+  const label = String(type?.label || '').trim().toLowerCase();
+  return value === 'combo_offer' || label === 'combo offer';
+};
+
+export const isFirstOfferType = (type: MerchantOfferType | null | undefined): boolean => {
+  const value = String(type?.value || '').trim().toLowerCase();
+  const label = String(type?.label || '').trim().toLowerCase();
+  return value === 'first offer' || label === 'add your first offer';
+};
 
 export const getRewardCategory = (type: MerchantOfferType | null | undefined): RewardCategory => {
   const token = `${type?.label || ''} ${type?.value || ''} ${type?.description || ''}`.toLowerCase();
+  if (isComboOfferType(type) || token.includes('combo_offer') || token.includes('combo offer')) return 'combo';
   if (token.includes('buy 1') || token.includes('bogo') || token.includes('buy one get')) return 'bogo';
   if (token.includes('free item') || (token.includes('free') && token.includes('item'))) return 'free_item';
   if (token.includes('custom reward') || (token.includes('custom') && token.includes('reward'))) return 'custom';
@@ -38,6 +52,8 @@ export const getCategoryTheme = (category: RewardCategory) => {
       return { accent: '#CA8A04', soft: '#FEFCE8', border: '#FEF08A', example: 'FREE ITEM' };
     case 'custom':
       return { accent: '#DB2777', soft: '#FDF2F8', border: '#FBCFE8', example: 'EXTRA GIFT' };
+    case 'combo':
+      return { accent: '#EA580C', soft: '#FFF7ED', border: '#FED7AA', example: 'COMBO DEAL' };
     default:
       return { accent: '#64748B', soft: '#F8FAFC', border: '#E2E8F0', example: 'SPECIAL OFFER' };
   }

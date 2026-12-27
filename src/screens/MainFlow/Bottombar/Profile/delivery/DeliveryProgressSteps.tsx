@@ -30,7 +30,7 @@ const DeliveryProgressSteps = ({ status }: Props) => {
               >
                 <MaterialCommunityIcons
                   name={(isDone ? 'check' : step.icon) as any}
-                  size={isActive ? 16 : 14}
+                  size={12}
                   color={isActive || isDone ? '#fff' : deliveryTheme.textSoft}
                 />
               </View>
@@ -54,33 +54,32 @@ const styles = StyleSheet.create({
   wrap: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    backgroundColor: deliveryTheme.surface,
-    borderRadius: deliveryTheme.cardRadius,
+    backgroundColor: '#fff',
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: deliveryTheme.border,
-    paddingVertical: 16,
-    paddingHorizontal: 10,
-    ...deliveryTheme.shadow,
+    borderColor: '#EEF2F7',
+    paddingVertical: 10,
+    paddingHorizontal: 8,
   },
-  stepCol: { flex: 1, alignItems: 'center', gap: 8 },
+  stepCol: { flex: 1, alignItems: 'center', gap: 4 },
   connector: {
-    width: 16,
+    width: 12,
     height: 2,
-    backgroundColor: deliveryTheme.border,
-    marginTop: 15,
+    backgroundColor: '#E2E8F0',
+    marginTop: 11,
     borderRadius: 1,
   },
-  connectorDone: { backgroundColor: deliveryTheme.success },
+  connectorDone: { backgroundColor: '#2F5BEA' },
   dot: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  dotActive: { backgroundColor: deliveryTheme.success, borderWidth: 3, borderColor: '#DCFCE7' },
-  dotDone: { backgroundColor: deliveryTheme.successDark },
-  dotIdle: { backgroundColor: '#F8FAFC', borderWidth: 1.5, borderColor: deliveryTheme.border },
-  label: { fontSize: 10, fontWeight: '700', color: deliveryTheme.textSoft, textAlign: 'center' },
-  labelActive: { color: deliveryTheme.successDark, fontWeight: '800' },
+  dotActive: { backgroundColor: '#2F5BEA' },
+  dotDone: { backgroundColor: '#22C55E' },
+  dotIdle: { backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' },
+  label: { fontSize: 9, fontWeight: '700', color: '#94A3B8', textAlign: 'center' },
+  labelActive: { color: '#2F5BEA', fontWeight: '800' },
 });

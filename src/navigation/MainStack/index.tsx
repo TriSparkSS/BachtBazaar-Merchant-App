@@ -35,6 +35,10 @@ export const MainStack = () => {
                 <MainStackNav.Screen component={screens.BusinessAddress} name={'BusinessAddress'} />
                 <MainStackNav.Screen component={screens.StoreFrontPhoto} name={'StoreFrontPhoto'} />
                 <MainStackNav.Screen component={screens.AddOfferScreen} name={'AddOfferScreen'} />
+                <MainStackNav.Screen component={screens.OfferCameraScreen} name={'OfferCameraScreen'} />
+                <MainStackNav.Screen component={screens.CreateComboOfferScreen} name={'CreateComboOfferScreen'} />
+                <MainStackNav.Screen component={screens.CreateFirstOfferScreen} name={'CreateFirstOfferScreen'} />
+                <MainStackNav.Screen component={screens.ComboOffersScreen} name={'ComboOffersScreen'} />
                 <MainStackNav.Screen component={screens.CreateBannerScreen} name={'CreateBannerScreen'} />
                 <MainStackNav.Screen component={screens.CreateCalendarOfferScreen} name={'CreateCalendarOfferScreen'} />
                 <MainStackNav.Screen component={screens.OfferTemplateEditorScreen} name={'OfferTemplateEditorScreen'} />

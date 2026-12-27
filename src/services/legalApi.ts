@@ -1,6 +1,7 @@
 import { apiRequest } from './apiClient';
+import { API_ROOT } from '../config/env';
 
-const LEGAL_API_BASE = 'https://bachatbazaar.tech/api/legal';
+const LEGAL_API_BASE = `${API_ROOT}/legal`;
 
 export type LegalDocument = {
   _id: string;

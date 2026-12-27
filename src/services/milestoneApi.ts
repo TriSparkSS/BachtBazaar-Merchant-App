@@ -1,6 +1,7 @@
 import { apiRequest } from './apiClient';
+import { MERCHANT_API_BASE } from '../config/env';
 
-const MILESTONES_API_BASE = 'https://bachatbazaar.tech/api/merchant/milestones';
+const MILESTONES_API_BASE = `${MERCHANT_API_BASE}/milestones`;
 
 export type MilestoneActionType = 'REDEEM' | 'CLAIM' | 'OFFER_CLICK' | 'FOOTFALL_VISIT';
 
@@ -187,6 +188,7 @@ export const createUserMilestoneRequest = (
     rewardDescription: string;
     expiryDays: number;
     actionType: MilestoneActionType | string;
+    product_id?: string[];
   },
 ) =>
   apiRequest<{ success: boolean; message?: string; data?: UserMilestone[] }>(`${MILESTONES_API_BASE}/create`, {
@@ -199,6 +201,7 @@ export const createUserMilestoneRequest = (
       rewardDescription: params.rewardDescription.trim(),
       expiryDays: params.expiryDays,
       actionType: normalizeMilestoneActionType(params.actionType),
+      ...(params.product_id?.length ? { product_id: params.product_id } : {}),
     },
   }).then((response) => ({
     ...response,

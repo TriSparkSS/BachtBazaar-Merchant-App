@@ -38,11 +38,13 @@ import {
   Subcategory,
   updateMerchantServiceRequest,
 } from '../../../../services/merchantApi';
+import { API_HOST } from '../../../../config/env';
 import { pickCompressedImage } from '../../../../helpers/imageCompression';
 import {
   buildCategoryValidationMessage,
   filterSubcategoriesForShop,
   OBJECT_ID_REGEX,
+  catalogMatchesMerchantCategory,
   resolveCategoryIdFromDraft,
   resolveSubcategoryIdFromDraft,
 } from '../../../../helpers/shopCategoryUtils';
@@ -56,7 +58,7 @@ import {
 type PickMode = 'camera' | 'gallery';
 const MAX_SERVICE_IMAGES = 10;
 const SUGGESTION_DEBOUNCE_MS = 350;
-const MEDIA_BASE = 'https://bachatbazaar.tech';
+const MEDIA_BASE = API_HOST;
 
 const toAbsoluteMediaUrl = (value?: string) => {
   if (!value) return '';
@@ -151,9 +153,7 @@ const AddServiceScreen = () => {
     String(editingService?.description || requestDraft?.description || ''),
   );
   const [categoryId, setCategoryId] = useState(resolveIdValue(editingService?.category_id) || shopDraft.categoryId || '');
-  const [subcategoryId, setSubcategoryId] = useState(
-    resolveIdValue(editingService?.subcategory_id) || shopDraft.subCategoryId || shopDraft.subCategory || '',
-  );
+  const [subcategoryId, setSubcategoryId] = useState(resolveIdValue(editingService?.subcategory_id));
   const [price, setPrice] = useState(String(editingService?.price ?? requestDraft?.price ?? ''));
   const [discountedPrice, setDiscountedPrice] = useState(String(editingService?.discounted_price ?? ''));
   const [pricingType, setPricingType] = useState<ServicePricingType>(editingService?.pricing_type || 'fixed');
@@ -208,9 +208,8 @@ const AddServiceScreen = () => {
     setDescription(suggestion.description || '');
 
     const nextCategoryId = resolveIdValue(suggestion.category_id);
-    const nextSubcategoryId = resolveIdValue(suggestion.subcategory_id);
     if (nextCategoryId) setCategoryId(nextCategoryId);
-    if (nextSubcategoryId) setSubcategoryId(nextSubcategoryId);
+    setSubcategoryId('');
 
     if (suggestion.suggested_price != null && Number.isFinite(Number(suggestion.suggested_price))) {
       const suggested = String(suggestion.suggested_price);
@@ -249,7 +248,7 @@ const AddServiceScreen = () => {
         if (target === 'name') setIsNameSuggestionsLoading(true);
         else setIsPanelSuggestionsLoading(true);
         const response = await fetchServiceSuggestionsRequest(authToken, trimmed);
-        const list = response.suggestions || [];
+        const list = (response.suggestions || []).filter((item) => catalogMatchesMerchantCategory(item, shopDraft));
         if (target === 'name') {
           setNameSuggestions(list);
           setShowNameSuggestions(list.length > 0);
@@ -264,7 +263,7 @@ const AddServiceScreen = () => {
         else setIsPanelSuggestionsLoading(false);
       }
     },
-    [authToken, isEditMode],
+    [authToken, isEditMode, shopDraft],
   );
 
   useEffect(() => {
@@ -382,17 +381,11 @@ const AddServiceScreen = () => {
         const list = filterSubcategoriesForShop(response?.subcategories || [], shopDraft);
         setSubcategories(list);
 
-        const resolvedFromDraft = resolveSubcategoryIdFromDraft(subcategoryId, list, shopDraft);
-        if (resolvedFromDraft && resolvedFromDraft !== subcategoryId) {
-          setSubcategoryId(resolvedFromDraft);
-        } else if (!subcategoryId && list.length) {
-          setSubcategoryId(list[0]._id || '');
-        } else if (
-          subcategoryId &&
-          !OBJECT_ID_REGEX.test(subcategoryId) &&
-          !list.some((sub) => (sub._id || sub.value || sub.name || '') === subcategoryId)
-        ) {
-          setSubcategoryId(list[0]?._id || resolvedFromDraft || '');
+        if (isEditMode) {
+          const resolvedFromDraft = resolveSubcategoryIdFromDraft(subcategoryId, list, shopDraft);
+          if (resolvedFromDraft && resolvedFromDraft !== subcategoryId) {
+            setSubcategoryId(resolvedFromDraft);
+          }
         }
       } catch (error) {
         setSubcategories([]);
@@ -739,7 +732,7 @@ const AddServiceScreen = () => {
               );
             })}
           </View>
-          <Field label="Base price" prefix="₹" value={price} onChangeText={setPrice} placeholder="2500" keyboardType="numeric" />
+          <Field label="Service price" prefix="₹" value={price} onChangeText={setPrice} placeholder="2500" keyboardType="numeric" />
           <Field label="Offer price (optional)" prefix="₹" value={discountedPrice} onChangeText={setDiscountedPrice} placeholder="1999" keyboardType="numeric" />
 
           <Text style={styles.groupTitle}>Service provider</Text>

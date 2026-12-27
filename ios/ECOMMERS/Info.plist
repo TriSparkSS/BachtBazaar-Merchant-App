@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Bachat Bazaar Merchant</string>
+	<string>NearEt Merchant</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -34,19 +34,25 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>BachatBazaar uses the camera to scan customer QR codes.</string>
+	<string>NearEt Merchant uses the camera to scan customer QR codes.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>BachatBazaar uses your location to show nearby offers and customer requests.</string>
+	<string>NearEt Merchant uses your location to show nearby offers and customer requests.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>BachatBazaar uses the microphone to record customer journal voice notes.</string>
+	<string>NearEt Merchant uses the microphone to record customer journal voice notes.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>BachatBazaar saves your customized store QR code to your photo library.</string>
+	<string>NearEt Merchant saves your customized store QR code to your photo library.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>BachatBazaar saves your customized store QR code to your photo library.</string>
+	<string>NearEt Merchant saves your customized store QR code to your photo library.</string>
 	<key>RCTNewArchEnabled</key>
 	<true/>
 	<key>UIAppFonts</key>
 	<array>
+		<string>Poppins-Regular.ttf</string>
+		<string>Poppins-Medium.ttf</string>
+		<string>Poppins-SemiBold.ttf</string>
+		<string>Poppins-Bold.ttf</string>
+		<string>Poppins-Italic.ttf</string>
+		<string>Poppins-SemiBoldItalic.ttf</string>
 		<string>AntDesign.ttf</string>
 		<string>Entypo.ttf</string>
 		<string>EvilIcons.ttf</string>

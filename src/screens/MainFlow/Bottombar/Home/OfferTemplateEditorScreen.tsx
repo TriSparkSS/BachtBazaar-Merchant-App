@@ -21,6 +21,7 @@ import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityI
 import { ScreenBackButton } from '../../../../components/ScreenHeader';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { pickOfferSquareImageOrNull } from '../../../../helpers/pickOfferSquareImage';
+import { openOfferCamera } from '../../../../helpers/offerCameraSession';
 import { appAlert } from '../../../../services/dialogService';
 import { resolveDisplayableImageUri } from '../../../../helpers/resolveDisplayableImageUri';
 import { computeCanvasSize, getImageDimensions } from '../../../../helpers/templateCanvasUtils';
@@ -561,14 +562,17 @@ const OfferTemplateEditorScreen = () => {
   const pickImageFromSource = useCallback(
     async (source: 'camera' | 'gallery', replace: boolean) => {
       try {
-        const cropped = await pickOfferSquareImageOrNull(source, `offer-image-${Date.now()}.jpg`);
+        const fileName = `offer-image-${Date.now()}.jpg`;
+        const cropped = source === 'camera'
+          ? await openOfferCamera(navigation, fileName)
+          : await pickOfferSquareImageOrNull(source, fileName);
         if (!cropped?.uri) return;
         applyPickedEditorImage(cropped.uri, replace);
       } catch (error: any) {
         appAlert('Image crop failed', error?.message || 'Unable to prepare image.');
       }
     },
-    [applyPickedEditorImage],
+    [applyPickedEditorImage, navigation],
   );
 
   const pickImage = useCallback(

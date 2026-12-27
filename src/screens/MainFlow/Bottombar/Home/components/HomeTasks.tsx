@@ -23,18 +23,25 @@ import {
     updateOfferClaimLimitRequest,
 } from '../../../../../services/merchantApi';
 import { canToggleOfferPause, isOfferPaused } from '../bannerFlow/bannerFlowUtils';
+import {
+    fetchComboOffersRequest,
+    isComboListOffer,
+    mapComboOfferToMerchantOffer,
+    unwrapComboOffers,
+} from '../../../../../services/comboOfferApi';
+import OfferImageCarousel from '../../../../../components/OfferImageCarousel';
 import { formatOfferDiscountShort } from '../../../../../helpers/offerDiscountDisplay';
 import { appAlert } from '../../../../../services/dialogService';
 import { formatMetricCount } from '../../../../../helpers/analytics';
 import { CachedActiveOffer, loadHomeDashboardCache, mergeHomeDashboardCache } from '../../../../../helpers/homeDataCache';
 import { ActiveOffersSkeleton } from './HomeSkeletons';
 import MyPersonalGoalsSection from './MyPersonalGoalsSection';
-import { MerchantGoal } from '../../../../../services/goalApi';
-import DisplayableImage from '../../../../../components/DisplayableImage';
+import { UserMilestone } from '../../../../../services/milestoneApi';
+// import { MerchantGoal } from '../../../../../services/goalApi';
 import {
     formatOfferApprovalStatus,
     getOfferApprovalBadgeColors,
-    getOfferThumbnailDisplayUri,
+    collectOfferImageUris,
 } from '../../../../../helpers/offerMediaUtils';
 
 const { width } = Dimensions.get('window');
@@ -79,18 +86,20 @@ const HomeTasks = ({
     tourAnchorRef,
     refreshToken = 0,
     merchantUserId = '',
-    personalGoals = [],
-    personalGoalsLoading = false,
-    onRefreshPersonalGoals,
-    onCreatePersonalGoal,
+    userGoals = [],
+    userGoalsLoading = false,
+    onRefreshUserGoals,
+    onCreateUserGoal,
 }: {
     tourAnchorRef?: React.RefObject<View | null>;
     refreshToken?: number;
     merchantUserId?: string;
-    personalGoals?: MerchantGoal[];
-    personalGoalsLoading?: boolean;
-    onRefreshPersonalGoals?: () => void;
-    onCreatePersonalGoal?: () => void;
+    userGoals?: UserMilestone[];
+    userGoalsLoading?: boolean;
+    onRefreshUserGoals?: () => void;
+    onCreateUserGoal?: () => void;
+    // personalGoals?: MerchantGoal[];
+    // onCreatePersonalGoal?: () => void;
 }) => {
     const navigation = useNavigation<any>();
     const bottomTabContext = useBottomTabContext();
@@ -118,8 +127,15 @@ const HomeTasks = ({
 
             try {
                 if (shouldShowLoading) setIsOffersLoading(true);
-                const response = await fetchMerchantOffersRequest(authToken);
-                const offers = (response.data || [])
+                const [response, comboResponse] = await Promise.all([
+                    fetchMerchantOffersRequest(authToken),
+                    fetchComboOffersRequest(authToken).catch(() => ({ success: false, data: [] })),
+                ]);
+                const comboOffers = unwrapComboOffers(comboResponse)
+                    .filter((item) => !item.is_deleted)
+                    .map(mapComboOfferToMerchantOffer);
+                const regularOffers = (response.data || []).filter((item) => !isComboListOffer(item));
+                const offers = [...comboOffers, ...regularOffers]
                     .filter(isActiveOffer)
                     .sort((a, b) => {
                         const aTime = new Date(a.end_date || a.createdAt || 0).getTime();
@@ -130,6 +146,9 @@ const HomeTasks = ({
 
                 const cards = await Promise.all(
                     offers.map(async (offer) => {
+                        if (isComboListOffer(offer)) {
+                            return { offer, claimsCount: 0 };
+                        }
                         try {
                             const analytics = await fetchOfferAnalyticsRequest(authToken, offer._id);
                             return {
@@ -312,20 +331,14 @@ const HomeTasks = ({
                 >
                     {activeOffers.map(({ offer, claimsCount }) => {
                         const offerPaused = isOfferPaused(offer);
-                        const showPause = canToggleOfferPause(offer);
+                        const showPause = !isComboListOffer(offer) && canToggleOfferPause(offer);
                         const pauseBusy = pauseActionId === offer._id;
-                        const thumbnailUri = getOfferThumbnailDisplayUri(offer);
+                        const imageUris = collectOfferImageUris(offer);
 
                         return (
                             <View key={offer._id} style={styles.offerCard}>
                                 <TouchableOpacity activeOpacity={0.9} onPress={() => openOfferDetail(offer)}>
-                                    {thumbnailUri ? (
-                                        <DisplayableImage uri={thumbnailUri} style={styles.offerImg} resizeMode="contain" />
-                                    ) : (
-                                        <View style={[styles.offerImg, styles.offerImgPlaceholder]}>
-                                            <MaterialCommunityIcons name="image-outline" size={24} color="#94A3B8" />
-                                        </View>
-                                    )}
+                                    <OfferImageCarousel uris={imageUris} style={styles.offerImg} resizeMode="stretch" />
                                     <View style={styles.offerBody}>
                                         <View style={styles.offerTitleRow}>
                                             <Text style={styles.offerTitle} numberOfLines={1}>
@@ -473,12 +486,15 @@ const HomeTasks = ({
 
             <MyPersonalGoalsSection
                 embedded
-                goals={personalGoals}
-                isLoading={personalGoalsLoading}
+                goals={userGoals}
+                isLoading={userGoalsLoading}
                 authToken={authToken}
-                onRefresh={onRefreshPersonalGoals}
-                onCreateGoalPress={onCreatePersonalGoal}
+                onRefresh={onRefreshUserGoals}
+                onCreateGoalPress={onCreateUserGoal}
+                onOpenGoal={(goal) => navigation.navigate('UserMilestoneDetailScreen', { milestone: goal })}
             />
+            {/* Personal goals card is not shown on Home:
+            <MyPersonalGoalsSection goals={personalGoals} onCreateGoalPress={onCreatePersonalGoal} /> */}
         </View>
     );
 };
@@ -548,7 +564,7 @@ const styles = StyleSheet.create({
         gap: 12,
     },
     offerCard: {
-        width: width * 0.7,
+        width: Math.min(width * 0.52, 196),
         backgroundColor: '#fff',
         borderRadius: 16,
         overflow: 'hidden',
@@ -562,7 +578,7 @@ const styles = StyleSheet.create({
     },
     offerImg: {
         width: '100%',
-        height: 110,
+        height: 124,
     },
     offerImgPlaceholder: {
         alignItems: 'center',
@@ -570,8 +586,9 @@ const styles = StyleSheet.create({
         backgroundColor: '#F1F5F9',
     },
     offerBody: {
-        padding: 12,
-        paddingBottom: 8,
+        paddingHorizontal: 10,
+        paddingTop: 8,
+        paddingBottom: 6,
     },
     offerTitleRow: {
         flexDirection: 'row',

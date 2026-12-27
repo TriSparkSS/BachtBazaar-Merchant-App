@@ -142,7 +142,7 @@ export const ensureMicPermission = async () => {
 
   const granted = await PermissionsAndroid.request(permission, {
     title: 'Microphone permission',
-    message: 'BachatBazaar needs microphone access to record voice notes.',
+    message: 'NearEt Merchant needs microphone access to record voice notes.',
     buttonPositive: 'Allow',
     buttonNegative: 'Cancel',
   });

@@ -11,7 +11,7 @@ const Navbar = () => {
         <View style={styles.locationSection}>
           <MaterialCommunityIcons name="map-marker" size={24} color={colors.primary} />
           <View>
-            <Text style={styles.locationTitle}>Bacht Bazaar</Text>
+            <Text style={styles.locationTitle}>NearEt Merchant</Text>
             <View style={styles.locationSubRow}>
               <Text style={styles.locationSubtext}>Work - Mohan Sharma</Text>
               <MaterialCommunityIcons name="chevron-down" size={18} color={colors.darkGray} />

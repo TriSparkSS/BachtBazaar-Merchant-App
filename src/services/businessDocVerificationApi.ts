@@ -1,11 +1,10 @@
 import Config from 'react-native-config';
 import { apiRequest } from './apiClient';
+import { MERCHANT_API_BASE } from '../config/env';
 import {
   BusinessDocVerificationKind,
   verificationKindLabel,
 } from '../helpers/businessDocVerificationUtils';
-
-const MERCHANT_API_BASE = 'https://bachatbazaar.tech/api/merchant';
 
 export type BusinessDocVerifyRequestResponse = {
   success: boolean;
@@ -80,6 +79,42 @@ export const fetchBusinessDocTaskStatus = (token: string, requestId: string) =>
     extraHeaders: getBusinessDocVerificationHeaders(),
   });
 
+export const fetchBusinessUdhyamTaskStatus = (token: string, requestId: string) =>
+  apiRequest<BusinessDocTaskStatusResponse>(
+    `${MERCHANT_API_BASE}/business-docs/udhyam/task-status/${requestId}`,
+    {
+      method: 'GET',
+      token,
+      allowSuccessFalse: true,
+      extraHeaders: getBusinessDocVerificationHeaders(),
+    },
+  );
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export const extractBusinessDocTaskId = (response: Record<string, any> | null | undefined): string => {
+  if (!response) {
+    return '';
+  }
+  const nested = response.data && typeof response.data === 'object' ? response.data : {};
+  const direct = String(
+    response.requestId ||
+      response.taskId ||
+      response.task_id ||
+      nested.requestId ||
+      nested.taskId ||
+      nested.task_id ||
+      '',
+  ).trim();
+  if (direct) {
+    return direct;
+  }
+  const candidates = [...Object.values(response), ...Object.values(nested)];
+  const uuid = candidates.find((value) => typeof value === 'string' && UUID_RE.test(value.trim()));
+  return typeof uuid === 'string' ? uuid.trim() : '';
+};
+
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const resolveTaskStatus = (response: BusinessDocTaskStatusResponse): string =>
@@ -113,7 +148,10 @@ export const pollBusinessDocVerificationTask = async (
     options?.onProgress?.(response, attempt);
 
     const status = resolveTaskStatus(response);
-    if (status === 'verified') {
+    if (status === 'verified' || status === 'completed' || status === 'success') {
+      if (response.data?.isValid === false) {
+        throw new Error(resolveFailureMessage(response));
+      }
       return response;
     }
     if (status === 'failed') {
@@ -137,6 +175,7 @@ export type VerifyBusinessDocumentParams = {
   panFullName?: string;
   panDob?: string;
   onPhaseChange?: (message: string) => void;
+  pollPath?: 'default' | 'udhyam';
 };
 
 /** Submit registry verification and poll until verified or failed. */
@@ -150,6 +189,10 @@ export const verifyBusinessDocumentWithRegistry = async ({
 }: VerifyBusinessDocumentParams): Promise<BusinessDocTaskStatusResponse> => {
   const label = verificationKindLabel(kind);
   onPhaseChange?.(`Submitting ${label} verification…`);
+
+  if (kind === 'udhyam') {
+    throw new Error('Udyam verification starts after the document image is uploaded.');
+  }
 
   let requestResponse: BusinessDocVerifyRequestResponse;
   if (kind === 'pan') {
@@ -178,4 +221,38 @@ export const verifyBusinessDocumentWithRegistry = async ({
       }
     },
   });
+};
+
+export const pollUdhyamVerificationTask = async (
+  token: string,
+  requestId: string,
+  options?: {
+    onProgress?: (response: BusinessDocTaskStatusResponse, attempt: number) => void;
+    maxAttempts?: number;
+    intervalMs?: number;
+  },
+): Promise<BusinessDocTaskStatusResponse> => {
+  const maxAttempts = options?.maxAttempts ?? 30;
+  const intervalMs = options?.intervalMs ?? 2000;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const response = await fetchBusinessUdhyamTaskStatus(token, requestId);
+    options?.onProgress?.(response, attempt);
+
+    const status = resolveTaskStatus(response);
+    if (status === 'verified' || status === 'completed' || status === 'success') {
+      if (response.data?.isValid === false) {
+        throw new Error(resolveFailureMessage(response));
+      }
+      return response;
+    }
+    if (status === 'failed') {
+      throw new Error(resolveFailureMessage(response));
+    }
+    if (attempt < maxAttempts) {
+      await sleep(intervalMs);
+    }
+  }
+
+  throw new Error('Udyam verification is still in progress. Please wait a moment and try submitting again.');
 };

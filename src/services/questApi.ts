@@ -1,6 +1,7 @@
 import { apiRequest } from './apiClient';
+import { API_ROOT } from '../config/env';
 
-const QUESTS_API_BASE = 'https://bachatbazaar.tech/api/quests';
+const QUESTS_API_BASE = `${API_ROOT}/quests`;
 
 export type QuestTimeframeType = 'DAILY' | 'WEEKLY' | 'MONTHLY' | string;
 

@@ -20,7 +20,7 @@ export type HomeTourStepConfig = {
 export const HOME_TOUR_STEPS: HomeTourStepConfig[] = [
   {
     id: 'welcome',
-    title: 'Welcome to BachatBazaar',
+    title: 'Welcome to NearEt Merchant',
     description: 'Let us quickly show you the main tools to run offers, track growth, and manage your store.',
     icon: 'hand-wave',
     placement: 'center',
@@ -56,7 +56,7 @@ export const HOME_TOUR_STEPS: HomeTourStepConfig[] = [
   {
     id: 'rewards',
     title: 'Quests & Goals',
-    description: 'Complete admin reward quests here. Your own goals live in My Personal Goals below.',
+    description: 'Complete admin reward quests here. Customer goals you created are listed in User Goals below.',
     icon: 'trophy-outline',
     placement: 'auto',
   },

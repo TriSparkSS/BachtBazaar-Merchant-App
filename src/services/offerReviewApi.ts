@@ -1,7 +1,6 @@
 import { apiRequest, createFilePart } from './apiClient';
 import { compressImageIfNeeded } from '../helpers/imageCompression';
-
-const API_ROOT = 'https://bachatbazaar.tech/api';
+import { API_ROOT } from '../config/env';
 
 export type OfferReviewPayload = {
   offerId: string;

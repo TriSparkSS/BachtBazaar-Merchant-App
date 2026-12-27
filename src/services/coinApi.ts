@@ -1,6 +1,7 @@
 import { apiRequest } from './apiClient';
+import { API_ROOT } from '../config/env';
 
-const COIN_API_BASE = 'https://bachatbazaar.tech/api/coin';
+const COIN_API_BASE = `${API_ROOT}/coin`;
 
 export type CoinWalletBatch = {
   _id: string;

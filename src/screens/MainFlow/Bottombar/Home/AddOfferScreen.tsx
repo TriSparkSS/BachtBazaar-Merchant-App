@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   Dimensions,
   Image,
   Modal,
@@ -13,15 +14,17 @@ import {
   View,
 } from 'react-native';
 import ScreenSafeArea from '../../../../components/ScreenSafeArea';
+import { TermsBulletField } from '../../../../components/TermsBulletField';
 import ScreenFooter from '../../../../components/ScreenFooter';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { colors } from '../../../../helpers/styles';
 import { ScreenBackButton } from '../../../../components/ScreenHeader';
 import { useAppContext } from '../../../../context/AppContext';
 import { appAlert } from '../../../../services/dialogService';
 import { CroppedImageFile } from '../../../../helpers/cropImageToAspectRatio';
-import { pickOfferSquareImageOrNull } from '../../../../helpers/pickOfferSquareImage';
+import { pickOfferSquareImageOrNull, squareOfferImageFromUri } from '../../../../helpers/pickOfferSquareImage';
+import { openOfferCamera } from '../../../../helpers/offerCameraSession';
 import { resolveStoreCoordinates } from '../../../../helpers/deviceLocation';
 import OfferRewardSetupStep, { getRewardCategory } from './offerFlow/OfferRewardSetupStep';
 import type { RewardSetupState } from './offerFlow/OfferRewardSetupStep';
@@ -39,7 +42,7 @@ import {
   resolveMerchantItemModeWithCategories,
 } from './offerFlow/merchantItemMode';
 import { toLocalYmd, validateCalendarOfferDate } from '../../../../helpers/offerCalendarRules';
-import { generateAutoOfferTitle } from './offerFlow/rewardTypeUtils';
+import { generateAutoOfferTitle, isComboOfferType, isFirstOfferType } from './offerFlow/rewardTypeUtils';
 import {
   getDefaultScratchOfferEndDate,
   getMaxScratchOfferEndDate,
@@ -48,6 +51,8 @@ import {
   normalizeOfferDate,
 } from './offerFlow/offerDateRules';
 import OfferFeedbackModal from '../../../../components/OfferFeedbackModal';
+import OfferPublishResultModal from '../../../../components/OfferPublishResultModal';
+import { openFreshScratchOffer, resetToDashboard } from '../../../../navigation/dashboardNavigation';
 import DisplayableImage from '../../../../components/DisplayableImage';
 import { toAbsoluteMediaUrl } from '../../../../helpers/mediaUrl';
 import {
@@ -89,13 +94,26 @@ const slugifyValue = (value: string) =>
 const isMerchantCreatedOfferType = (item: MerchantOfferType) =>
   String(item.created_by_type || '').toLowerCase() === 'merchant';
 
-const resolveRewardIcon = (value?: string) => {
-  const v = String(value || '').toLowerCase();
-  if (v.includes('percent')) return 'percent-outline';
-  if (v.includes('flat') || v.includes('discount')) return 'currency-inr';
-  if (v.includes('cash')) return 'cash-refund';
-  if (v.includes('free') || v.includes('gift')) return 'gift-outline';
-  return 'star-outline';
+const resolveRewardVisual = (item: MerchantOfferType) => {
+  if (isFirstOfferType(item)) {
+    return { icon: 'percent', bg: '#FFE8D6', color: '#F97316' };
+  }
+  switch (getRewardCategory(item)) {
+    case 'bogo':
+      return { icon: 'gift-outline', bg: '#FDE7F3', color: '#DB2777' };
+    case 'flat_discount':
+      return { icon: 'tag-outline', bg: '#FEE2E2', color: '#EF4444' };
+    case 'percentage':
+      return { icon: 'percent', bg: '#DCFCE7', color: '#16A34A' };
+    case 'flat_amount':
+      return { icon: 'hand-coin-outline', bg: '#FFEDD5', color: '#F59E0B' };
+    case 'custom':
+      return { icon: 'medal-outline', bg: '#FEF3C7', color: '#D97706' };
+    case 'free_item':
+      return { icon: 'gift', bg: '#FEE2E2', color: '#EF4444' };
+    default:
+      return { icon: 'star-outline', bg: '#EEF2FF', color: '#4F46E5' };
+  }
 };
 
 const resolveId = (value: any): string => {
@@ -175,6 +193,7 @@ const AddOfferScreen = () => {
   const [selectedSubcategoryId, setSelectedSubcategoryId] = useState('');
   const [selectedProductId, setSelectedProductId] = useState('');
   const [selectedServiceId, setSelectedServiceId] = useState('');
+  const [extraProductIds, setExtraProductIds] = useState<string[]>([]);
   const [freeProductId, setFreeProductId] = useState('');
   const [freeServiceId, setFreeServiceId] = useState('');
   const [categories, setCategories] = useState<Category[]>([]);
@@ -236,6 +255,9 @@ const AddOfferScreen = () => {
   const [editedBannerUri, setEditedBannerUri] = useState('');
   const [pickedTemplateUri, setPickedTemplateUri] = useState('');
   const [pickedTemplateFile, setPickedTemplateFile] = useState<CroppedImageFile | null>(null);
+  const [extraSlideFiles, setExtraSlideFiles] = useState<CroppedImageFile[]>([]);
+  const [croppedByProductId, setCroppedByProductId] = useState<Record<string, string>>({});
+  const [previewSlideIndex, setPreviewSlideIndex] = useState(0);
   const [isCustomImage, setIsCustomImage] = useState(false);
   const [editorLayers, setEditorLayers] = useState<any[]>([]);
   const [editorOverlayOpacity, setEditorOverlayOpacity] = useState(0.08);
@@ -249,6 +271,9 @@ const AddOfferScreen = () => {
   const [nearbyOnly, setNearbyOnly] = useState(true);
   const [isPublishing, setIsPublishing] = useState(false);
   const [feedbackOfferId, setFeedbackOfferId] = useState('');
+  const [publishResultVisible, setPublishResultVisible] = useState(false);
+  const [publishResultPending, setPublishResultPending] = useState(false);
+  const [publishResultTitle, setPublishResultTitle] = useState('');
   const [feedbackOfferTitle, setFeedbackOfferTitle] = useState('');
   const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [isRemovingDraft, setIsRemovingDraft] = useState(false);
@@ -279,13 +304,61 @@ const AddOfferScreen = () => {
   );
 
   const catalogOfferImageUri = useMemo(() => {
-    const item =
-      merchantItemMode === 'service'
-        ? services.find((entry) => entry._id === selectedServiceId)
-        : products.find((entry) => entry._id === selectedProductId);
-    if (!item) return '';
-    return getItemThumbnailUri(item, resolveAssetUrl);
-  }, [merchantItemMode, products, services, selectedProductId, selectedServiceId]);
+    const ids = [
+      merchantItemMode === 'service' ? selectedServiceId : selectedProductId,
+      selectedProductId,
+      selectedServiceId,
+      ...extraProductIds,
+    ].filter(Boolean);
+    for (const id of ids) {
+      const item = products.find((entry) => entry._id === id) || services.find((entry) => entry._id === id);
+      const uri = item ? getItemThumbnailUri(item, resolveAssetUrl) : '';
+      if (uri) return uri;
+    }
+    return '';
+  }, [merchantItemMode, products, services, selectedProductId, selectedServiceId, extraProductIds]);
+
+  const linkedProductIds = useMemo(() => {
+    const ids = [
+      selectedProductId,
+      selectedServiceId,
+      ...extraProductIds,
+      bogoMode === 'different' ? freeProductId : '',
+      bogoMode === 'different' ? freeServiceId : '',
+    ]
+      .map((id) => String(id || '').trim())
+      .filter(Boolean);
+    return Array.from(new Set(ids));
+  }, [selectedProductId, selectedServiceId, extraProductIds, bogoMode, freeProductId, freeServiceId]);
+
+  const offerPreviewUris = useMemo(() => {
+    if (isCustomImage) {
+      const customOnly = [
+        editedBannerUri,
+        pickedTemplateUri,
+        ...extraSlideFiles.map((file) => file.uri),
+      ].filter(Boolean);
+      return Array.from(new Set(customOnly));
+    }
+
+    const catalogUris = linkedProductIds
+      .map((id) => {
+        const item = products.find((entry) => entry._id === id) || services.find((entry) => entry._id === id);
+        return item ? getItemThumbnailUri(item, resolveAssetUrl) : '';
+      })
+      .filter(Boolean);
+    const defaults = [catalogOfferImageUri, ...catalogUris].filter(Boolean);
+    return Array.from(new Set(defaults));
+  }, [
+    isCustomImage,
+    linkedProductIds,
+    products,
+    services,
+    editedBannerUri,
+    pickedTemplateUri,
+    catalogOfferImageUri,
+    extraSlideFiles,
+  ]);
 
   const selectedTemplateUri = useMemo(() => {
     if (entryType === 'offer') {
@@ -345,6 +418,7 @@ const AddOfferScreen = () => {
       percentageMode,
       flatDiscountScope,
       customRewardName,
+      extraProductIds,
     }),
     [
       selectedSubOfferTypeId,
@@ -366,6 +440,7 @@ const AddOfferScreen = () => {
       percentageMode,
       flatDiscountScope,
       customRewardName,
+      extraProductIds,
     ],
   );
 
@@ -389,6 +464,7 @@ const AddOfferScreen = () => {
     if (patch.percentageMode !== undefined) setPercentageMode(patch.percentageMode);
     if (patch.flatDiscountScope !== undefined) setFlatDiscountScope(patch.flatDiscountScope);
     if (patch.customRewardName !== undefined) setCustomRewardName(patch.customRewardName);
+    if (patch.extraProductIds !== undefined) setExtraProductIds(patch.extraProductIds);
   };
 
   const stepTitle = useMemo(() => {
@@ -406,7 +482,7 @@ const AddOfferScreen = () => {
       month: 'short',
       year: 'numeric',
     });
-    return `Step ${step} of ${OFFER_FLOW_TOTAL_STEPS} · ${dateLabel}`;
+    return `Step ${step - 1} of ${OFFER_FLOW_TOTAL_STEPS - 1} · ${dateLabel}`;
   }, [step]);
 
   const buildValidationContext = (targetStep: number) => ({
@@ -514,11 +590,23 @@ const AddOfferScreen = () => {
       showValidationErrors(errors);
       return;
     }
+    if (step === 1 && isComboOfferType(selectedRewardType)) {
+      navigation.navigate('CreateComboOfferScreen');
+      return;
+    }
+    if (step === 1 && isFirstOfferType(selectedRewardType)) {
+      navigation.navigate('CreateFirstOfferScreen', { offerType: selectedRewardType });
+      return;
+    }
     setFieldErrors({});
     setStep((prev) => Math.min(prev + 1, OFFER_FLOW_TOTAL_STEPS));
   };
 
   const back = () => {
+    if (showDateModal) {
+      setShowDateModal(false);
+      return;
+    }
     if (step === 1) {
       navigation.goBack();
       return;
@@ -526,6 +614,25 @@ const AddOfferScreen = () => {
     setFieldErrors({});
     setStep((prev) => Math.max(prev - 1, 1));
   };
+
+  useFocusEffect(
+    useCallback(() => {
+      const onHardwareBackPress = () => {
+        if (showDateModal) {
+          setShowDateModal(false);
+          return true;
+        }
+        if (step > 1) {
+          setFieldErrors({});
+          setStep((prev) => Math.max(prev - 1, 1));
+          return true;
+        }
+        return false;
+      };
+      const subscription = BackHandler.addEventListener('hardwareBackPress', onHardwareBackPress);
+      return () => subscription.remove();
+    }, [showDateModal, step]),
+  );
 
   const getDateForApi = (value: Date | null) => {
     if (!value) return '';
@@ -590,7 +697,6 @@ const AddOfferScreen = () => {
     }
 
     const thumbnailUri = editedBannerUri || customImageUri || selectedTemplateUri;
-    const usingCatalogImage = isScratchOfferMode && !isCustomImage && Boolean(catalogOfferImageUri);
     const thumbnailPayload: CroppedImageFile | { uri: string; name: string; type: string } | null =
       (isCustomImage ? pickedTemplateFile : null) ||
       (thumbnailUri
@@ -646,9 +752,11 @@ const AddOfferScreen = () => {
       termsAndConditions: attachTermsEnabled ? termsText.trim() : undefined,
       latitude: coords.latitude,
       longitude: coords.longitude,
-      productId: selectedProductId || selectedServiceId || undefined,
+      productId: linkedProductIds[0],
+      productIds: linkedProductIds,
+      extraThumbnails: [],
       categoryId: selectedCategoryId || shopDraft.categoryId || undefined,
-      isCustomImage: isScratchOfferMode ? !usingCatalogImage : undefined,
+      isCustomImage: Boolean(isCustomImage || pickedTemplateFile || extraSlideFiles.length > 0),
       redeemTimeHours: Number(autoVisibleHours) || undefined,
       claimLimit: winnersNo,
     };
@@ -731,16 +839,11 @@ const AddOfferScreen = () => {
         return;
       }
 
-      const offerId = extractPublishedOfferId(response);
-      if (offerId && authToken) {
-        setFeedbackOfferTitle(payload.title || title);
-        setFeedbackOfferId(offerId);
-        return;
-      }
-
-      appAlert('Success', 'Offer campaign submitted and listed successfully.', [
-        { text: 'OK', onPress: () => navigation.navigate('BottomStack', { screen: 'BannerScreen' }) },
-      ]);
+      const approval = String((response as any)?.data?.approval_status || (response as any)?.approval_status || '').toLowerCase();
+      const pending = isCalendarMode || payload.isCustomImage === true || approval.includes('pend');
+      setPublishResultTitle(payload.title || title);
+      setPublishResultPending(pending);
+      setPublishResultVisible(true);
     } catch (error: any) {
       appAlert('Publish failed', error?.message || 'Unable to publish offer right now.');
     } finally {
@@ -973,7 +1076,9 @@ const AddOfferScreen = () => {
     });
   };
 
-  const applyPickedOfferImage = (cropped: CroppedImageFile) => {
+  const applyPickedOfferImage = (cropped: CroppedImageFile, extraFiles: CroppedImageFile[] = []) => {
+    setExtraSlideFiles(extraFiles);
+    setPreviewSlideIndex(0);
     setPickedTemplateFile(cropped);
     setPickedTemplateUri(cropped.uri);
     setIsCustomImage(true);
@@ -990,6 +1095,8 @@ const AddOfferScreen = () => {
     setIsCustomImage(false);
     setPickedTemplateFile(null);
     setPickedTemplateUri(catalogOfferImageUri);
+    setExtraSlideFiles([]);
+    setPreviewSlideIndex(0);
     setCustomImageUri('');
     setEditedBannerUri('');
     setEditorLayers([]);
@@ -1008,13 +1115,24 @@ const AddOfferScreen = () => {
 
   const pickBannerImageFromCamera = async () => {
     try {
-      const cropped = await pickOfferSquareImageOrNull('camera', 'offer-banner.jpg');
+      const cropped = await openOfferCamera(navigation, 'offer-banner.jpg');
       if (!cropped) return;
       applyPickedOfferImage(cropped);
     } catch (error: any) {
       appAlert('Image crop failed', error?.message || 'Unable to prepare image. Try again.');
     }
   };
+
+  useEffect(() => {
+    if (offerPreviewUris.length < 2) {
+      setPreviewSlideIndex(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      setPreviewSlideIndex((current) => (current + 1) % offerPreviewUris.length);
+    }, 2800);
+    return () => clearInterval(timer);
+  }, [offerPreviewUris.length]);
 
   const openBannerImagePicker = () => {
     Alert.alert('Pick Banner Image', 'Choose image source', [
@@ -1275,6 +1393,51 @@ const AddOfferScreen = () => {
     setEditedBannerUri('');
   }, [selectedProductId, selectedServiceId, isScratchOfferMode]);
 
+  const catalogTargets = useMemo(() => {
+    const byUri = new Map<string, string[]>();
+    linkedProductIds.forEach((id) => {
+      const item = products.find((entry) => entry._id === id) || services.find((entry) => entry._id === id);
+      const uri = item ? getItemThumbnailUri(item, resolveAssetUrl) : '';
+      if (!uri) return;
+      const ids = byUri.get(uri) || [];
+      if (!ids.includes(id)) ids.push(id);
+      byUri.set(uri, ids);
+    });
+    return Array.from(byUri.entries()).map(([uri, ids]) => ({ uri, ids }));
+  }, [linkedProductIds, products, services]);
+
+  const catalogImageKey = catalogTargets.map((target) => `${target.ids.join(',')}:${target.uri}`).join('|');
+
+  useEffect(() => {
+    if (!isScratchOfferMode || !catalogImageKey) return undefined;
+    let cancelled = false;
+    const prepare = async () => {
+      const files: CroppedImageFile[] = [];
+      const next: Record<string, string> = {};
+      for (const [index, target] of catalogTargets.entries()) {
+        if (cancelled) return;
+        try {
+          const square = await squareOfferImageFromUri(target.uri, `offer-banner-${index + 1}.jpg`);
+          if (!square?.uri) continue;
+          files.push(square);
+          target.ids.forEach((id) => {
+            next[id] = square.uri;
+          });
+          if (!cancelled) setCroppedByProductId({ ...next });
+        } catch {
+          // Keep going so every other product photo still opens its own cropper.
+        }
+      }
+      if (cancelled || !files.length) return;
+      const [first, ...rest] = files;
+      applyPickedOfferImage(first, rest);
+    };
+    prepare();
+    return () => {
+      cancelled = true;
+    };
+  }, [catalogImageKey, isScratchOfferMode]);
+
   useEffect(() => {
     setEditedBannerUri('');
     setEditorLayers([]);
@@ -1316,43 +1479,36 @@ const AddOfferScreen = () => {
 
   const renderRewardTypeCard = (item: MerchantOfferType, showDelete: boolean) => {
     const selected = rewardType === (item.value || item._id);
-    const iconUri = resolveAssetUrl((item as any).icon);
+    const visual = resolveRewardVisual(item);
+    const iconUri = resolveAssetUrl(item.icon);
     const isDeleting = deletingRewardTypeId === item._id;
 
     return (
-      <View
+      <TouchableOpacity
         key={item._id}
+        activeOpacity={0.9}
+        disabled={isDeleting}
         style={[
           styles.rewardCard,
           selected && styles.rewardCardActive,
           fieldErrors.rewardType && !selected && styles.fieldErrorCard,
         ]}
+        onPress={() => {
+          setRewardType(item.value || item._id);
+          clearFieldError('rewardType');
+        }}
       >
-        <TouchableOpacity
-          style={styles.rewardCardMain}
-          disabled={isDeleting}
-          onPress={() => {
-            setRewardType(item.value || item._id);
-            clearFieldError('rewardType');
-          }}
-        >
-          {iconUri ? (
-            <Image source={{ uri: iconUri }} style={styles.rewardIconImage} resizeMode="contain" />
-          ) : (
-            <View style={[styles.rewardIcon, selected && styles.rewardIconActive]}>
-              <MaterialCommunityIcons
-                name={resolveRewardIcon(item.value) as any}
-                size={18}
-                color={selected ? colors.white : '#64748B'}
-              />
-            </View>
-          )}
-          <View style={{ flex: 1 }}>
-            <Text style={styles.rewardTitle}>{item.label}</Text>
-            <Text style={styles.rewardDesc}>{item.description || 'Custom reward type'}</Text>
+        {iconUri ? (
+          <Image source={{ uri: iconUri }} style={styles.rewardIconImage} resizeMode="contain" />
+        ) : (
+          <View style={[styles.rewardIcon, { backgroundColor: visual.bg }]}>
+            <MaterialCommunityIcons name={visual.icon as any} size={22} color={visual.color} />
           </View>
-          {selected ? <MaterialCommunityIcons name="check-circle" size={18} color="#22C55E" /> : null}
-        </TouchableOpacity>
+        )}
+        <View style={{ flex: 1 }}>
+          <Text style={styles.rewardTitle}>{item.label}</Text>
+          <Text style={styles.rewardDesc}>{item.description || 'Custom reward type'}</Text>
+        </View>
         {showDelete ? (
           <TouchableOpacity
             style={styles.rewardDeleteBtn}
@@ -1362,11 +1518,16 @@ const AddOfferScreen = () => {
             {isDeleting ? (
               <ActivityIndicator size="small" color="#DC2626" />
             ) : (
-              <MaterialCommunityIcons name="trash-can-outline" size={20} color="#DC2626" />
+              <MaterialCommunityIcons name="trash-can-outline" size={18} color="#DC2626" />
             )}
           </TouchableOpacity>
         ) : null}
-      </View>
+        {selected ? (
+          <MaterialCommunityIcons name="check-circle" size={22} color="#2563EB" />
+        ) : (
+          <MaterialCommunityIcons name="chevron-right" size={22} color="#94A3B8" />
+        )}
+      </TouchableOpacity>
     );
   };
 
@@ -1415,7 +1576,13 @@ const AddOfferScreen = () => {
         </View>
         <View style={styles.phoneScreen}>
           <View style={styles.offerWidePreview}>
-            {editedBannerUri || selectedTemplateUri ? (
+            {offerPreviewUris[previewSlideIndex] ? (
+              <Image
+                source={{ uri: offerPreviewUris[previewSlideIndex] }}
+                style={styles.offerWideImage}
+                resizeMode="contain"
+              />
+            ) : editedBannerUri || selectedTemplateUri ? (
               editedBannerUri ? (
                 <Image source={{ uri: editedBannerUri }} style={styles.offerWideImage} resizeMode="contain" />
               ) : (
@@ -1483,6 +1650,22 @@ const AddOfferScreen = () => {
           <Text style={styles.phoneOfferMeta} numberOfLines={1}>
             {selectedRewardType?.label || 'Discount'} · {winnerLimit} winners
           </Text>
+          {offerPreviewUris.length > 1 ? (
+            <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 6, marginTop: 8 }}>
+              {offerPreviewUris.map((uri, index) => (
+                <TouchableOpacity
+                  key={`${uri}-${index}`}
+                  onPress={() => setPreviewSlideIndex(index)}
+                  style={{
+                    width: index === previewSlideIndex ? 16 : 7,
+                    height: 7,
+                    borderRadius: 4,
+                    backgroundColor: index === previewSlideIndex ? '#2563EB' : '#CBD5E1',
+                  }}
+                />
+              ))}
+            </View>
+          ) : null}
         </View>
         <View style={styles.phoneHomeBar} />
       </View>
@@ -1505,37 +1688,40 @@ const AddOfferScreen = () => {
         <View style={styles.topRow}>
           <ScreenBackButton onPress={back} iconName={step === 1 ? 'close' : 'arrow-left'} />
           <View style={styles.headerCenter}>
-            <Text style={styles.headerTitle}>Create Scratch Offer</Text>
-            <Text style={styles.headerDate}>{headerSubtitle}</Text>
+            <Text style={styles.headerTitle}>{step === 1 ? 'Select Your Offer Type' : 'Create Scratch Offer'}</Text>
+            {step > 1 ? <Text style={styles.headerDate}>{headerSubtitle}</Text> : null}
           </View>
-          <TouchableOpacity style={styles.helpBtn}>
+          <TouchableOpacity style={styles.helpBtn} onPress={() => navigation.navigate('HelpCenterScreen')}>
             <MaterialCommunityIcons name="help-circle-outline" size={16} color={colors.primary} />
             <Text style={styles.helpBtnText}>Help</Text>
           </TouchableOpacity>
         </View>
 
-        <View style={styles.stepperRow}>
-          {[1, 2, 3, 4].map((idx, index) => {
-            const done = idx < step;
-            const active = idx === step;
-            return (
-              <React.Fragment key={idx}>
-                <View style={[styles.stepDot, done && styles.stepDotDone, active && styles.stepDotActive]}>
-                  {done ? (
-                    <MaterialCommunityIcons name="check" size={12} color={colors.white} />
-                  ) : (
-                    <Text style={[styles.stepNo, active && styles.stepNoActive]}>{idx}</Text>
-                  )}
-                </View>
-                {index < OFFER_FLOW_TOTAL_STEPS - 1 ? (
-                  <View style={[styles.stepLine, step > idx && styles.stepLineActive]} />
-                ) : null}
-              </React.Fragment>
-            );
-          })}
-        </View>
+        {step > 1 ? (
+          <View style={styles.stepperRow}>
+            {[1, 2, 3].map((idx, index) => {
+              const flowStep = idx + 1;
+              const done = flowStep < step;
+              const active = flowStep === step;
+              return (
+                <React.Fragment key={idx}>
+                  <View style={[styles.stepDot, done && styles.stepDotDone, active && styles.stepDotActive]}>
+                    {done ? (
+                      <MaterialCommunityIcons name="check" size={12} color={colors.white} />
+                    ) : (
+                      <Text style={[styles.stepNo, active && styles.stepNoActive]}>{idx}</Text>
+                    )}
+                  </View>
+                  {index < OFFER_FLOW_TOTAL_STEPS - 2 ? (
+                    <View style={[styles.stepLine, step > flowStep && styles.stepLineActive]} />
+                  ) : null}
+                </React.Fragment>
+              );
+            })}
+          </View>
+        ) : null}
 
-        <Text style={styles.sectionTitle}>{stepTitle}</Text>
+        {step > 1 ? <Text style={styles.sectionTitle}>{stepTitle}</Text> : null}
 
         {Object.keys(fieldErrors).length > 0 ? (
           <View style={styles.validationBanner}>
@@ -1568,13 +1754,11 @@ const AddOfferScreen = () => {
                 <>
                   {adminRewardTypes.length > 0 ? (
                     <View style={styles.rewardSection}>
-                      <Text style={styles.rewardSectionTitle}>Discount types</Text>
                       {adminRewardTypes.map((item) => renderRewardTypeCard(item, false))}
                     </View>
                   ) : null}
 
                   <View style={styles.rewardSection}>
-                    <Text style={styles.rewardSectionTitle}>Created by you</Text>
                     {merchantRewardTypes.map((item) => renderRewardTypeCard(item, true))}
 
                     <TouchableOpacity
@@ -1630,6 +1814,7 @@ const AddOfferScreen = () => {
               selectableServices={selectableServices}
               isLoadingTargetData={isLoadingTargetData}
               resolveAssetUrl={resolveAssetUrl}
+              productImages={croppedByProductId}
               onOfferLabelChange={setCustomerOfferLabel}
               merchantItemMode={merchantItemMode}
               fieldErrors={fieldErrors}
@@ -1812,13 +1997,11 @@ const AddOfferScreen = () => {
               {attachTermsEnabled ? (
                 <View>
                   <Text style={styles.fieldLabel}>Add Terms</Text>
-                  <TextInput
+                  <TermsBulletField
                     style={[styles.input, styles.termsInput]}
-                    multiline
                     value={termsText}
                     onChangeText={setTermsText}
-                    placeholder="Write terms & conditions for this offer"
-                    placeholderTextColor="#9CA3AF"
+                    placeholder="• Write a term, then press enter for the next"
                   />
                 </View>
               ) : null}
@@ -1986,6 +2169,7 @@ const AddOfferScreen = () => {
               merchantItemMode={merchantItemMode}
               bannerPreview={<OfferMobilePreview />}
               resolveAssetUrl={resolveAssetUrl}
+              productImages={croppedByProductId}
             />
           ) : null}
         </ScrollView>
@@ -2037,6 +2221,7 @@ const AddOfferScreen = () => {
           ) : (
             <TouchableOpacity style={styles.nextBtn} onPress={next}>
               <Text style={styles.nextBtnText}>Next</Text>
+              <MaterialCommunityIcons name="arrow-right" size={18} color="#fff" />
             </TouchableOpacity>
           )}
         </ScreenFooter>
@@ -2189,6 +2374,15 @@ const AddOfferScreen = () => {
         </View>
       </Modal>
 
+      <OfferPublishResultModal
+        visible={publishResultVisible}
+        pending={publishResultPending}
+        offerTitle={publishResultTitle}
+        onClose={() => resetToDashboard(navigation, 'HomeScreen')}
+        onViewOffers={() => resetToDashboard(navigation, 'BannerScreen', 'offer')}
+        onCreateAnother={() => openFreshScratchOffer(navigation)}
+      />
+
       {authToken ? (
         <OfferFeedbackModal
           visible={Boolean(feedbackOfferId)}
@@ -2276,21 +2470,21 @@ const styles = StyleSheet.create({
     paddingTop: 4,
   },
   headerCenter: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  headerTitle: { fontSize: 16, fontWeight: '800', color: '#0F172A' },
+  headerTitle: { fontSize: 18, fontWeight: '800', color: '#1E1B4B' },
   headerDate: { marginTop: 2, fontSize: 11, fontWeight: '600', color: '#64748B' },
   helpBtn: {
-    height: 36,
-    borderRadius: 10,
+    height: 34,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#FFE0CC',
-    backgroundColor: '#FFF4EC',
+    borderColor: '#DBEAFE',
+    backgroundColor: '#EFF6FF',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 10,
     flexDirection: 'row',
     gap: 4,
   },
-  helpBtnText: { color: colors.primary, fontSize: 12, fontWeight: '700' },
+  helpBtnText: { color: '#2563EB', fontSize: 13, fontWeight: '700' },
   stepperRow: {
     marginTop: 14,
     flexDirection: 'row',
@@ -2381,45 +2575,37 @@ const styles = StyleSheet.create({
   rewardCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 12,
     borderWidth: 1,
     borderColor: '#E7ECF5',
     borderRadius: 16,
-    padding: 14,
+    paddingVertical: 14,
+    paddingHorizontal: 12,
     backgroundColor: '#fff',
   },
-  rewardCardMain: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
   rewardDeleteBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
+    width: 28,
+    height: 28,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#FEF2F2',
   },
-  rewardCardActive: { borderColor: colors.primary, backgroundColor: '#EFF6FF' },
+  rewardCardActive: { borderColor: '#3B82F6', backgroundColor: '#F8FBFF' },
   rewardIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#F1F5F9',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
   rewardIconImage: {
-    width: 40,
-    height: 40,
-    borderRadius: 10,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: '#F8FAFC',
   },
-  rewardIconActive: { backgroundColor: colors.primary },
-  rewardTitle: { fontSize: 14, fontWeight: '700', color: '#111827' },
-  rewardDesc: { fontSize: 12, color: '#64748B' },
+  rewardTitle: { fontSize: 15, fontWeight: '800', color: '#1E1B4B' },
+  rewardDesc: { fontSize: 12, color: '#64748B', marginTop: 2, lineHeight: 17 },
   customAddCard: {
     borderStyle: 'dashed',
     borderColor: '#93C5FD',
@@ -3184,12 +3370,14 @@ const styles = StyleSheet.create({
   },
   removeDraftBtnText: { color: '#DC2626', fontWeight: '800', fontSize: 14 },
   nextBtn: {
-    flex: 1,
+    flex: 1.4,
     height: 50,
     borderRadius: 14,
-    backgroundColor: colors.orange,
+    backgroundColor: '#2563EB',
     alignItems: 'center',
     justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 6,
   },
   nextBtnText: { color: '#FFFFFF', fontWeight: '800', fontSize: 15 },
   publishBtn: { backgroundColor: colors.orange },

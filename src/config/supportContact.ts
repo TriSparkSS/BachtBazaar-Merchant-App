@@ -6,23 +6,42 @@ export const MERCHANT_SUPPORT = {
   whatsapp: '919876543210',
 };
 
+const openFirstAvailable = async (urls: string[], failureMessage: string) => {
+  let lastError: unknown;
+  for (const url of urls) {
+    try {
+      await Linking.openURL(url);
+      return;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  if (lastError instanceof Error && lastError.message) {
+    throw lastError;
+  }
+  throw new Error(failureMessage);
+};
+
 export const openSupportEmail = async () => {
-  const url = `mailto:${MERCHANT_SUPPORT.email}?subject=${encodeURIComponent('Merchant Support Request')}`;
-  const canOpen = await Linking.canOpenURL(url);
-  if (!canOpen) throw new Error('Unable to open email app.');
-  await Linking.openURL(url);
+  const subject = encodeURIComponent('Merchant Support Request');
+  const mailto = `mailto:${MERCHANT_SUPPORT.email}?subject=${subject}`;
+  const gmailWeb = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(MERCHANT_SUPPORT.email)}&su=${subject}`;
+  await openFirstAvailable([mailto, gmailWeb], 'Unable to open email app.');
 };
 
 export const openSupportCall = async () => {
-  const url = `tel:${MERCHANT_SUPPORT.phone}`;
-  const canOpen = await Linking.canOpenURL(url);
-  if (!canOpen) throw new Error('Unable to open phone dialer.');
-  await Linking.openURL(url);
+  await openFirstAvailable([`tel:${MERCHANT_SUPPORT.phone}`], 'Unable to open phone dialer.');
 };
 
 export const openSupportWhatsApp = async () => {
-  const url = `https://wa.me/${MERCHANT_SUPPORT.whatsapp}?text=${encodeURIComponent('Hi, I need merchant support from BachatBazaar app.')}`;
-  const canOpen = await Linking.canOpenURL(url);
-  if (!canOpen) throw new Error('Unable to open WhatsApp.');
-  await Linking.openURL(url);
+  const text = encodeURIComponent('Hi, I need merchant support from NearEt Merchant app.');
+  const phone = MERCHANT_SUPPORT.whatsapp;
+  await openFirstAvailable(
+    [
+      `whatsapp://send?phone=${phone}&text=${text}`,
+      `https://wa.me/${phone}?text=${text}`,
+      `https://api.whatsapp.com/send?phone=${phone}&text=${text}`,
+    ],
+    'Unable to open WhatsApp.',
+  );
 };

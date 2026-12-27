@@ -19,7 +19,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ScreenSafeArea from '../../../../components/ScreenSafeArea';
 import ScreenHeader from '../../../../components/ScreenHeader';
 import { useAppContext } from '../../../../context/AppContext';
-import { resolveCatalogKind } from '../Home/offerFlow/merchantItemMode';
 import type { CatalogPickerResult } from '../Home/offerFlow/OfferCatalogPickerScreen';
 import { formatRupee } from '../../../../helpers/currency';
 import { formatDisplayText } from '../../../../helpers/addressUtils';
@@ -75,7 +74,7 @@ const InfoRow = ({ icon, label, value, onPress }: InfoRowProps) => {
   const content = (
     <View style={styles.infoRow}>
       <View style={styles.infoIconWrap}>
-        <MaterialCommunityIcons name={icon as any} size={18} color={deliveryTheme.primary} />
+        <MaterialCommunityIcons name={icon as any} size={15} color={deliveryTheme.primary} />
       </View>
       <View style={styles.infoTextWrap}>
         <Text style={styles.infoLabel}>{label}</Text>
@@ -109,7 +108,7 @@ const StatusIllustration = ({
   <View style={styles.illustrationCard}>
     <View style={[styles.illustrationCircle, { backgroundColor: `${accent}18` }]}>
       <View style={[styles.illustrationInner, { backgroundColor: `${accent}22` }]}>
-        <MaterialCommunityIcons name={icon as any} size={72} color={accent} />
+        <MaterialCommunityIcons name={icon as any} size={36} color={accent} />
       </View>
     </View>
     <Text style={styles.illustrationTitle}>{title}</Text>
@@ -121,7 +120,7 @@ const DeliveryOrderDetailScreen = () => {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const insets = useSafeAreaInsets();
-  const { authToken, shopDraft } = useAppContext();
+  const { authToken } = useAppContext();
   const initialOrder = (route.params as RouteParams)?.order;
 
   const [order, setOrder] = useState<DeliveryOrder>(initialOrder);
@@ -130,7 +129,9 @@ const DeliveryOrderDetailScreen = () => {
   const [useCustomTime, setUseCustomTime] = useState(false);
   const [customMinutes, setCustomMinutes] = useState('');
   const [merchantDeliversSelf, setMerchantDeliversSelf] = useState(true);
-  const [giftItem, setGiftItem] = useState<CatalogPickerResult | null>(null);
+  const [giftItem, setGiftItem] = useState<CatalogPickerResult | null>(
+    (route.params?.giftProduct as CatalogPickerResult | undefined) || null,
+  );
   const [showDeclineModal, setShowDeclineModal] = useState(false);
   const [declineReason, setDeclineReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -159,16 +160,17 @@ const DeliveryOrderDetailScreen = () => {
     return 'Order Details';
   }, [showAcceptPanel, isPending, isPreparing, isOutForDelivery]);
 
-  const catalogKind = resolveCatalogKind(shopDraft);
-  const catalogLabel = catalogKind === 'service' ? 'service' : 'product';
-
   const openGiftCatalogPicker = () => {
     navigation.navigate('OfferCatalogPickerScreen', {
-      catalogType: catalogKind,
+      catalogType: 'product',
       selectedId: giftItem?.id || '',
-      title: catalogKind === 'service' ? 'Select Gift Service' : 'Select Gift Product',
+      title: 'Select Gift Product',
       onSelect: (result: CatalogPickerResult) => {
-        setGiftItem(result);
+        const productId = String(result?.id || '').trim();
+        if (!productId || result.kind === 'service') return;
+        const gift = { ...result, kind: 'product' as const, id: productId };
+        setGiftItem(gift);
+        navigation.setParams({ giftProduct: gift });
       },
     });
   };
@@ -179,13 +181,18 @@ const DeliveryOrderDetailScreen = () => {
       appAlert('Delivery time required', 'Please enter custom delivery time in minutes.');
       return;
     }
+    const giftProductId = String(giftItem?.id || '').trim();
+    if (giftItem && !giftProductId) {
+      appAlert('Gift product', 'Please select the gift product again.');
+      return;
+    }
     try {
       setIsSubmitting(true);
       const response = await respondDeliveryOrderRequest(authToken, order._id, {
         action: 'accept',
         estimatedMinutes: effectiveMinutes,
         timeUnit: 'minutes',
-        giftProductId: giftItem?.id,
+        ...(giftProductId ? { giftProductId } : {}),
         merchantDeliversSelf,
       });
       const updated = response.data || {
@@ -422,11 +429,11 @@ const DeliveryOrderDetailScreen = () => {
 
         <View style={styles.giftSection}>
           <Text style={styles.giftSectionTitle}>
-            {catalogKind === 'service' ? 'Gift service' : 'Gift product'}
+            Gift product
             <Text style={styles.giftOptionalLabel}>  Optional</Text>
           </Text>
           <Text style={styles.giftSectionHint}>
-            You can skip this, or send one {catalogLabel} from your catalog with this delivery.
+            You can skip this, or send one product from your catalog with this delivery.
           </Text>
 
           {giftItem?.id ? (
@@ -469,9 +476,7 @@ const DeliveryOrderDetailScreen = () => {
                 <MaterialCommunityIcons name="gift-outline" size={22} color={deliveryTheme.primary} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.giftPickerLabel}>
-                  {catalogKind === 'service' ? 'Select gift service' : 'Select gift product'}
-                </Text>
+                <Text style={styles.giftPickerLabel}>Select gift product</Text>
                 <Text style={styles.giftPickerValue}>Optional — tap to choose from your catalog</Text>
               </View>
               <MaterialCommunityIcons name="chevron-right" size={20} color="#94A3B8" />
@@ -909,12 +914,12 @@ const DeliveryOrderDetailScreen = () => {
 export default DeliveryOrderDetailScreen;
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: deliveryTheme.bg },
+  container: { flex: 1, backgroundColor: '#F7F8FA' },
   body: { flex: 1 },
   scroll: { flex: 1 },
   centerWrap: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  emptyText: { fontSize: 14, color: deliveryTheme.textMuted },
-  content: { padding: 14, paddingBottom: 24, gap: 12 },
+  emptyText: { fontSize: 13, color: deliveryTheme.textMuted },
+  content: { padding: 12, paddingBottom: 16, gap: 8 },
   heroCard: {
     backgroundColor: deliveryTheme.surface,
     borderRadius: 20,
@@ -992,28 +997,28 @@ const styles = StyleSheet.create({
   },
   callBtnText: { fontSize: 14, fontWeight: '800', color: '#fff' },
   card: {
-    backgroundColor: deliveryTheme.surface,
-    borderRadius: deliveryTheme.cardRadius,
+    backgroundColor: '#fff',
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: deliveryTheme.border,
-    padding: 16,
-    gap: 12,
+    borderColor: '#EEF2F7',
+    padding: 10,
+    gap: 8,
     ...deliveryTheme.shadow,
   },
-  sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 },
-  sectionTitle: { fontSize: 15, fontWeight: '800', color: deliveryTheme.text },
-  infoRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 },
+  sectionTitle: { fontSize: 13, fontWeight: '800', color: '#0F172A' },
+  infoRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   infoIconWrap: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    backgroundColor: deliveryTheme.primaryLight,
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    backgroundColor: '#E8F0FF',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  infoTextWrap: { flex: 1, gap: 2 },
-  infoLabel: { fontSize: 11, color: '#64748B', fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.3 },
-  infoValue: { fontSize: 14, color: '#0F172A', fontWeight: '700', lineHeight: 20 },
+  infoTextWrap: { flex: 1, gap: 1 },
+  infoLabel: { fontSize: 10, color: '#64748B', fontWeight: '700' },
+  infoValue: { fontSize: 12, color: '#0F172A', fontWeight: '700', lineHeight: 16 },
   itemsSection: { gap: 8, paddingTop: 4 },
   itemsSectionTitle: { fontSize: 11, color: '#64748B', fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.3 },
   itemRow: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
@@ -1030,21 +1035,21 @@ const styles = StyleSheet.create({
   itemPrice: { fontSize: 13, fontWeight: '700', color: GREEN_DARK, marginTop: 4 },
   mutedText: { fontSize: 13, color: '#94A3B8' },
   priceCard: {
-    backgroundColor: deliveryTheme.surface,
-    borderRadius: deliveryTheme.cardRadius,
+    backgroundColor: '#fff',
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: deliveryTheme.border,
-    padding: 16,
-    gap: 10,
+    borderColor: '#EEF2F7',
+    padding: 10,
+    gap: 6,
     ...deliveryTheme.shadow,
   },
   priceRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  priceLabel: { fontSize: 13, color: '#64748B', fontWeight: '600' },
-  priceValue: { fontSize: 14, color: '#0F172A', fontWeight: '700' },
+  priceLabel: { fontSize: 12, color: '#64748B', fontWeight: '600' },
+  priceValue: { fontSize: 12, color: '#0F172A', fontWeight: '700' },
   earningsValue: { color: GREEN_DARK },
   priceDivider: { height: 1, backgroundColor: '#E2E8F0', marginVertical: 4 },
-  totalLabel: { fontSize: 15, color: '#0F172A', fontWeight: '800' },
-  totalValue: { fontSize: 18, color: '#0F172A', fontWeight: '800' },
+  totalLabel: { fontSize: 13, color: '#0F172A', fontWeight: '800' },
+  totalValue: { fontSize: 15, color: '#0F172A', fontWeight: '800' },
   paymentBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 },
   paymentText: { fontSize: 12, color: '#64748B', fontWeight: '600', textTransform: 'capitalize' },
   earningsBanner: {
@@ -1064,20 +1069,20 @@ const styles = StyleSheet.create({
   timeTile: {
     width: '30%',
     flexGrow: 1,
-    minWidth: 90,
+    minWidth: 72,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 14,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    borderColor: deliveryTheme.border,
-    backgroundColor: deliveryTheme.bg,
-    gap: 2,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+    gap: 1,
   },
   timeTileCustom: { flexDirection: 'row', gap: 6, paddingHorizontal: 8 },
-  timeTileSelected: { borderColor: GREEN, backgroundColor: GREEN_LIGHT },
-  timeTileValue: { fontSize: 22, fontWeight: '800', color: deliveryTheme.text },
-  timeTileValueSelected: { color: GREEN_DARK },
+  timeTileSelected: { borderColor: '#2F5BEA', backgroundColor: '#E8F0FF' },
+  timeTileValue: { fontSize: 16, fontWeight: '800', color: '#0F172A' },
+  timeTileValueSelected: { color: '#2F5BEA' },
   timeTileUnit: { fontSize: 11, fontWeight: '700', color: deliveryTheme.textMuted, textTransform: 'uppercase' },
   timeTileUnitSelected: { color: GREEN_DARK },
   customTimeWrap: { gap: 6 },
@@ -1191,87 +1196,80 @@ const styles = StyleSheet.create({
   summaryChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: deliveryTheme.surface,
-    borderRadius: deliveryTheme.cardRadius,
+    backgroundColor: '#fff',
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: deliveryTheme.border,
-    padding: 14,
-    gap: 14,
-    ...deliveryTheme.shadow,
-  },
-  summaryChipItem: { flex: 1, gap: 2 },
-  summaryChipLabel: { fontSize: 11, color: '#64748B', fontWeight: '600' },
-  summaryChipValue: { fontSize: 15, fontWeight: '800', color: '#0F172A' },
-  summaryDivider: { width: 1, height: 32, backgroundColor: '#E2E8F0' },
-  illustrationCard: {
-    backgroundColor: deliveryTheme.surface,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: deliveryTheme.border,
-    padding: 28,
-    alignItems: 'center',
+    borderColor: '#EEF2F7',
+    padding: 10,
     gap: 10,
     ...deliveryTheme.shadow,
   },
+  summaryChipItem: { flex: 1, gap: 1 },
+  summaryChipLabel: { fontSize: 10, color: '#64748B', fontWeight: '700' },
+  summaryChipValue: { fontSize: 13, fontWeight: '800', color: '#0F172A' },
+  summaryDivider: { width: 1, height: 32, backgroundColor: '#E2E8F0' },
+  illustrationCard: {
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#EEF2F7',
+    padding: 14,
+    alignItems: 'center',
+    gap: 4,
+    ...deliveryTheme.shadow,
+  },
   illustrationCircle: {
-    width: 160,
-    height: 160,
-    borderRadius: 80,
+    width: 72,
+    height: 72,
+    borderRadius: 36,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 8,
   },
   illustrationInner: {
-    width: 120,
-    height: 120,
-    borderRadius: 60,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  illustrationTitle: { fontSize: 20, fontWeight: '800', color: '#0F172A' },
-  illustrationSub: { fontSize: 14, color: '#64748B', textAlign: 'center', lineHeight: 20, paddingHorizontal: 12 },
+  illustrationTitle: { fontSize: 15, fontWeight: '800', color: '#0F172A' },
+  illustrationSub: { fontSize: 12, color: '#64748B', textAlign: 'center', lineHeight: 16 },
   footer: {
-    padding: 14,
-    backgroundColor: deliveryTheme.surface,
-    borderTopWidth: 1,
-    borderTopColor: deliveryTheme.border,
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: -2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 4,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    backgroundColor: '#F7F8FA',
   },
-  footerRow: { flexDirection: 'row', gap: 10 },
+  footerRow: { flexDirection: 'row', gap: 8 },
   btnContent: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 6,
   },
   primaryBtn: {
-    backgroundColor: deliveryTheme.success,
-    borderRadius: deliveryTheme.btnRadius,
-    paddingVertical: 16,
-    paddingHorizontal: 16,
-    minHeight: 52,
+    backgroundColor: '#2F5BEA',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    minHeight: 42,
     alignItems: 'center',
     justifyContent: 'center',
   },
   footerBtn: { flex: 1 },
   fullBtn: { alignSelf: 'stretch', width: '100%' },
-  primaryBtnText: { fontSize: 15, fontWeight: '800', color: '#fff', flexShrink: 0 },
+  primaryBtnText: { fontSize: 13, fontWeight: '800', color: '#fff', flexShrink: 0 },
   outlineBtn: {
-    borderRadius: deliveryTheme.btnRadius,
-    paddingVertical: 16,
-    paddingHorizontal: 16,
-    minHeight: 52,
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    minHeight: 42,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: deliveryTheme.danger,
-    backgroundColor: deliveryTheme.surface,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    backgroundColor: '#fff',
   },
-  outlineBtnText: { fontSize: 15, fontWeight: '800', color: deliveryTheme.danger, flexShrink: 0 },
+  outlineBtnText: { fontSize: 13, fontWeight: '800', color: '#EF4444', flexShrink: 0 },
   btnDisabled: { opacity: 0.6 },
   modalOverlay: {
     flex: 1,

@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  BackHandler,
   Image,
   ScrollView,
   StyleSheet,
@@ -11,19 +12,26 @@ import {
 import ViewShot from 'react-native-view-shot';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import ScreenSafeArea from '../../../../components/ScreenSafeArea';
+import { TermsBulletList } from '../../../../components/TermsBulletField';
 import DisplayableImage from '../../../../components/DisplayableImage';
 import BrandedQrPreview from '../../../../components/BrandedQrPreview';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { colors } from '../../../../helpers/styles';
 import { formatRupee } from '../../../../helpers/currency';
 import ScreenHeader from '../../../../components/ScreenHeader';
 import {
   fetchOfferAnalyticsRequest,
+  fetchOfferReviewsRequest,
   MerchantOffer,
-  OfferAnalyticsSummary,
+  OfferAnalyticsResponse,
+  OfferClickDay,
+  OfferReviewItem,
+  OfferReviewSummary,
+  OfferUserActivity,
   toggleOfferPauseRequest,
   updateOfferClaimLimitRequest,
 } from '../../../../services/merchantApi';
+import { resolveProfileImageUri } from '../../../../helpers/profileDocumentUtils';
 import { canToggleOfferPause, isOfferPaused } from './bannerFlow/bannerFlowUtils';
 import { encodeOfferQrDisplayValue } from '../../../../helpers/offerQrCode';
 import { resolveJournalShopId } from '../../../../helpers/customerJournalUtils';
@@ -32,7 +40,10 @@ import { formatMetricCount } from '../../../../helpers/analytics';
 import { saveImageToGallery } from '../../../../helpers/saveImageToGallery';
 import { appAlert } from '../../../../services/dialogService';
 import { formatOfferDiscountDisplay } from '../../../../helpers/offerDiscountDisplay';
-import { formatOfferApprovalStatus, getOfferThumbnailDisplayUri } from '../../../../helpers/offerMediaUtils';
+import { toAbsoluteMediaUrl } from '../../../../helpers/mediaUrl';
+import { collectOfferImageUris, formatOfferApprovalStatus } from '../../../../helpers/offerMediaUtils';
+import OfferImageCarousel from '../../../../components/OfferImageCarousel';
+import { isComboListOffer } from '../../../../services/comboOfferApi';
 
 const shouldShowOfferQr = (displayType?: string) => {
   const normalized = (displayType || '').toLowerCase();
@@ -56,19 +67,103 @@ const formatDateLabel = (value?: string) => {
   });
 };
 
+const formatDateTimeLabel = (value?: string | null) => {
+  if (!value) return '-';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  return d.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+};
+
+const readClickerProfile = (entry: OfferUserActivity) => {
+  const profile = entry.user;
+  if (!profile || typeof profile === 'string') {
+    return {
+      name: typeof profile === 'string' && profile ? profile : 'Customer',
+      phone: '',
+      email: '',
+      avatarUri: '',
+    };
+  }
+  return {
+    name: profile.name?.trim() || 'Customer',
+    phone: profile.phone?.trim() || '',
+    email: profile.email?.trim() || '',
+    avatarUri: resolveProfileImageUri(profile.profileImage),
+  };
+};
+
 const MIN_CLAIM_LIMIT = 1;
 const MAX_CLAIM_LIMIT = 9999;
 
 const normalizeClaimLimit = (value: number) =>
   Math.min(MAX_CLAIM_LIMIT, Math.max(MIN_CLAIM_LIMIT, Math.round(value)));
 
+type OfferProductDetail = {
+  id: string;
+  name: string;
+  price?: number;
+  discountedPrice?: number;
+  unitSize?: string;
+  thumbnail?: string;
+};
+
+const readAmount = (value: unknown) => {
+  const amount = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(amount) ? amount : undefined;
+};
+
+const resolveOfferProducts = (offer: MerchantOffer): OfferProductDetail[] => {
+  const raw = (offer as MerchantOffer & { product_id?: unknown; products?: unknown }).product_id
+    ?? (offer as { products?: unknown }).products;
+  const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+
+  return list.flatMap((item, index) => {
+    if (!item || typeof item !== 'object') return [];
+    const record = item as Record<string, unknown>;
+    const name = String(record.name || '').trim();
+    const thumbnail = collectOfferImageUris({
+      thumbnail: record.thumbnail,
+      images: record.images,
+    })[0];
+    if (!name && !thumbnail) return [];
+    return [{
+      id: String(record._id || index),
+      name: name || 'Product',
+      price: readAmount(record.price),
+      discountedPrice: readAmount(record.discounted_price),
+      unitSize: record.unit_size ? String(record.unit_size) : '',
+      thumbnail,
+    }];
+  });
+};
+
 const BannerDetailScreen = () => {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
+
+  useFocusEffect(
+    useCallback(() => {
+      const onHardwareBackPress = () => {
+        if (navigation.canGoBack()) {
+          navigation.goBack();
+          return true;
+        }
+        return false;
+      };
+      const subscription = BackHandler.addEventListener('hardwareBackPress', onHardwareBackPress);
+      return () => subscription.remove();
+    }, [navigation]),
+  );
   const banner = route?.params?.banner as MerchantOffer | undefined;
   const { authToken, merchant, merchantProfileSnapshot } = useAppContext();
   const qrPreviewRef = useRef<ViewShot>(null);
-  const [analyticsSummary, setAnalyticsSummary] = useState<OfferAnalyticsSummary | null>(null);
+  const [analytics, setAnalytics] = useState<OfferAnalyticsResponse | null>(null);
   const [isAnalyticsLoading, setIsAnalyticsLoading] = useState(false);
   const [isSavingQr, setIsSavingQr] = useState(false);
   const initialClaimLimit = normalizeClaimLimit(
@@ -81,8 +176,12 @@ const BannerDetailScreen = () => {
   const [pausedAt, setPausedAt] = useState(banner?.paused_at || '');
   const [pauseReason, setPauseReason] = useState(banner?.pause_reason || '');
   const [isTogglingPause, setIsTogglingPause] = useState(false);
+  const [reviewSummary, setReviewSummary] = useState<OfferReviewSummary | null>(null);
+  const [reviews, setReviews] = useState<OfferReviewItem[]>([]);
+  const [isReviewsLoading, setIsReviewsLoading] = useState(false);
 
-  const thumbnailUri = useMemo(() => getOfferThumbnailDisplayUri(banner), [banner]);
+  const imageUris = useMemo(() => collectOfferImageUris(banner), [banner]);
+  const isCombo = isComboListOffer(banner);
   const qrValue = useMemo(
     () =>
       banner
@@ -114,10 +213,14 @@ const BannerDetailScreen = () => {
     setPauseReason(banner?.pause_reason || '');
   }, [banner?._id, banner?.is_paused, banner?.paused_at, banner?.pause_reason]);
 
-  const showPauseControls = banner ? canToggleOfferPause(banner) : false;
+  const showPauseControls = banner ? !isCombo && canToggleOfferPause(banner) : false;
   const discountLabel = useMemo(
     () => (banner ? formatOfferDiscountDisplay(banner) : '-'),
     [banner],
+  );
+  const offerProducts = useMemo(
+    () => (banner && !isCombo ? resolveOfferProducts(banner) : []),
+    [banner, isCombo],
   );
 
   const handleTogglePause = async () => {
@@ -169,8 +272,8 @@ const BannerDetailScreen = () => {
   };
 
   useEffect(() => {
-    if (!authToken || !banner?._id) {
-      setAnalyticsSummary(null);
+    if (!authToken || !banner?._id || isComboListOffer(banner)) {
+      setAnalytics(null);
       return;
     }
 
@@ -181,18 +284,11 @@ const BannerDetailScreen = () => {
         setIsAnalyticsLoading(true);
         const response = await fetchOfferAnalyticsRequest(authToken, banner._id);
         if (!cancelled) {
-          setAnalyticsSummary(response.summary || null);
+          setAnalytics(response);
         }
       } catch {
         if (!cancelled) {
-          setAnalyticsSummary({
-            totalClicks: 0,
-            totalRedeems: 0,
-            totalClaims: 0,
-            totalFootfall: 0,
-            clickToRedeemRate: '0%',
-            redeemToClaimRate: '0%',
-          });
+          setAnalytics(null);
         }
       } finally {
         if (!cancelled) {
@@ -203,6 +299,38 @@ const BannerDetailScreen = () => {
 
     loadAnalytics();
 
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken, banner?._id]);
+
+  useEffect(() => {
+    if (!authToken || !banner?._id) {
+      setReviewSummary(null);
+      setReviews([]);
+      return;
+    }
+
+    let cancelled = false;
+    const loadReviews = async () => {
+      try {
+        setIsReviewsLoading(true);
+        const response = await fetchOfferReviewsRequest(authToken, banner._id);
+        if (!cancelled) {
+          setReviewSummary(response.summary);
+          setReviews(response.reviews);
+        }
+      } catch {
+        if (!cancelled) {
+          setReviewSummary(null);
+          setReviews([]);
+        }
+      } finally {
+        if (!cancelled) setIsReviewsLoading(false);
+      }
+    };
+
+    loadReviews();
     return () => {
       cancelled = true;
     };
@@ -222,7 +350,7 @@ const BannerDetailScreen = () => {
       setIsSavingQr(true);
       const uri = await qrPreviewRef.current.capture();
       const safeTitle = (banner?.title || 'offer').replace(/[^\w\-]+/g, '_').slice(0, 24);
-      const fileName = `bachatbazaar_offer_qr_${safeTitle}_${Date.now()}.png`;
+      const fileName = `nearet_offer_qr_${safeTitle}_${Date.now()}.png`;
       await saveImageToGallery(uri, fileName);
       appAlert('Saved to gallery', 'Offer QR code saved to your photo gallery.');
     } catch (error: any) {
@@ -244,20 +372,23 @@ const BannerDetailScreen = () => {
 
   return (
     <ScreenSafeArea style={styles.container}> 
-      <ScreenHeader title="Offer Detail" />
+      <ScreenHeader
+        title={isCombo ? 'Combo Offer' : 'Offer Detail'}
+        onBack={() => navigation.goBack()}
+      />
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {thumbnailUri ? (
-          <DisplayableImage uri={thumbnailUri} style={styles.bannerImage} resizeMode="contain" />
-        ) : (
-          <View style={[styles.bannerImage, styles.bannerPlaceholder]}>
-            <MaterialCommunityIcons name="image-outline" size={34} color="#94A3B8" />
-          </View>
-        )}
+        <OfferImageCarousel uris={imageUris} style={styles.bannerImage} resizeMode="cover" intervalMs={2400} />
 
         <View style={styles.mainCard}>
           <Text style={styles.offerTitle}>{banner.title || 'Untitled Offer'}</Text>
           <Text style={styles.offerDescription}>{banner.description || 'No description available.'}</Text>
+          {banner.terms_and_conditions ? (
+            <View style={styles.termsBlock}>
+              <Text style={styles.offerTitle}>Terms & Conditions</Text>
+              <TermsBulletList text={banner.terms_and_conditions} textStyle={styles.metaText} />
+            </View>
+          ) : null}
 
           <View style={styles.infoGrid}>
             <InfoPill icon="tag-outline" label="Type" value={resolveOfferTypeLabel(banner.offer_type_id)} />
@@ -272,7 +403,178 @@ const BannerDetailScreen = () => {
           </View>
         </View>
 
-        <View style={styles.claimLimitCard}>
+        {!isCombo && offerProducts.length ? (
+          <View style={styles.mainCard}>
+            <Text style={styles.offerTitle}>Products</Text>
+            {offerProducts.map((product) => {
+              const salePrice = product.discountedPrice;
+              const hasSale = salePrice != null && product.price != null && salePrice > 0 && salePrice < product.price;
+              return (
+                <View key={product.id} style={styles.comboItem}>
+                  {product.thumbnail ? (
+                    <DisplayableImage uri={product.thumbnail} style={styles.comboThumb} resizeMode="cover" />
+                  ) : (
+                    <View style={[styles.comboThumb, styles.bannerPlaceholder]}>
+                      <MaterialCommunityIcons name="package-variant" size={18} color="#94A3B8" />
+                    </View>
+                  )}
+                  <View style={styles.comboCopy}>
+                    <Text style={styles.comboName}>{product.name}</Text>
+                    {product.unitSize ? (
+                      <Text style={styles.metaText}>Size {product.unitSize}</Text>
+                    ) : null}
+                  </View>
+                  {product.price != null || salePrice != null ? (
+                    <View style={styles.comboPrices}>
+                      {hasSale ? <Text style={styles.comboStrike}>{formatRupee(product.price || 0)}</Text> : null}
+                      <Text style={styles.comboPrice}>{formatRupee((hasSale ? salePrice : product.price ?? salePrice) || 0)}</Text>
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
+
+        {isCombo && banner.combo_products?.length ? (
+          <View style={styles.mainCard}>
+            <Text style={styles.offerTitle}>Combo items</Text>
+            {banner.combo_products.map((product, index) => {
+              const image = collectOfferImageUris({ thumbnail: product.image })[0];
+              return (
+                <View key={`${product.name}-${index}`} style={styles.comboItem}>
+                  {image ? (
+                    <DisplayableImage uri={image} style={styles.comboThumb} resizeMode="cover" />
+                  ) : (
+                    <View style={[styles.comboThumb, styles.bannerPlaceholder]}>
+                      <MaterialCommunityIcons name="image-outline" size={18} color="#94A3B8" />
+                    </View>
+                  )}
+                  <View style={styles.comboCopy}>
+                    <Text style={styles.comboName}>{product.name || 'Item'}</Text>
+                    <Text style={styles.metaText}>
+                      Qty {product.quantity || 1}
+                      {product.weight_size ? ` · ${product.weight_size}` : ''}
+                    </Text>
+                    {product.description ? (
+                      <Text style={styles.metaText} numberOfLines={2}>{product.description}</Text>
+                    ) : null}
+                  </View>
+                  <View style={styles.comboPrices}>
+                    <Text style={styles.comboStrike}>{formatRupee(product.original_price || 0)}</Text>
+                    <Text style={styles.comboPrice}>{formatRupee(product.combo_price || 0)}</Text>
+                  </View>
+                </View>
+              );
+            })}
+            {banner.combo_tags?.length ? (
+              <View style={styles.tagRow}>
+                {banner.combo_tags.map((tag) => (
+                  <View key={tag} style={styles.tagChip}>
+                    <Text style={styles.tagText}>#{tag}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+
+        <View style={styles.mainCard}>
+          <View style={styles.reviewHeader}>
+            <Text style={styles.offerTitle}>Reviews</Text>
+            {reviewSummary ? (
+              <Text style={styles.reviewCount}>{reviewSummary.totalCount} review{reviewSummary.totalCount === 1 ? '' : 's'}</Text>
+            ) : null}
+          </View>
+          {isReviewsLoading ? (
+            <ActivityIndicator color={colors.primary} style={styles.reviewLoader} />
+          ) : (
+            <>
+              <View style={styles.reviewSummaryRow}>
+                <Text style={styles.reviewAverage}>
+                  {reviewSummary ? reviewSummary.averageRating.toFixed(1) : '0.0'}
+                </Text>
+                <View style={styles.reviewSummaryCopy}>
+                  <StarRow rating={reviewSummary?.averageRating || 0} />
+                  <Text style={styles.metaText}>
+                    {reviewSummary?.verifiedCount || 0} verified
+                  </Text>
+                </View>
+              </View>
+              {[5, 4, 3, 2, 1].map((star) => {
+                const count = reviewSummary?.breakdown[String(star) as '1' | '2' | '3' | '4' | '5'] || 0;
+                const total = reviewSummary?.totalCount || 0;
+                const width = total > 0 ? `${Math.round((count / total) * 100)}%` : '0%';
+                return (
+                  <View key={star} style={styles.breakdownRow}>
+                    <Text style={styles.breakdownLabel}>{star}</Text>
+                    <View style={styles.breakdownTrack}>
+                      <View style={[styles.breakdownFill, { width }]} />
+                    </View>
+                    <Text style={styles.breakdownCount}>{count}</Text>
+                  </View>
+                );
+              })}
+              {reviews.length ? (
+                reviews.map((review) => (
+                  <View key={review.id} style={styles.reviewItem}>
+                    <View style={styles.reviewItemTop}>
+                      {review.avatar ? (
+                        <Image source={{ uri: toAbsoluteMediaUrl(review.avatar) }} style={styles.reviewAvatar} />
+                      ) : (
+                        <View style={styles.reviewAvatarFallback}>
+                          <MaterialCommunityIcons name="account" size={16} color="#64748B" />
+                        </View>
+                      )}
+                      <View style={styles.reviewAuthorWrap}>
+                        <Text style={styles.reviewAuthor}>{review.author}</Text>
+                        <View style={styles.reviewMetaRow}>
+                          {review.verified ? <Text style={styles.verifiedText}>Verified purchase</Text> : null}
+                          {review.approvalStatus ? (
+                            <Text style={styles.reviewStatus}>{review.approvalStatus}</Text>
+                          ) : null}
+                        </View>
+                      </View>
+                    </View>
+                    <StarRow rating={review.rating} />
+                    {review.title ? <Text style={styles.reviewTitle}>{review.title}</Text> : null}
+                    {review.comment ? <Text style={styles.reviewComment}>{review.comment}</Text> : null}
+                    {review.tags.length ? (
+                      <View style={styles.reviewTagRow}>
+                        {review.tags.map((tag) => (
+                          <View key={tag} style={styles.reviewTag}>
+                            <Text style={styles.reviewTagText}>{tag}</Text>
+                          </View>
+                        ))}
+                      </View>
+                    ) : null}
+                    {review.images.length ? (
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.reviewImages}>
+                        {review.images.map((image) => (
+                          <DisplayableImage key={image} uri={toAbsoluteMediaUrl(image)} style={styles.reviewPhoto} />
+                        ))}
+                      </ScrollView>
+                    ) : null}
+                    <Text style={styles.metaText}>
+                      {review.createdAt ? formatDateLabel(review.createdAt) : ''}
+                      {review.helpfulVotesCount ? `${review.createdAt ? ' · ' : ''}${review.helpfulVotesCount} helpful` : ''}
+                    </Text>
+                    {review.merchantReply ? (
+                      <View style={styles.merchantReply}>
+                        <Text style={styles.merchantReplyLabel}>Your reply</Text>
+                        <Text style={styles.reviewComment}>{review.merchantReply}</Text>
+                      </View>
+                    ) : null}
+                  </View>
+                ))
+              ) : (
+                <Text style={styles.metaText}>No reviews for this offer yet.</Text>
+              )}
+            </>
+          )}
+        </View>
+
+        {!isCombo ? <View style={styles.claimLimitCard}>
           <View style={styles.claimLimitHeader}>
             <MaterialCommunityIcons name="ticket-percent-outline" size={20} color={colors.primaryDark} />
             <View style={styles.claimLimitHeaderText}>
@@ -326,7 +628,7 @@ const BannerDetailScreen = () => {
               </>
             )}
           </TouchableOpacity>
-        </View>
+        </View> : null}
 
         <View style={styles.statusCard}>
           <Text style={styles.statusTitle}>Status</Text>
@@ -402,7 +704,7 @@ const BannerDetailScreen = () => {
               {!isAnalyticsLoading ? (
                 <View style={styles.usersCountBadge}>
                   <Text style={styles.usersCountBadgeText}>
-                    {formatMetricCount(analyticsSummary?.totalClaims)}
+                    {formatMetricCount(analytics?.summary?.uniqueUsersCount || reviews.length)}
                   </Text>
                 </View>
               ) : null}
@@ -413,23 +715,7 @@ const BannerDetailScreen = () => {
           {isAnalyticsLoading ? (
             <ActivityIndicator size="small" color={colors.primary} style={styles.analyticsLoader} />
           ) : (
-            <>
-              <View style={styles.analyticsGrid}>
-                <AnalyticsPill icon="cursor-default-click-outline" label="Clicks" value={formatMetricCount(analyticsSummary?.totalClicks)} />
-                <AnalyticsPill icon="ticket-confirmation-outline" label="Redeems" value={formatMetricCount(analyticsSummary?.totalRedeems)} />
-                <AnalyticsPill icon="account-check-outline" label="Claims" value={formatMetricCount(analyticsSummary?.totalClaims)} />
-                <AnalyticsPill icon="store-check-outline" label="Footfall" value={formatMetricCount(analyticsSummary?.totalFootfall)} />
-              </View>
-
-              <View style={styles.rateRow}>
-                <Text style={styles.rateText}>
-                  Click to redeem: {analyticsSummary?.clickToRedeemRate || '0%'}
-                </Text>
-                <Text style={styles.rateText}>
-                  Redeem to claim: {analyticsSummary?.redeemToClaimRate || '0%'}
-                </Text>
-              </View>
-            </>
+            <OfferAnalyticsBody analytics={analytics} />
           )}
         </View>
 
@@ -489,6 +775,19 @@ const BannerDetailScreen = () => {
   );
 };
 
+const StarRow = ({ rating }: { rating: number }) => (
+  <View style={styles.starRow}>
+    {[1, 2, 3, 4, 5].map((star) => (
+      <MaterialCommunityIcons
+        key={star}
+        name={rating >= star ? 'star' : rating >= star - 0.5 ? 'star-half-full' : 'star-outline'}
+        size={14}
+        color="#F59E0B"
+      />
+    ))}
+  </View>
+);
+
 const InfoPill = ({ icon, label, value, full = false }: { icon: string; label: string; value: string; full?: boolean }) => (
   <View style={[styles.infoPill, full && styles.infoPillFull]}>
     <View style={styles.infoLabelRow}>
@@ -498,6 +797,107 @@ const InfoPill = ({ icon, label, value, full = false }: { icon: string; label: s
     <Text style={styles.infoValue}>{value}</Text>
   </View>
 );
+
+const OfferAnalyticsBody = ({ analytics }: { analytics: OfferAnalyticsResponse | null }) => {
+  const summary = analytics?.summary;
+  const clickPage = analytics?.clickedUsers && !Array.isArray(analytics.clickedUsers)
+    ? analytics.clickedUsers
+    : undefined;
+  const clickers = Array.isArray(clickPage?.data) ? (clickPage.data as OfferUserActivity[]) : [];
+  const days = Array.isArray(analytics?.dailyBreakdown) ? (analytics.dailyBreakdown as OfferClickDay[]) : [];
+  const showLegacy = Boolean(
+    summary &&
+      (summary.totalRedeems || summary.totalClaims || summary.totalFootfall || summary.clickToRedeemRate || summary.redeemToClaimRate),
+  );
+  const hiddenClickers = Math.max(0, Number(clickPage?.total || 0) - clickers.length);
+
+  return (
+    <>
+      <View style={styles.analyticsGrid}>
+        <AnalyticsPill icon="cursor-default-click-outline" label="Clicks" value={formatMetricCount(summary?.totalClicks)} />
+        <AnalyticsPill icon="account-group-outline" label="Unique users" value={formatMetricCount(summary?.uniqueUsersCount)} />
+        <AnalyticsPill icon="calendar-check-outline" label="Active days" value={formatMetricCount(summary?.activeDaysCount)} />
+        {showLegacy ? (
+          <>
+            <AnalyticsPill icon="ticket-confirmation-outline" label="Redeems" value={formatMetricCount(summary?.totalRedeems)} />
+            <AnalyticsPill icon="account-check-outline" label="Claims" value={formatMetricCount(summary?.totalClaims)} />
+            <AnalyticsPill icon="store-check-outline" label="Footfall" value={formatMetricCount(summary?.totalFootfall)} />
+          </>
+        ) : null}
+      </View>
+
+      {showLegacy ? (
+        <View style={styles.rateRow}>
+          {summary?.clickToRedeemRate ? (
+            <Text style={styles.rateText}>Click to redeem: {summary.clickToRedeemRate}</Text>
+          ) : null}
+          {summary?.redeemToClaimRate ? (
+            <Text style={styles.rateText}>Redeem to claim: {summary.redeemToClaimRate}</Text>
+          ) : null}
+        </View>
+      ) : null}
+
+      <View style={styles.analyticsSection}>
+        <Text style={styles.analyticsSectionTitle}>Who clicked</Text>
+        {clickers.length === 0 ? (
+          <Text style={styles.analyticsEmpty}>No clicks in this date range yet.</Text>
+        ) : (
+          clickers.map((entry, index) => {
+            const profile = readClickerProfile(entry);
+            return (
+              <View key={`${profile.phone || profile.name}-${index}`} style={styles.clickerRow}>
+                {profile.avatarUri ? (
+                  <Image source={{ uri: profile.avatarUri }} style={styles.clickerAvatar} />
+                ) : (
+                  <View style={styles.clickerAvatarPlaceholder}>
+                    <MaterialCommunityIcons name="account" size={18} color="#64748B" />
+                  </View>
+                )}
+                <View style={styles.clickerBody}>
+                  <Text style={styles.clickerName}>{profile.name}</Text>
+                  {profile.phone ? <Text style={styles.clickerMeta}>{profile.phone}</Text> : null}
+                  {profile.email ? <Text style={styles.clickerMeta}>{profile.email}</Text> : null}
+                  <Text style={styles.clickerMeta}>Clicked {formatDateTimeLabel(entry.clickedAt)}</Text>
+                </View>
+              </View>
+            );
+          })
+        )}
+        {hiddenClickers > 0 ? (
+          <Text style={styles.analyticsEmpty}>
+            Showing {clickers.length} of {clickPage?.total} clicked users.
+          </Text>
+        ) : null}
+      </View>
+
+      {days.length > 0 ? (
+        <View style={styles.analyticsSection}>
+          <Text style={styles.analyticsSectionTitle}>Daily breakdown</Text>
+          {days.map((day, index) => (
+            <View key={`${day.date || index}`} style={styles.dayBlock}>
+              <View style={styles.dayHeader}>
+                <Text style={styles.dayDate}>{formatDateLabel(day.date)}</Text>
+                <Text style={styles.dayCounts}>
+                  {formatMetricCount(day.totalClicks)} clicks · {formatMetricCount(day.uniqueUsersCount)} users
+                </Text>
+              </View>
+              {day.clickedUsers.map((entry, userIndex) => {
+                const profile = readClickerProfile(entry);
+                return (
+                  <Text key={`${profile.phone || profile.name}-${userIndex}`} style={styles.dayUser}>
+                    {profile.name}
+                    {profile.phone ? ` · ${profile.phone}` : ''}
+                    {entry.clickedAt ? ` · ${formatDateTimeLabel(entry.clickedAt)}` : ''}
+                  </Text>
+                );
+              })}
+            </View>
+          ))}
+        </View>
+      ) : null}
+    </>
+  );
+};
 
 const AnalyticsPill = ({ icon, label, value }: { icon: string; label: string; value: string }) => (
   <View style={styles.analyticsPill}>
@@ -549,11 +949,141 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 10,
   },
+  comboItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  comboThumb: { width: 54, height: 54, borderRadius: 12, backgroundColor: '#E2E8F0' },
+  comboCopy: { flex: 1, minWidth: 0, gap: 2 },
+  comboName: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
+  comboPrices: { alignItems: 'flex-end', gap: 2 },
+  comboStrike: { color: '#94A3B8', textDecorationLine: 'line-through', fontWeight: '700', fontSize: 12 },
+  comboPrice: { color: '#EA580C', fontWeight: '800', fontSize: 15 },
+  tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  tagChip: { backgroundColor: '#EFF6FF', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
+  tagText: { color: '#2563EB', fontWeight: '700', fontSize: 12 },
   offerTitle: {
     fontSize: 20,
     fontWeight: '800',
     color: '#0F172A',
   },
+  reviewHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  reviewCount: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#64748B',
+  },
+  reviewLoader: {
+    marginVertical: 12,
+  },
+  reviewSummaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  reviewAverage: {
+    fontSize: 28,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  reviewSummaryCopy: {
+    gap: 4,
+  },
+  starRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  breakdownRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  breakdownLabel: {
+    width: 12,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  breakdownTrack: {
+    flex: 1,
+    height: 6,
+    borderRadius: 6,
+    backgroundColor: '#E2E8F0',
+    overflow: 'hidden',
+  },
+  breakdownFill: {
+    height: '100%',
+    borderRadius: 6,
+    backgroundColor: '#F59E0B',
+  },
+  breakdownCount: {
+    width: 24,
+    textAlign: 'right',
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#64748B',
+  },
+  reviewItem: {
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    paddingTop: 10,
+    gap: 4,
+  },
+  reviewItemTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  reviewAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#E2E8F0',
+  },
+  reviewAvatarFallback: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reviewAuthorWrap: { flex: 1, gap: 2 },
+  reviewAuthor: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  reviewMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+  reviewStatus: { fontSize: 11, fontWeight: '700', color: '#15803D', textTransform: 'capitalize' },
+  reviewTitle: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
+  reviewTagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  reviewTag: { backgroundColor: '#F1F5F9', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
+  reviewTagText: { fontSize: 11, fontWeight: '700', color: '#475569' },
+  reviewImages: { gap: 8 },
+  reviewPhoto: { width: 72, height: 72, borderRadius: 10, backgroundColor: '#E2E8F0' },
+  merchantReply: { backgroundColor: '#F8FAFC', borderRadius: 10, padding: 8, gap: 2 },
+  merchantReplyLabel: { fontSize: 11, fontWeight: '800', color: '#64748B' },
+  verifiedText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#047857',
+  },
+  reviewComment: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: '#334155',
+  },
+  termsBlock: { marginTop: 12, gap: 4 },
   offerDescription: {
     fontSize: 13,
     lineHeight: 19,
@@ -840,6 +1370,83 @@ const styles = StyleSheet.create({
   rateText: {
     fontSize: 12,
     color: '#64748B',
+    fontWeight: '600',
+  },
+  analyticsSection: {
+    gap: 8,
+    paddingTop: 4,
+  },
+  analyticsSectionTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  analyticsEmpty: {
+    fontSize: 12,
+    color: '#64748B',
+    fontWeight: '600',
+  },
+  clickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 6,
+  },
+  clickerAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#E2E8F0',
+  },
+  clickerAvatarPlaceholder: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  clickerBody: {
+    flex: 1,
+    gap: 1,
+  },
+  clickerName: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  clickerMeta: {
+    fontSize: 12,
+    color: '#64748B',
+    fontWeight: '600',
+  },
+  dayBlock: {
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+    padding: 10,
+    gap: 4,
+  },
+  dayHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  dayDate: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  dayCounts: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#2563EB',
+  },
+  dayUser: {
+    fontSize: 12,
+    color: '#475569',
     fontWeight: '600',
   },
   qrCard: {

@@ -1,10 +1,11 @@
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
+import { useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Screens from '../../../screens';
 import { BottomBar } from '../../../components';
 import { colors } from '../../../helpers/styles';
-import { BottomTabName, BottomTabProvider, useBottomTabContext } from './BottomTabContext';
+import { BottomTabName, BottomTabProvider, getRememberedDashboardTab, rememberDashboardTab, useBottomTabContext } from './BottomTabContext';
 
 const TAB_LABEL_MAP: Record<BottomTabName, 'Home' | 'Offers' | 'Insights' | 'Profile'> = {
   HomeScreen: 'Home',
@@ -58,11 +59,19 @@ const BottomTabShell = () => {
   );
 };
 
-export const BottomStack = () => (
-  <BottomTabProvider initialTab="HomeScreen">
-    <BottomTabShell />
-  </BottomTabProvider>
-);
+export const BottomStack = () => {
+  const route = useRoute<any>();
+  const explicitTab = route.params?.dashboardTab as BottomTabName | undefined;
+  if (explicitTab) rememberDashboardTab(explicitTab);
+  const dashboardTab = explicitTab || getRememberedDashboardTab();
+  const offerTab = route.params?.offerTab || '';
+
+  return (
+    <BottomTabProvider initialTab={dashboardTab} key={`${dashboardTab}-${offerTab}`}>
+      <BottomTabShell />
+    </BottomTabProvider>
+  );
+};
 
 const styles = StyleSheet.create({
   shell: {

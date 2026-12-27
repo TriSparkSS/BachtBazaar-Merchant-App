@@ -1,6 +1,7 @@
 import { apiRequest } from './apiClient';
+import { API_HOST, MERCHANT_API_BASE } from '../config/env';
 
-const QR_TEMPLATES_API_BASE = 'https://bachatbazaar.tech/api/merchant/qr-templates';
+const QR_TEMPLATES_API_BASE = `${MERCHANT_API_BASE}/qr-templates`;
 
 export type QrPlacementConfig = {
   qrBoxPositionX: number;
@@ -48,7 +49,7 @@ const normalizeTemplate = (entry: Record<string, any>): QrTemplate => ({
 export const resolveQrTemplateUrl = (url?: string) => {
   if (!url) return '';
   if (/^(https?:|file:|content:)/i.test(url)) return url;
-  return `https://bachatbazaar.tech${url.startsWith('/') ? '' : '/'}${url}`;
+  return `${API_HOST}${url.startsWith('/') ? '' : '/'}${url}`;
 };
 
 export const fetchQrTemplatesRequest = (token: string) =>

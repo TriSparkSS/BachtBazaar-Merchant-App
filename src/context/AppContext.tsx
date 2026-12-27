@@ -15,6 +15,8 @@ import { resolveShopAreaLabel } from '../helpers/addressUtils';
 import { parseCoordinate } from '../helpers/deviceLocation';
 import { toAbsoluteMediaUrl } from '../helpers/mediaUrl';
 import { AccountAccessState, resolveAccountAccess, isInactiveMerchantStatus } from '../helpers/accountAccess';
+import { setAccountSubmitGuard } from '../helpers/accountNavigationGuard';
+import { parseEditRequestInfo } from '../helpers/editRequest';
 import {
   getDocUploaded,
   getMissingBusinessDocOptions,
@@ -23,8 +25,30 @@ import {
   resolveProfileImageUri,
   resolveShopStoreFrontMedia,
 } from '../helpers/profileDocumentUtils';
+import {
+  getProfileStoreProgressPercent,
+  isPersonalProfileCompleteInDb,
+  isStoreProfileCompleteInDb,
+} from '../helpers/profileCompletion';
+import { resolveCatalogRefId, resolveCatalogRefLabel } from '../helpers/shopCategoryUtils';
 
 const STORAGE_KEY = 'merchant_app_state_v1';
+const SESSION_KEY = 'merchant_auth_session_v1';
+
+const compactStoredText = (value?: string | null) => {
+  if (!value || value.startsWith('data:') || value.length > 2048) {
+    return '';
+  }
+  return value;
+};
+
+const compactStoredFile = (file: { uri?: string } | null | undefined) => {
+  const uri = compactStoredText(file?.uri);
+  if (!uri) {
+    return null;
+  }
+  return { uri };
+};
 
 type StoredFile = {
   uri?: string;
@@ -109,8 +133,11 @@ type AppContextValue = {
   storeBrandingDraft: StoreBrandingDraft;
   setupProgress: number;
   nextSetupRoute: string | null;
+  nextBlueTickRoute: string | null;
+  isSetupComplete: boolean;
   setSession: (token: string, merchant: Merchant) => Promise<{
     isComplete: boolean;
+    isProfileComplete: boolean;
     nextRoute: string | null;
     isAccountActive: boolean;
     accountMessage: string;
@@ -124,6 +151,7 @@ type AppContextValue = {
   refreshMerchantProfile: (fallbackMerchant?: Merchant) => Promise<{
     response: any;
     isComplete: boolean;
+    isProfileComplete: boolean;
     nextRoute: string | null;
   } | null>;
   accountAccess: AccountAccessState;
@@ -152,61 +180,44 @@ const normalizeProfileResponse = (response: any) => {
     businessDocuments: profile?.businessDocuments || root?.businessDocuments || {},
     shop: profile?.shop || root?.shop || {},
     adminVerification: profile?.adminVerification || root?.adminVerification || null,
+    editRequestStatus: profile?.editRequestStatus || root?.editRequestStatus || null,
   };
 };
 
 const getCompletionFromState = ({
   merchant,
+  shop,
   personalDocumentDraft,
   businessDocumentDraft,
-  shopDraft,
-  storeBrandingDraft,
 }: {
   merchant: Merchant | null;
+  shop?: Record<string, any> | null;
   personalDocumentDraft: PersonalDocumentDraft;
   businessDocumentDraft: BusinessDocumentDraft;
-  shopDraft: ShopDraft;
-  storeBrandingDraft: StoreBrandingDraft;
 }) => {
-  const isProfileComplete = Boolean(merchant?.name && merchant?.gender && merchant?.city && merchant?.phone);
+  const isProfileComplete = isPersonalProfileCompleteInDb(merchant);
+  const isStoreSetupComplete = isStoreProfileCompleteInDb(shop);
   const isPersonalDocsComplete = Boolean(personalDocumentDraft.uploaded);
   const isBusinessDocsComplete = Boolean(businessDocumentDraft.uploaded);
-  const isStoreSetupComplete = Boolean(
-    shopDraft.shopName &&
-      shopDraft.categoryId &&
-      shopDraft.address &&
-      shopDraft.city &&
-      shopDraft.phone &&
-      storeBrandingDraft.description,
-  );
-
-  const completedSections = [
-    isProfileComplete,
-    isPersonalDocsComplete,
-    isBusinessDocsComplete,
-    isStoreSetupComplete,
-  ].filter(Boolean).length;
-
-  const setupProgress = Math.round((completedSections / 4) * 100);
-  const nextSetupRoute = !isPersonalDocsComplete
+  const setupProgress = getProfileStoreProgressPercent(merchant, shop);
+  const nextSetupRoute = !isProfileComplete
+    ? 'EditProfile'
+    : !isStoreSetupComplete
+      ? 'ShopDetails'
+      : null;
+  const nextBlueTickRoute = !isPersonalDocsComplete
     ? 'MerchantOnBoarding'
-    : !isProfileComplete
-      ? 'EditProfile'
-      : !isBusinessDocsComplete
-        ? 'BusinessDocumentation'
-        : !isStoreSetupComplete
-          ? 'ShopDetails'
-          : null;
+    : !isBusinessDocsComplete
+      ? 'BusinessDocumentation'
+      : null;
 
   return {
     setupProgress,
     nextSetupRoute,
-    isComplete: Boolean(
-      isProfileComplete &&
-        isPersonalDocsComplete &&
-        isBusinessDocsComplete &&
-        isStoreSetupComplete,
-    ),
+    nextBlueTickRoute,
+    isProfileComplete,
+    isStoreSetupComplete,
+    isComplete: Boolean(isProfileComplete && isStoreSetupComplete),
   };
 };
 
@@ -230,10 +241,10 @@ const defaultBusinessDocumentDraft: BusinessDocumentDraft = {
 const defaultShopDraft: ShopDraft = {
   shopName: '',
   categoryId: '',
-  category: 'Restaurant',
+  category: '',
   categoryType: '',
   subCategoryId: '',
-  subCategory: 'Fast Food',
+  subCategory: '',
   subCategoryIds: [],
   subCategories: [],
   subCategoryType: '',
@@ -270,61 +281,124 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
   const [adminVerified, setAdminVerified] = useState<boolean | null>(null);
   const [merchantProfileSnapshot, setMerchantProfileSnapshot] = useState<MerchantProfileSnapshot | null>(null);
   const profileSyncInFlightRef = React.useRef<Promise<any> | null>(null);
+  const hydrationFinishedRef = React.useRef(false);
+  const sessionClearedRef = React.useRef(false);
 
   useEffect(() => {
-    let didHydrate = false;
-    const hydrationFallback = setTimeout(() => {
-      if (!didHydrate) {
-        setIsHydrated(true);
-      }
-    }, 2500);
+    let cancelled = false;
 
     const loadState = async () => {
       try {
-        const storedState = await AsyncStorage.getItem(STORAGE_KEY);
+        const [sessionRaw, storedState] = await Promise.all([
+          AsyncStorage.getItem(SESSION_KEY),
+          AsyncStorage.getItem(STORAGE_KEY),
+        ]);
+
+        let sessionToken: string | null = null;
+        let sessionMerchant: Merchant | null = null;
+        if (sessionRaw) {
+          const session = JSON.parse(sessionRaw);
+          sessionToken = session?.authToken || null;
+          sessionMerchant = session?.merchant || null;
+        }
 
         if (storedState) {
           const parsed = JSON.parse(storedState);
-          setAuthToken(parsed.authToken || null);
-          setMerchant(parsed.merchant || null);
-          setPersonalDocumentDraft({ ...defaultPersonalDocumentDraft, ...(parsed.personalDocumentDraft || {}) });
-          setBusinessDocumentDraft({ ...defaultBusinessDocumentDraft, ...(parsed.businessDocumentDraft || {}) });
-          setShopDraft({ ...defaultShopDraft, ...(parsed.shopDraft || {}) });
-          setStoreBrandingDraft({ ...defaultStoreBrandingDraft, ...(parsed.storeBrandingDraft || {}) });
+          if (!cancelled) {
+            setAuthToken(sessionToken || parsed.authToken || null);
+            setMerchant(sessionMerchant || parsed.merchant || null);
+            setPersonalDocumentDraft({ ...defaultPersonalDocumentDraft, ...(parsed.personalDocumentDraft || {}) });
+            setBusinessDocumentDraft({ ...defaultBusinessDocumentDraft, ...(parsed.businessDocumentDraft || {}) });
+            setShopDraft({ ...defaultShopDraft, ...(parsed.shopDraft || {}) });
+            setStoreBrandingDraft({ ...defaultStoreBrandingDraft, ...(parsed.storeBrandingDraft || {}) });
+          }
+        } else if (!cancelled && (sessionToken || sessionMerchant)) {
+          setAuthToken(sessionToken);
+          setMerchant(sessionMerchant);
         }
       } catch (error) {
         console.log('Failed to hydrate app state', error);
+        try {
+          const [sessionRaw, storedState] = await Promise.all([
+            AsyncStorage.getItem(SESSION_KEY),
+            AsyncStorage.getItem(STORAGE_KEY),
+          ]);
+          const session = sessionRaw ? JSON.parse(sessionRaw) : null;
+          const tokenFromBlob = storedState?.match(/"authToken"\s*:\s*"([^"]+)"/)?.[1] || null;
+          const restoredToken = session?.authToken || tokenFromBlob;
+          if (!cancelled && restoredToken) {
+            setAuthToken(restoredToken);
+            setMerchant(session?.merchant || null);
+          }
+        } catch (sessionError) {
+          console.log('Failed to restore login session', sessionError);
+        }
       } finally {
-        didHydrate = true;
-        clearTimeout(hydrationFallback);
-        setIsHydrated(true);
+        hydrationFinishedRef.current = true;
+        if (!cancelled) {
+          setIsHydrated(true);
+        }
       }
     };
 
     loadState();
 
     return () => {
-      clearTimeout(hydrationFallback);
+      cancelled = true;
     };
   }, []);
 
   useEffect(() => {
-    if (!isHydrated) {
+    if (!isHydrated || !hydrationFinishedRef.current) {
+      return;
+    }
+
+    if (!authToken && !sessionClearedRef.current) {
       return;
     }
 
     const timer = setTimeout(() => {
-      AsyncStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          authToken,
-          merchant,
-          personalDocumentDraft,
-          businessDocumentDraft,
-          shopDraft,
-          storeBrandingDraft,
-        }),
-      ).catch((error) => console.log('Failed to persist app state', error));
+      const persist = async () => {
+        if (!authToken) {
+          await AsyncStorage.multiRemove([SESSION_KEY, STORAGE_KEY]);
+          return;
+        }
+
+        const personalDocumentDraftToStore = {
+          ...personalDocumentDraft,
+          documentFile: compactStoredFile(personalDocumentDraft.documentFile),
+        };
+        const businessDocumentDraftToStore = {
+          ...businessDocumentDraft,
+          uploadedFile: compactStoredFile(businessDocumentDraft.uploadedFile),
+        };
+        const storeBrandingDraftToStore = {
+          ...storeBrandingDraft,
+          logo: compactStoredFile(storeBrandingDraft.logo),
+          banner: compactStoredFile(storeBrandingDraft.banner),
+          storeFrontImage: compactStoredFile(storeBrandingDraft.storeFrontImage),
+          logoUrl: compactStoredText(storeBrandingDraft.logoUrl),
+          bannerUrl: compactStoredText(storeBrandingDraft.bannerUrl),
+          storeFrontUrl: compactStoredText(storeBrandingDraft.storeFrontUrl),
+        };
+
+        await AsyncStorage.multiSet([
+          [SESSION_KEY, JSON.stringify({ authToken, merchant })],
+          [
+            STORAGE_KEY,
+            JSON.stringify({
+              authToken,
+              merchant,
+              personalDocumentDraft: personalDocumentDraftToStore,
+              businessDocumentDraft: businessDocumentDraftToStore,
+              shopDraft,
+              storeBrandingDraft: storeBrandingDraftToStore,
+            }),
+          ],
+        ]);
+      };
+
+      persist().catch((error) => console.log('Failed to persist app state', error));
     }, 700);
 
     return () => clearTimeout(timer);
@@ -338,6 +412,7 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
       businessDocuments: business,
       shop,
       adminVerification,
+      editRequestStatus,
     } = normalized;
 
     const merchantFromProfile = merchantFromProfileRaw || fallbackMerchant || null;
@@ -351,8 +426,22 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
     const hasShopRegistration = getDocUploaded(business?.shopRegistrationImage);
     const hasFssai = getDocUploaded(business?.fssaiImage);
     const hasPanBusiness = getDocUploaded(business?.panImage);
+    const hasUdhyam =
+      getDocUploaded(business?.udhyamImage) ||
+      getDocUploaded(business?.udyamImage) ||
+      getDocUploaded(business?.udyamAadhaarImage);
     const hasAnyBusinessDoc =
-      hasGst || hasTrade || hasShopRegistration || hasFssai || hasPanBusiness || hasAnyBusinessDocumentOnProfile(business);
+      hasGst ||
+      hasTrade ||
+      hasShopRegistration ||
+      hasFssai ||
+      hasPanBusiness ||
+      hasUdhyam ||
+      hasAnyBusinessDocumentOnProfile(business);
+
+    const editInfo = parseEditRequestInfo(
+      editRequestStatus || merchantFromProfile?.editRequestStatus || fallbackMerchant?.editRequest,
+    );
 
     const syncedMerchant: Merchant | null = merchantFromProfile
       ? {
@@ -364,6 +453,21 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
           isBlueTickEnabled: merchantFromProfile?.isBlueTickEnabled === true,
           isBlocked: merchantFromProfile?.isBlocked === true,
           rejectedReason: merchantFromProfile?.rejectedReason ?? fallbackMerchant?.rejectedReason ?? null,
+          blueTickStatus:
+            merchantFromProfile?.blueTickStatus ||
+            adminVerification?.blueTickStatus ||
+            fallbackMerchant?.blueTickStatus,
+          blueTickReason:
+            merchantFromProfile?.blueTickReason ??
+            adminVerification?.blueTickReason ??
+            fallbackMerchant?.blueTickReason ??
+            null,
+          adminVerification: adminVerification || merchantFromProfile?.adminVerification,
+          editRequestStatus: editInfo.status,
+          editRequest: {
+            ...editInfo,
+            status: editInfo.status,
+          },
         }
       : fallbackMerchant || null;
 
@@ -395,9 +499,11 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
           ? 'Shop Registration'
           : hasFssai
             ? 'FSSAI License'
-            : hasPanBusiness
-              ? 'PAN'
-              : '';
+            : hasUdhyam
+              ? 'Udyam'
+              : hasPanBusiness
+                ? 'PAN'
+                : '';
 
     const nextBusinessDraft: BusinessDocumentDraft = {
       selectedDocType: resolveBusinessDocTypeSelection(missingBusinessDocOptions, syncedBusinessDocTitle),
@@ -406,6 +512,8 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
         business?.tradeLicenseNumber ||
         business?.shopRegistrationNumber ||
         business?.fssaiNumber ||
+        business?.udhyamNumber ||
+        business?.uamNumber ||
         business?.panNumber ||
         '',
       uploadedFile: null,
@@ -415,14 +523,16 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
     const resolvedCategoryId = resolveIdValue(shop?.categoryId || shop?.category_id);
     const resolvedSubCategoryId = resolveIdValue(shop?.subCategoryId || shop?.subcategoryId || shop?.subcategory_id);
 
-    let nextShopDraftSnapshot = defaultShopDraft;
-
     setShopDraft((prev) => {
       const nextShopDraft: ShopDraft = {
         ...prev,
-        shopName: shop?.shopName || prev.shopName || '',
-        categoryId: resolvedCategoryId || prev.categoryId || '',
-        category: shop?.category || prev.category || defaultShopDraft.category,
+        shopName: shop?.shopName || shop?.name || shop?.storeName || shop?.businessName || prev.shopName || '',
+        categoryId: resolvedCategoryId || resolveCatalogRefId(shop?.category) || prev.categoryId || '',
+        category:
+          resolveCatalogRefLabel(shop?.category) ||
+          resolveCatalogRefLabel(shop?.categoryName) ||
+          (prev.category && prev.category !== 'Restaurant' ? prev.category : '') ||
+          '',
         categoryType: shop?.categoryType || shop?.category_type || prev.categoryType || '',
         subCategoryId: resolvedSubCategoryId || prev.subCategoryId || '',
         subCategory: shop?.subCategory || shop?.subcategory || prev.subCategory || defaultShopDraft.subCategory,
@@ -459,7 +569,6 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
         latitude: parseCoordinate(shop?.latitude) ?? prev.latitude,
         longitude: parseCoordinate(shop?.longitude) ?? prev.longitude,
       };
-      nextShopDraftSnapshot = nextShopDraft;
       return nextShopDraft;
     });
 
@@ -508,17 +617,18 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
       shop,
       documentStatus: normalized.profile?.documentStatus,
       merchant: merchantFromProfile,
+      adminVerification,
+      editRequestStatus: editInfo,
     });
 
     const completion = getCompletionFromState({
       merchant: syncedMerchant,
+      shop,
       personalDocumentDraft: nextPersonalDraft,
       businessDocumentDraft: {
         ...nextBusinessDraft,
         ...(hasAnyBusinessDoc ? {} : { certificateId: '' }),
       },
-      shopDraft: nextShopDraftSnapshot,
-      storeBrandingDraft: nextStoreBrandingDraft,
     });
 
     const access = resolveAccountAccess({
@@ -549,10 +659,9 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
           const fallback: Merchant | null = fallbackMerchant || merchant;
           const result = getCompletionFromState({
             merchant: fallback,
+            shop: merchantProfileSnapshot?.shop || merchantProfileSnapshot?.merchantShop || null,
             personalDocumentDraft,
             businessDocumentDraft,
-            shopDraft,
-            storeBrandingDraft,
           });
           return {
             response: null,
@@ -575,10 +684,9 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
     [
       applyProfileData,
       merchant,
+      merchantProfileSnapshot,
       personalDocumentDraft,
       businessDocumentDraft,
-      shopDraft,
-      storeBrandingDraft,
     ],
   );
 
@@ -600,6 +708,7 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
     });
     return {
       isComplete: result?.isComplete ?? false,
+      isProfileComplete: result?.isProfileComplete ?? false,
       nextRoute: result?.nextSetupRoute ?? null,
       isAccountActive: result?.isAccountActive ?? false,
       accountMessage: result?.accountMessage ?? '',
@@ -607,6 +716,7 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
   }, [syncProfileFromApi]);
 
   const clearSession = useCallback(async () => {
+    sessionClearedRef.current = true;
     setAuthToken(null);
     setMerchant(null);
     setAdminVerified(null);
@@ -616,7 +726,7 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
     setStoreBrandingDraft(defaultStoreBrandingDraft);
     setHasProfileSynced(false);
     setMerchantProfileSnapshot(null);
-    await AsyncStorage.removeItem(STORAGE_KEY);
+    await AsyncStorage.multiRemove([SESSION_KEY, STORAGE_KEY]);
   }, []);
 
   const updateMerchant = useCallback(async (nextMerchant: Merchant) => {
@@ -645,12 +755,16 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
     syncProfileFromApi(authToken).finally(() => setHasProfileSynced(true));
   }, [isHydrated, authToken, hasProfileSynced, syncProfileFromApi]);
 
-  const { setupProgress, nextSetupRoute, isComplete: isSetupComplete } = getCompletionFromState({
+  const {
+    setupProgress,
+    nextSetupRoute,
+    nextBlueTickRoute,
+    isComplete: isSetupComplete,
+  } = getCompletionFromState({
     merchant,
+    shop: merchantProfileSnapshot?.shop || merchantProfileSnapshot?.merchantShop || null,
     personalDocumentDraft,
     businessDocumentDraft,
-    shopDraft,
-    storeBrandingDraft,
   });
 
   const accountAccess = useMemo(
@@ -662,6 +776,17 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
       }),
     [merchant, adminVerified, isSetupComplete],
   );
+
+  useEffect(() => {
+    if (!isHydrated || !authToken || accountAccess.isActive) {
+      setAccountSubmitGuard(null);
+      return;
+    }
+    setAccountSubmitGuard({
+      title: accountAccess.statusLabel || 'Account not active',
+      message: accountAccess.message || 'Complete your profile before submitting.',
+    });
+  }, [accountAccess, authToken, isHydrated]);
 
   const value = useMemo<AppContextValue>(
     () => ({
@@ -675,6 +800,8 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
       storeBrandingDraft,
       setupProgress,
       nextSetupRoute,
+      nextBlueTickRoute,
+      isSetupComplete,
       accountAccess,
       setSession,
       clearSession,
@@ -696,6 +823,8 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
       storeBrandingDraft,
       setupProgress,
       nextSetupRoute,
+      nextBlueTickRoute,
+      isSetupComplete,
       accountAccess,
       setSession,
       clearSession,

@@ -19,13 +19,16 @@ import { useStickyFooterScrollPadding } from '../../../helpers/safeArea';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { colors, fonts } from '../../../helpers/styles';
 import ScreenHeader from '../../../components/ScreenHeader';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import { pick, types, isErrorWithCode, errorCodes } from '@react-native-documents/picker';
 import { uploadMerchantDocumentsRequest } from '../../../services/merchantApi';
 import { verifyBusinessDocumentWithRegistry } from '../../../services/businessDocVerificationApi';
 import { isPanDobFormatValid } from '../../../helpers/businessDocVerificationUtils';
 import { useAppContext } from '../../../context/AppContext';
 import { appAlert } from '../../../services/dialogService';
+import { runIfCanEditMerchant } from '../../../helpers/editRequest';
+import { EDIT_WIZARD_PARAMS, isEditWizardRoute } from '../../../helpers/editWizard';
+import EditWizardProgress from '../../../components/EditWizardProgress';
 import { preparePickedFileUnderOneMb } from '../../../helpers/imageCompression';
 import PanDobCalendarField from '../../../components/PanDobCalendarField';
 import {
@@ -39,8 +42,16 @@ const { width } = Dimensions.get('window');
 
 const MarchantOnBoarding = () => {
     const navigation = useNavigation<any>();
-    const { authToken, merchant, personalDocumentDraft, savePersonalDocumentDraft, merchantProfileSnapshot } =
-        useAppContext();
+    const route = useRoute<any>();
+    const isWizard = isEditWizardRoute(route);
+    const {
+        authToken,
+        merchant,
+        personalDocumentDraft,
+        savePersonalDocumentDraft,
+        merchantProfileSnapshot,
+        accountAccess,
+    } = useAppContext();
     const [documentType, setDocumentType] = useState(personalDocumentDraft.documentType); // 'Aadhaar' or 'PAN'
     const [documentNumber, setDocumentNumber] = useState(personalDocumentDraft.documentNumber);
     const [panName, setPanName] = useState(personalDocumentDraft.panName || merchant?.name?.trim() || '');
@@ -159,6 +170,19 @@ const MarchantOnBoarding = () => {
             }
             setFieldErrors({});
 
+            if (isWizard) {
+                await savePersonalDocumentDraft({
+                    documentType: documentType as 'Aadhaar' | 'PAN',
+                    documentNumber: documentNumber.trim(),
+                    documentFile: fileForUpload,
+                    panName: panName.trim(),
+                    dob: dob.trim(),
+                    uploaded: Boolean(fileForUpload?.uri) || hasExistingUploadedDoc,
+                });
+                navigation.navigate('BusinessDocumentation', EDIT_WIZARD_PARAMS);
+                return;
+            }
+
             try {
                 setIsSubmitting(true);
 
@@ -170,7 +194,7 @@ const MarchantOnBoarding = () => {
                         dob: dob.trim(),
                         uploaded: true,
                     });
-                    navigation.navigate('EditProfile');
+                    navigation.navigate('BusinessDocumentation');
                     return;
                 }
 
@@ -209,7 +233,7 @@ const MarchantOnBoarding = () => {
                     kycStatus: response.kycStatus,
                 });
 
-                navigation.navigate('EditProfile');
+                navigation.navigate('BusinessDocumentation');
             } catch (error: any) {
                 lastAutoSubmitRef.current = '';
                 appAlert('Save failed', error?.message || 'Unable to upload personal documents right now.');
@@ -228,6 +252,7 @@ const MarchantOnBoarding = () => {
             navigation,
             panName,
             savePersonalDocumentDraft,
+            isWizard,
         ],
     );
 
@@ -255,6 +280,17 @@ const MarchantOnBoarding = () => {
             }
 
             lastAutoSubmitRef.current = fingerprint;
+            if (isWizard) {
+                await savePersonalDocumentDraft({
+                    documentType: documentType as 'Aadhaar' | 'PAN',
+                    documentNumber: documentNumber.trim(),
+                    documentFile: fileForUpload,
+                    panName: panName.trim(),
+                    dob: dob.trim(),
+                    uploaded: true,
+                });
+                return;
+            }
             await runVerifyAndSaveDocument(fileForUpload, { showValidationAlert: false });
         },
         [
@@ -263,8 +299,10 @@ const MarchantOnBoarding = () => {
             documentType,
             dob,
             isSubmitting,
+            isWizard,
             panName,
             runVerifyAndSaveDocument,
+            savePersonalDocumentDraft,
         ],
     );
 
@@ -276,7 +314,14 @@ const MarchantOnBoarding = () => {
     }, [savePersonalDocumentDraft, selectedFile, tryAutoSubmitDocument]);
 
     const handleContinue = async () => {
+        if (!isWizard && !runIfCanEditMerchant(accountAccess, () => undefined)) {
+            return;
+        }
         await runVerifyAndSaveDocument(selectedFile, { showValidationAlert: true });
+    };
+
+    const handleSkipDocs = () => {
+        navigation.navigate('BusinessDocumentation', EDIT_WIZARD_PARAMS);
     };
 
     const handleBack = () => {
@@ -330,9 +375,9 @@ const MarchantOnBoarding = () => {
         <ScreenSafeArea style={styles.container} edges={['top']}>
             {/* Header */}
             <ScreenHeader
-                title="Documentation"
+                title={isWizard ? 'Personal documents' : 'Documentation'}
                 rightElement={
-                    <TouchableOpacity style={styles.helpBtn}>
+                    <TouchableOpacity style={styles.helpBtn} onPress={() => navigation.navigate('HelpCenterScreen')}>
                         <MaterialCommunityIcons name="help-circle-outline" size={22} color="#0F172A" />
                     </TouchableOpacity>
                 }
@@ -342,22 +387,27 @@ const MarchantOnBoarding = () => {
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}
             >
-                {/* Progress Bar Section */}
-                <View style={styles.progressContainer}>
-                    <View style={styles.progressTextRow}>
-                        <Text style={styles.progressLabel}>Personal Documents</Text>
-                        <Text style={styles.stepLabel}>Step 1 of 3</Text>
+                {isWizard ? (
+                    <EditWizardProgress step={4} />
+                ) : (
+                    <View style={styles.progressContainer}>
+                        <View style={styles.progressTextRow}>
+                            <Text style={styles.progressLabel}>Personal Documents</Text>
+                            <Text style={styles.stepLabel}>Step 1 of 3</Text>
+                        </View>
+                        <View style={styles.progressBarBg}>
+                            <View style={[styles.progressBarFill, { width: '33%' }]} />
+                        </View>
                     </View>
-                    <View style={styles.progressBarBg}>
-                        <View style={[styles.progressBarFill, { width: '33%' }]} />
-                    </View>
-                </View>
+                )}
 
                 {/* Content */}
                 <View style={styles.content}>
                     <Text style={styles.title}>Personal documents</Text>
                     <Text style={styles.subtitle}>
-                        Upload Aadhaar with number and photo. For PAN, enter name and date of birth so we can verify online, then we save only your PAN number and image to your profile.
+                        {isWizard
+                            ? 'Optional. Add or replace Aadhaar or PAN, or skip this page to go to business documents.'
+                            : 'Upload Aadhaar with number and photo. For PAN, enter name and date of birth so we can verify online, then we save only your PAN number and image to your profile.'}
                     </Text>
 
                     {/* Personal Documents Header */}
@@ -516,15 +566,21 @@ const MarchantOnBoarding = () => {
             ) : null}
 
             <ScreenFooter row>
-                <TouchableOpacity style={styles.draftButton} onPress={handleBack} activeOpacity={0.85}>
-                    <Text style={styles.draftButtonText}>Back</Text>
+                <TouchableOpacity
+                    style={styles.draftButton}
+                    onPress={isWizard ? handleSkipDocs : handleBack}
+                    activeOpacity={0.85}
+                >
+                    <Text style={styles.draftButtonText}>{isWizard ? 'Skip this page' : 'Back'}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.continueButton} onPress={handleContinue} disabled={isSubmitting}>
                     {isSubmitting ? (
                         <ActivityIndicator color={colors.white} />
                     ) : (
                         <>
-                            <Text style={styles.continueButtonText}>Continue</Text>
+                            <Text style={styles.continueButtonText}>
+                                {isWizard ? 'Next: Business documents' : 'Continue'}
+                            </Text>
                             <MaterialCommunityIcons name="arrow-right" size={20} color={colors.white} />
                         </>
                     )}

@@ -73,7 +73,7 @@ const StoreQrCodeScreen = () => {
       setIsSaving(true);
       const uri = await previewRef.current.capture();
       const safeShopName = shopName.replace(/[^\w\-]+/g, '_').slice(0, 24) || 'store';
-      const fileName = `bachatbazaar_store_qr_${safeShopName}_${Date.now()}.png`;
+      const fileName = `nearet_store_qr_${safeShopName}_${Date.now()}.png`;
       await saveImageToGallery(uri, fileName);
       appAlert('Saved to gallery', 'Your store QR code has been saved to your photo gallery.');
     } catch (error: any) {
@@ -96,7 +96,7 @@ const StoreQrCodeScreen = () => {
             designStyle={designStyle}
             title={shopName}
             subtitle={city}
-            hint="Scan to open our store in BachatBazaar"
+            hint="Scan to open our store in NearEt"
             badgeLabel="Store QR"
             badgeIcon="storefront-outline"
           />

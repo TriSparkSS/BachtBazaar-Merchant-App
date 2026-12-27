@@ -4,6 +4,7 @@ import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityI
 import { formatRupee, getRewardCategory } from './rewardTypeUtils';
 import { MerchantItemMode } from './merchantItemMode';
 import { MerchantOfferType, MerchantProduct, MerchantService, MerchantSubOfferType } from '../../../../../services/merchantApi';
+import { TermsBulletList } from '../../../../../components/TermsBulletField';
 
 type ReviewRow = { icon: string; label: string; value: string };
 
@@ -37,6 +38,7 @@ type Props = {
   merchantItemMode: MerchantItemMode;
   bannerPreview: React.ReactNode;
   resolveAssetUrl: (url?: string) => string;
+  productImages?: Record<string, string>;
 };
 
 const OfferReviewStep = ({
@@ -69,6 +71,7 @@ const OfferReviewStep = ({
   merchantItemMode,
   bannerPreview,
   resolveAssetUrl,
+  productImages = {},
 }: Props) => {
   const category = getRewardCategory(selectedRewardType);
   const paidItem = paidProduct || paidService;
@@ -142,7 +145,7 @@ const OfferReviewStep = ({
   ) => {
     const item = product || service;
     if (!item) return null;
-    const thumb = resolveAssetUrl(item.thumbnail || (item as any).image);
+    const thumb = productImages[item._id] || resolveAssetUrl(item.thumbnail || (item as any).image);
     return (
       <View style={styles.itemChip}>
         {thumb ? (
@@ -208,7 +211,7 @@ const OfferReviewStep = ({
       {termsText.trim() ? (
         <View style={styles.termsCard}>
           <Text style={styles.sectionHeading}>Terms & Conditions</Text>
-          <Text style={styles.termsText}>{termsText}</Text>
+          <TermsBulletList text={termsText} textStyle={styles.termsText} />
         </View>
       ) : null}
 

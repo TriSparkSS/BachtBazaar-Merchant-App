@@ -20,6 +20,7 @@ import { appAlert } from '../../../../services/dialogService';
 import { createUserMilestoneRequest, MilestoneEligibleUser } from '../../../../services/milestoneApi';
 import { MILESTONE_ACTION_OPTIONS } from '../../../../helpers/milestoneUtils';
 import SelectDropdown from './offerFlow/SelectDropdown';
+import type { CatalogPickerResult } from './offerFlow/OfferCatalogPickerScreen';
 
 type RouteParams = {
   user: MilestoneEligibleUser;
@@ -37,6 +38,8 @@ const CreateUserMilestoneScreen = () => {
   const [rewardDescription, setRewardDescription] = useState('');
   const [expiryDays, setExpiryDays] = useState('10');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [productId, setProductId] = useState('');
+  const [productName, setProductName] = useState('');
 
   const selectedAction = useMemo(
     () => MILESTONE_ACTION_OPTIONS.find((option) => option.label === actionLabel) || MILESTONE_ACTION_OPTIONS[0],
@@ -77,6 +80,7 @@ const CreateUserMilestoneScreen = () => {
         rewardDescription: trimmedReward,
         expiryDays: parsedExpiryDays,
         actionType: selectedAction.value,
+        product_id: productId ? [productId] : undefined,
       });
       appAlert('Task assigned', `Milestone task created for ${user.name || 'this customer'}.`, [
         { text: 'OK', onPress: () => navigation.navigate('UserMilestonesScreen') },
@@ -143,6 +147,50 @@ const CreateUserMilestoneScreen = () => {
 
           <Text style={styles.hintText}>{selectedAction.hint}</Text>
 
+          <View style={styles.card}>
+            <Text style={styles.fieldLabel}>ADD PRODUCT</Text>
+            <Text style={styles.productHint}>
+              Create this goal for one of your added products. Progress is counted for that product.
+            </Text>
+            {productId ? (
+              <View style={styles.productRow}>
+                <View style={styles.productIcon}>
+                  <MaterialCommunityIcons name="package-variant" size={18} color="#2563EB" />
+                </View>
+                <Text style={styles.productName} numberOfLines={1}>{productName || 'Selected product'}</Text>
+                <TouchableOpacity
+                  onPress={() => {
+                    setProductId('');
+                    setProductName('');
+                  }}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <MaterialCommunityIcons name="close" size={18} color="#64748B" />
+                </TouchableOpacity>
+              </View>
+            ) : null}
+            <TouchableOpacity
+              style={styles.addProductBtn}
+              activeOpacity={0.85}
+              onPress={() =>
+                navigation.navigate('OfferCatalogPickerScreen', {
+                  catalogType: 'product',
+                  title: 'Select product',
+                  selectedId: productId,
+                  onSelect: (result: CatalogPickerResult) => {
+                    const id = String(result?.id || '').trim();
+                    if (!id || result.kind === 'service') return;
+                    setProductId(id);
+                    setProductName(result.name || 'Product');
+                  },
+                })
+              }
+            >
+              <MaterialCommunityIcons name="plus" size={18} color={colors.primary} />
+              <Text style={styles.addProductText}>{productId ? 'Change product' : 'Add product'}</Text>
+            </TouchableOpacity>
+          </View>
+
           <View style={styles.row}>
             <View style={styles.halfField}>
               <Text style={styles.fieldLabel}>TARGET COUNT *</Text>
@@ -192,6 +240,7 @@ const CreateUserMilestoneScreen = () => {
             <Text style={styles.previewReward}>
               Reward: {rewardDescription.trim() || 'Describe the reward'}
             </Text>
+            {productName ? <Text style={styles.previewReward}>Product: {productName}</Text> : null}
           </View>
         </ScrollView>
 
@@ -284,6 +333,43 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     paddingHorizontal: 2,
   },
+  productHint: {
+    fontSize: 12,
+    color: '#64748B',
+    lineHeight: 18,
+    marginBottom: 10,
+  },
+  productRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#EFF6FF',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 10,
+  },
+  productIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  productName: { flex: 1, fontSize: 14, fontWeight: '700', color: '#0F172A' },
+  addProductBtn: {
+    minHeight: 46,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    backgroundColor: '#F8FAFC',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  addProductText: { fontSize: 14, fontWeight: '800', color: colors.primary },
   row: { flexDirection: 'row', gap: 10 },
   halfField: { flex: 1 },
   previewCard: {

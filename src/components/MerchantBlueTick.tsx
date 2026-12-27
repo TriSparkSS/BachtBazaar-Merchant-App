@@ -1,14 +1,28 @@
 import React from 'react';
-import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import { Image, StyleSheet } from 'react-native';
 import { useAppContext } from '../context/AppContext';
 import { isMerchantBlueTickEnabled } from '../helpers/merchantBlueTick';
+
+const VERIFICATION_TICK = require('../assets/icons/verification-tick.png');
 
 const MerchantBlueTick = ({ size = 16 }: { size?: number }) => {
   const { merchant } = useAppContext();
   if (!isMerchantBlueTickEnabled(merchant)) {
     return null;
   }
-  return <MaterialCommunityIcons name="check-decagram" size={size} color="#2563EB" />;
+  return (
+    <Image
+      source={VERIFICATION_TICK}
+      style={[styles.badge, { width: size, height: size }]}
+      resizeMode="contain"
+    />
+  );
 };
 
 export default MerchantBlueTick;
+
+const styles = StyleSheet.create({
+  badge: {
+    marginTop: 1,
+  },
+});

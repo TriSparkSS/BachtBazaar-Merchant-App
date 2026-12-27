@@ -1,4 +1,5 @@
 import { API_BASE_URL } from '../config/api';
+import { assertAccountCanSubmit } from '../helpers/accountNavigationGuard';
 
 type RequestOptions = {
   method?: string;
@@ -11,7 +12,7 @@ type RequestOptions = {
   allowSuccessFalse?: boolean;
 };
 
-const API_DEBUG = true;
+const API_DEBUG = __DEV__;
 
 const buildUrl = (path: string) => {
   if (/^https?:\/\//i.test(path)) {
@@ -57,6 +58,7 @@ export const apiRequest = async <T>(path: string, options: RequestOptions = {}):
     allowSuccessFalse = false,
   } = options;
   const url = buildUrl(path);
+  assertAccountCanSubmit(url, method);
 
   const headers: Record<string, string> = {
     Accept: 'application/json',

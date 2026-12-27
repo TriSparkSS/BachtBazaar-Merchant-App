@@ -3,7 +3,7 @@ import React, { useState } from 'react'
 import Feather from 'react-native-vector-icons/Feather';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import { colors, screenWidth } from '../../../helpers/styles';
-import { useNavigation, CommonActions } from '@react-navigation/native';
+import { CommonActions } from '@react-navigation/native';
 import { PasswordSetModal } from '../../../components';
 import { navigationRef } from '../../../navigation';
 import { ScreenBackButton } from '../../../components/ScreenHeader';
@@ -23,7 +23,6 @@ const afterModalNavigate = (go: () => void) => {
 };
 
 const SecureAccountView = () => {
-    const navigation = useNavigation<any>();
     const { authToken } = useAppContext();
 
     const [password, setPassword] = useState('');
@@ -87,7 +86,7 @@ const SecureAccountView = () => {
                         style={styles.logo}
                         resizeMode="contain"
                     />
-                    <Text style={styles.brandName}>Bacht Bazaar</Text>
+                    <Text style={styles.brandName}>NearEt Merchant</Text>
                     <Text style={styles.tagline}>“Lets brings yours offers live today”</Text>
                 </View>
 
@@ -189,12 +188,6 @@ const SecureAccountView = () => {
             <PasswordSetModal
                 visible={showSuccess}
                 onRequestClose={() => setShowSuccess(false)}
-                onCompleteProfile={() => {
-                    setShowSuccess(false);
-                    afterModalNavigate(() => {
-                        navigation.navigate('MerchantOnBoarding');
-                    });
-                }}
                 onGoToDashboard={() => {
                     setShowSuccess(false);
                     afterModalNavigate(() => {

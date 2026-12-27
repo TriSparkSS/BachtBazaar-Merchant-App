@@ -42,12 +42,29 @@ export const resolveCatalogKind = (
   return mode === 'service' ? 'service' : 'product';
 };
 
+const firstImageValue = (value: unknown): string => {
+  if (!value) return '';
+  if (typeof value === 'string') return value.trim();
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const found = firstImageValue(entry);
+      if (found) return found;
+    }
+    return '';
+  }
+  if (typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return firstImageValue(record.url || record.uri || record.path || record.src || record.thumbnail || record.image);
+  }
+  return '';
+};
+
 export const getItemThumbnailUri = (
-  item: { thumbnail?: string; image?: string; images?: string[] },
+  item: { thumbnail?: unknown; image?: unknown; images?: unknown },
   resolveAssetUrl: (url?: string) => string,
 ) => {
-  const raw = item?.thumbnail || item?.image || item?.images?.[0] || '';
-  return resolveAssetUrl(raw);
+  const raw = firstImageValue(item?.thumbnail) || firstImageValue(item?.image) || firstImageValue(item?.images);
+  return raw ? resolveAssetUrl(raw) : '';
 };
 
 export const resolveCatalogId = (value: any): string => {
@@ -81,10 +98,13 @@ export const filterCatalogByCategory = <T extends { category_id?: any; subcatego
   subcategoryId?: string,
 ): T[] => {
   if (!categoryId && !subcategoryId) return items;
-  const filtered = items.filter((item) => {
-    if (categoryId && !matchesCatalogFilter(item.category_id, categoryId)) return false;
-    if (subcategoryId && !matchesCatalogFilter(item.subcategory_id, subcategoryId)) return false;
+  return items.filter((item) => {
+    if (categoryId && resolveCatalogIds(item.category_id).length && !matchesCatalogFilter(item.category_id, categoryId)) {
+      return false;
+    }
+    if (subcategoryId && resolveCatalogIds(item.subcategory_id).length && !matchesCatalogFilter(item.subcategory_id, subcategoryId)) {
+      return false;
+    }
     return true;
   });
-  return filtered.length ? filtered : items;
 };

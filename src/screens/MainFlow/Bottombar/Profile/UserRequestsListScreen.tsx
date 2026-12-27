@@ -25,8 +25,6 @@ import {
   UserRequestShopDetails,
 } from '../../../../services/merchantApi';
 import { formatCountdown, formatDistance, getBidStatusStyle } from './userRequests/userRequestUtils';
-import { resolveCatalogKind } from '../Home/offerFlow/merchantItemMode';
-import type { CatalogPickerResult } from '../Home/offerFlow/OfferCatalogPickerScreen';
 
 type TabKey = 'active' | 'history';
 
@@ -50,15 +48,11 @@ const formatSubmittedAt = (value?: string) => {
 const RequestCard = ({
   item,
   countdown,
-  catalogAddLabel,
   onPress,
-  onAddCatalog,
 }: {
   item: UserRequestRecord;
   countdown: string;
-  catalogAddLabel: string;
   onPress: () => void;
-  onAddCatalog: () => void;
 }) => {
   const distanceLabel = formatDistance(item.distanceKm);
   const beatHint =
@@ -141,16 +135,10 @@ const RequestCard = ({
         <Text style={styles.beatHintText}>{beatHint}</Text>
       </View>
 
-      <View style={styles.requestActions}>
-        <TouchableOpacity style={styles.addCatalogBtn} onPress={onAddCatalog} activeOpacity={0.9}>
-          <MaterialCommunityIcons name="package-variant-closed" size={16} color={colors.primaryDark} />
-          <Text style={styles.addCatalogBtnText}>{catalogAddLabel}</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.submitBtn} onPress={onPress} activeOpacity={0.9}>
-          <Text style={styles.submitBtnText}>Submit Offer</Text>
-          <MaterialCommunityIcons name="arrow-right" size={18} color={colors.white} />
-        </TouchableOpacity>
-      </View>
+      <TouchableOpacity style={styles.submitBtn} onPress={onPress} activeOpacity={0.9}>
+        <Text style={styles.submitBtnText}>Submit Offer</Text>
+        <MaterialCommunityIcons name="arrow-right" size={18} color={colors.white} />
+      </TouchableOpacity>
     </View>
   );
 };
@@ -209,9 +197,7 @@ const BidHistoryCard = ({ item, onPress }: { item: MerchantBidHistoryRecord; onP
 
 const UserRequestsListScreen = () => {
   const navigation = useNavigation<any>();
-  const { authToken, merchant, merchantProfileSnapshot, shopDraft } = useAppContext();
-  const catalogKind = resolveCatalogKind(shopDraft);
-  const catalogAddLabel = catalogKind === 'service' ? 'Select Service' : 'Select Product';
+  const { authToken, merchant, merchantProfileSnapshot } = useAppContext();
   const [activeTab, setActiveTab] = useState<TabKey>('active');
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -421,20 +407,7 @@ const UserRequestsListScreen = () => {
               <RequestCard
                 item={item as UserRequestRecord}
                 countdown={formatCountdown((item as UserRequestRecord).expiresAt)}
-                catalogAddLabel={catalogAddLabel}
                 onPress={() => navigation.navigate('SubmitUserRequestOfferScreen', { request: item })}
-                onAddCatalog={() =>
-                  navigation.navigate('OfferCatalogPickerScreen', {
-                    catalogType: catalogKind,
-                    title: catalogKind === 'service' ? 'Select Service' : 'Select Product',
-                    onSelect: (result: CatalogPickerResult) => {
-                      navigation.navigate('SubmitUserRequestOfferScreen', {
-                        request: item,
-                        selectedCatalog: result,
-                      });
-                    },
-                  })
-                }
               />
             ) : (
               <BidHistoryCard
@@ -638,26 +611,7 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   beatHintText: { flex: 1, fontSize: 12, fontWeight: '700', color: colors.primaryDark },
-  requestActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  addCatalogBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
-    borderRadius: 14,
-    paddingVertical: 13,
-  },
-  addCatalogBtnText: { color: colors.primaryDark, fontSize: 13, fontWeight: '800' },
   submitBtn: {
-    flex: 1.2,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

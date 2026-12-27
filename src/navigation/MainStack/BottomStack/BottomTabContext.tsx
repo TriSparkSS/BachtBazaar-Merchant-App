@@ -9,6 +9,14 @@ type BottomTabContextValue = {
 
 const BottomTabContext = createContext<BottomTabContextValue | null>(null);
 
+let rememberedDashboardTab: BottomTabName = 'HomeScreen';
+
+export const rememberDashboardTab = (tab: BottomTabName) => {
+  rememberedDashboardTab = tab;
+};
+
+export const getRememberedDashboardTab = () => rememberedDashboardTab;
+
 export const BottomTabProvider = ({
   children,
   initialTab = 'HomeScreen',
@@ -16,7 +24,11 @@ export const BottomTabProvider = ({
   children: React.ReactNode;
   initialTab?: BottomTabName;
 }) => {
-  const [activeTab, setActiveTab] = useState<BottomTabName>(initialTab);
+  const [activeTab, setActiveTabState] = useState<BottomTabName>(initialTab);
+  const setActiveTab = (tab: BottomTabName) => {
+    rememberedDashboardTab = tab;
+    setActiveTabState(tab);
+  };
   const value = useMemo(() => ({ activeTab, setActiveTab }), [activeTab]);
   return <BottomTabContext.Provider value={value}>{children}</BottomTabContext.Provider>;
 };

@@ -13,13 +13,19 @@ const AccountAccessGuard = ({ children }: { children: React.ReactNode }) => {
     await performMerchantLogout(clearSession);
   };
 
-  const blocked = Boolean(authToken) && !accountAccess.isActive;
-  const bannerTitle =
-    accountAccess.statusLabel === 'Rejected'
-      ? 'Account rejected'
-      : accountAccess.isBlocked
-        ? 'Account blocked'
-        : 'Account not active';
+  const blocked =
+    Boolean(authToken) &&
+    !accountAccess.isActive &&
+    accountAccess.gate !== 'complete_profile';
+  const bannerTitle = accountAccess.statusLabel || 'Account not active';
+  const bannerColor =
+    accountAccess.gate === 'complete_profile'
+      ? '#D97706'
+      : accountAccess.gate === 'waiting_approval'
+        ? '#2563EB'
+        : accountAccess.gate === 'edit_locked'
+          ? '#C2410C'
+          : '#DC2626';
 
   return (
     <View style={styles.root}>
@@ -30,7 +36,7 @@ const AccountAccessGuard = ({ children }: { children: React.ReactNode }) => {
           style={[styles.bannerWrap, { top: insets.top + 6 }]}
           pointerEvents="box-none"
         >
-          <View style={styles.banner} pointerEvents="auto">
+          <View style={[styles.banner, { backgroundColor: bannerColor }]} pointerEvents="auto">
             <MaterialCommunityIcons name="alert-circle" size={16} color="#FFFFFF" />
             <View style={styles.bannerTextWrap}>
               <Text style={styles.bannerTitle} numberOfLines={2}>
@@ -70,7 +76,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#DC2626',
+                backgroundColor: '#DC2626',
     borderRadius: 10,
     paddingHorizontal: 10,
     paddingVertical: 8,

@@ -1,6 +1,7 @@
 import { apiRequest } from './apiClient';
+import { MERCHANT_API_BASE } from '../config/env';
 
-const GOALS_API_BASE = 'https://bachatbazaar.tech/api/merchant/goals';
+const GOALS_API_BASE = `${MERCHANT_API_BASE}/goals`;
 
 export type MerchantGoalMetricType =
   | 'PRODUCTS_CREATED'

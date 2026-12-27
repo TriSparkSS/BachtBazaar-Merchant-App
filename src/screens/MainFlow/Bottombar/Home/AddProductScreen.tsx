@@ -43,11 +43,13 @@ import {
   Subcategory,
   updateMerchantProductRequest,
 } from '../../../../services/merchantApi';
+import { API_HOST } from '../../../../config/env';
 import { pickCompressedImage } from '../../../../helpers/imageCompression';
 import {
   buildCategoryValidationMessage,
   filterSubcategoriesForShop,
   OBJECT_ID_REGEX,
+  catalogMatchesMerchantCategory,
   resolveCategoryIdFromDraft,
   resolveSubcategoryIdFromDraft,
 } from '../../../../helpers/shopCategoryUtils';
@@ -62,7 +64,7 @@ type PickMode = 'camera' | 'gallery';
 
 const MAX_PRODUCT_IMAGES = 10;
 const SUGGESTION_DEBOUNCE_MS = 350;
-const MEDIA_BASE = 'https://bachatbazaar.tech';
+const MEDIA_BASE = API_HOST;
 
 const toAbsoluteMediaUrl = (value?: string) => {
   if (!value) return '';
@@ -126,9 +128,7 @@ const AddProductScreen = () => {
   const [categoryId, setCategoryId] = useState(
     resolveIdValue(editingProduct?.category_id) || shopDraft.categoryId || '',
   );
-  const [subcategoryId, setSubcategoryId] = useState(
-    resolveIdValue(editingProduct?.subcategory_id) || shopDraft.subCategoryId || shopDraft.subCategory || '',
-  );
+  const [subcategoryId, setSubcategoryId] = useState(resolveIdValue(editingProduct?.subcategory_id));
   const [price, setPrice] = useState(String(editingProduct?.price ?? requestDraft?.price ?? ''));
   const [discountedPrice, setDiscountedPrice] = useState(String(editingProduct?.discounted_price ?? ''));
   const [stock, setStock] = useState(String(editingProduct?.stock ?? ''));
@@ -177,9 +177,8 @@ const AddProductScreen = () => {
     setDescription(suggestion.description || '');
 
     const nextCategoryId = resolveIdValue(suggestion.category_id);
-    const nextSubcategoryId = resolveIdValue(suggestion.subcategory_id);
     if (nextCategoryId) setCategoryId(nextCategoryId);
-    if (nextSubcategoryId) setSubcategoryId(nextSubcategoryId);
+    setSubcategoryId('');
 
     if (suggestion.suggested_price != null && Number.isFinite(Number(suggestion.suggested_price))) {
       const suggested = String(suggestion.suggested_price);
@@ -233,7 +232,7 @@ const AddProductScreen = () => {
           setIsPanelSuggestionsLoading(true);
         }
         const response = await fetchProductSuggestionsRequest(authToken, trimmed);
-        const list = response.data || [];
+        const list = (response.data || []).filter((item) => catalogMatchesMerchantCategory(item, shopDraft));
         if (target === 'name') {
           setNameSuggestions(list);
           setShowNameSuggestions(list.length > 0);
@@ -254,7 +253,7 @@ const AddProductScreen = () => {
         }
       }
     },
-    [authToken, isEditMode],
+    [authToken, isEditMode, shopDraft],
   );
 
   useEffect(() => {
@@ -384,17 +383,11 @@ const AddProductScreen = () => {
         const list = filterSubcategoriesForShop(response?.subcategories || [], shopDraft);
         setSubcategories(list);
 
-        const resolvedFromDraft = resolveSubcategoryIdFromDraft(subcategoryId, list, shopDraft);
-        if (resolvedFromDraft && resolvedFromDraft !== subcategoryId) {
-          setSubcategoryId(resolvedFromDraft);
-        } else if (!subcategoryId && list.length) {
-          setSubcategoryId(list[0]._id || '');
-        } else if (
-          subcategoryId &&
-          !OBJECT_ID_REGEX.test(subcategoryId) &&
-          !list.some((sub) => (sub._id || sub.value || sub.name || '') === subcategoryId)
-        ) {
-          setSubcategoryId(list[0]?._id || resolvedFromDraft || '');
+        if (isEditMode) {
+          const resolvedFromDraft = resolveSubcategoryIdFromDraft(subcategoryId, list, shopDraft);
+          if (resolvedFromDraft && resolvedFromDraft !== subcategoryId) {
+            setSubcategoryId(resolvedFromDraft);
+          }
         }
       } catch (error: any) {
         setSubcategories([]);
@@ -674,6 +667,9 @@ const AddProductScreen = () => {
                 {isNameSuggestionsLoading ? (
                   <ActivityIndicator size="small" color={colors.primary} style={styles.suggestionLoader} />
                 ) : null}
+                {!isNameSuggestionsLoading && nameSuggestions.length === 0 ? (
+                  <Text style={styles.suggestionMeta}>No matches in {shopDraft.category || 'your category'}.</Text>
+                ) : null}
                 {nameSuggestions.map((item) => (
                   <TouchableOpacity
                     key={item._id}
@@ -773,7 +769,7 @@ const AddProductScreen = () => {
               </View>
               <View style={styles.priceCol}>
                 <Field
-                  label="Selling Price"
+                  label={String(shopDraft.categoryType || '').toLowerCase().includes('service') ? 'Service price' : 'Selling Price'}
                   required
                   prefix="₹"
                   value={discountedPrice}

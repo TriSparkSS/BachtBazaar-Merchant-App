@@ -4,12 +4,11 @@ import {
   JournalFinancialSummary,
   JournalPaymentStatus,
 } from '../services/customerJournalApi';
+import { UPLOAD_BASE_URL } from '../config/env';
 
 export const JOURNAL_BG = '#FFFDF0';
 export const JOURNAL_ACCENT = colors.orange;
 export const JOURNAL_CARD_BORDER = '#FFD93D';
-
-const UPLOAD_BASE_URL = 'https://bachatbazaar.tech';
 
 export const resolveJournalMediaUrl = (value?: string | null) => {
   if (!value) return '';

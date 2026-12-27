@@ -1,6 +1,5 @@
 import { apiRequest } from './apiClient';
-
-const API_ROOT = 'https://bachatbazaar.tech/api';
+import { API_ROOT } from '../config/env';
 
 export type MerchantFaq = {
   _id: string;

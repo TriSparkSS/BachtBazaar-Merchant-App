@@ -2,6 +2,7 @@ import { toLocalYmd } from '../../../../../helpers/offerCalendarRules';
 import { resolveOfferThumbnailRaw } from '../../../../../helpers/offerMediaUtils';
 import { buildRasterDisplayUrl } from '../../../../../helpers/resolveDisplayableImageUri';
 import { MerchantOffer } from '../../../../../services/merchantApi';
+import { API_HOST } from '../../../../../config/env';
 
 export const TITLE_MAX = 50;
 export const DESCRIPTION_MAX = 250;
@@ -82,7 +83,7 @@ export const resolveBannerMediaUrl = (url?: unknown) => {
 export const resolveTemplateUrl = (url?: string) => {
   if (!url) return '';
   if (/^https?:\/\//i.test(url)) return url;
-  return `https://bachatbazaar.tech${url.startsWith('/') ? '' : '/'}${url}`;
+  return `${API_HOST}${url.startsWith('/') ? '' : '/'}${url}`;
 };
 
 export const formatDateLabel = (date: Date) =>

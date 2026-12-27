@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
+  InteractionManager,
   StyleSheet,
   Text,
   TextInput,
@@ -21,9 +22,10 @@ import {
   MerchantProduct,
   MerchantService,
 } from '../../../../../services/merchantApi';
-import { getItemThumbnailUri, resolveCatalogKind } from './merchantItemMode';
+import { filterCatalogByCategory, getItemThumbnailUri, resolveCatalogKind } from './merchantItemMode';
 import { formatRupee } from './rewardTypeUtils';
 import { appAlert } from '../../../../../services/dialogService';
+import { API_HOST } from '../../../../../config/env';
 
 export type CatalogPickerResult = {
   kind: 'product' | 'service';
@@ -31,6 +33,8 @@ export type CatalogPickerResult = {
   name?: string;
   thumbnail?: string;
   price?: number;
+  sellingPrice?: number;
+  offerPrice?: number;
   description?: string;
 };
 
@@ -39,32 +43,50 @@ type CatalogItem = {
   id: string;
   name: string;
   price: number;
+  sellingPrice: number;
+  offerPrice: number;
   thumbnail?: string;
   description?: string;
+  category_id?: any;
+  subcategory_id?: any;
+};
+
+const readPrices = (price?: number, discounted?: number) => {
+  const selling = Number(price);
+  const offer = Number(discounted);
+  const sellingPrice = Number.isFinite(selling) && selling > 0
+    ? selling
+    : (Number.isFinite(offer) && offer > 0 ? offer : 0);
+  const offerPrice = Number.isFinite(offer) && offer > 0 ? offer : sellingPrice;
+  return { sellingPrice, offerPrice, price: offerPrice || sellingPrice };
 };
 
 const mapProduct = (product: MerchantProduct): CatalogItem => ({
   kind: 'product',
-  id: product._id,
+  id: String(product._id || (product as { id?: string }).id || ''),
   name: product.name || 'Untitled product',
-  price: product.discounted_price ?? product.price ?? 0,
+  ...readPrices(product.price, product.discounted_price),
   thumbnail: product.thumbnail,
   description: product.description,
+  category_id: product.category_id,
+  subcategory_id: (product as any).subcategory_id,
 });
 
 const mapService = (service: MerchantService): CatalogItem => ({
   kind: 'service',
   id: service._id,
   name: service.name || 'Untitled service',
-  price: service.discounted_price ?? service.price ?? 0,
+  ...readPrices(service.price, service.discounted_price),
   thumbnail: service.thumbnail,
   description: service.description,
+  category_id: (service as any).category_id,
+  subcategory_id: (service as any).subcategory_id,
 });
 
 const resolveAssetUrl = (url?: string) => {
   if (!url) return '';
   if (/^https?:\/\//i.test(url)) return url;
-  return `https://bachatbazaar.tech${url.startsWith('/') ? '' : '/'}${url}`;
+  return `${API_HOST}${url.startsWith('/') ? '' : '/'}${url}`;
 };
 
 const OfferCatalogPickerScreen = () => {
@@ -74,12 +96,22 @@ const OfferCatalogPickerScreen = () => {
 
   const catalogType = (route?.params?.catalogType || resolveCatalogKind(shopDraft)) as 'product' | 'service';
   const selectedId = String(route?.params?.selectedId || '');
+  const allowMultiple = Boolean(route?.params?.allowMultiple);
   const title = route?.params?.title || (catalogType === 'service' ? 'Select Service' : 'Select Product');
   const onSelect = route?.params?.onSelect as ((result: CatalogPickerResult) => void) | undefined;
+  const onSelectMany = route?.params?.onSelectMany as ((results: CatalogPickerResult[]) => void) | undefined;
+  const categoryFilterId = String(route?.params?.categoryId || shopDraft.categoryId || '');
 
   const [search, setSearch] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [items, setItems] = useState<CatalogItem[]>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>(
+    Array.isArray(route?.params?.selectedIds)
+      ? route.params.selectedIds.map(String)
+      : selectedId
+        ? [selectedId]
+        : [],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -109,14 +141,16 @@ const OfferCatalogPickerScreen = () => {
           const response = await fetchMerchantServicesRequest(authToken);
           if (cancelled) return;
           const services = response?.services?.length ? response.services : preloadedServices;
-          setItems(services.map(mapService));
+          const mapped = filterCatalogByCategory(services.map(mapService), categoryFilterId);
+          setItems(mapped);
           return;
         }
 
         const response = await fetchMerchantProductsRequest(authToken);
         if (cancelled) return;
         const products = response?.products?.length ? response.products : preloadedProducts;
-        setItems(products.map(mapProduct));
+        const mapped = filterCatalogByCategory(products.map(mapProduct), categoryFilterId);
+        setItems(mapped);
       } catch (error: any) {
         if (cancelled) return;
         setItems([]);
@@ -147,20 +181,45 @@ const OfferCatalogPickerScreen = () => {
     });
   }, [items, search]);
 
-  const handleSelect = (item: CatalogItem) => {
-    onSelect?.({
-      kind: item.kind,
-      id: item.id,
-      name: item.name,
-      thumbnail: getItemThumbnailUri(item as any, resolveAssetUrl) || undefined,
-      price: item.price,
-      description: item.description,
-    });
+  const toResult = (item: CatalogItem): CatalogPickerResult => ({
+    kind: item.kind,
+    id: item.id,
+    name: item.name,
+    thumbnail: getItemThumbnailUri(item as any, resolveAssetUrl) || undefined,
+    price: item.price,
+    sellingPrice: item.sellingPrice,
+    offerPrice: item.offerPrice,
+    description: item.description,
+  });
+
+  const returnWith = (callback: () => void) => {
     navigation.goBack();
+    InteractionManager.runAfterInteractions(() => {
+      setTimeout(callback, 280);
+    });
+  };
+
+  const handleSelect = (item: CatalogItem) => {
+    if (allowMultiple) {
+      setSelectedIds((prev) => (prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id]));
+      return;
+    }
+    const result = toResult(item);
+    returnWith(() => onSelect?.(result));
+  };
+
+  const confirmMultiple = () => {
+    const selected = items.filter((item) => selectedIds.includes(item.id)).map(toResult);
+    returnWith(() => {
+      onSelectMany?.(selected);
+      if (!onSelectMany && selected[0]) {
+        onSelect?.(selected[0]);
+      }
+    });
   };
 
   const renderItem = ({ item }: { item: CatalogItem }) => {
-    const isSelected = item.id === selectedId;
+    const isSelected = selectedIds.includes(item.id);
     const thumb = getItemThumbnailUri(item as any, resolveAssetUrl);
 
     return (
@@ -189,7 +248,12 @@ const OfferCatalogPickerScreen = () => {
               {item.description}
             </Text>
           ) : null}
-          <Text style={styles.rowPrice}>{formatRupee(item.price)}</Text>
+          <View style={styles.priceLine}>
+            <Text style={[styles.rowPrice, item.offerPrice < item.sellingPrice && styles.rowPriceStrike]}>
+              {formatRupee(item.sellingPrice)}
+            </Text>
+            <Text style={styles.rowOfferPrice}>{formatRupee(item.offerPrice)}</Text>
+          </View>
         </View>
         {isSelected ? (
           <View style={styles.selectedChip}>
@@ -247,15 +311,22 @@ const OfferCatalogPickerScreen = () => {
               <Text style={styles.emptyTitle}>
                 {search.trim()
                   ? `No ${catalogType === 'service' ? 'services' : 'products'} match your search`
-                  : `No ${catalogType === 'service' ? 'services' : 'products'} found`}
+                  : `No ${catalogType === 'service' ? 'services' : 'products'} in ${shopDraft.category || 'your category'}`}
               </Text>
               <Text style={styles.emptySub}>
-                Add items from your catalog first, then come back to select.
+                Only items from your shop category are shown. Add matching catalog items, then come back to select.
               </Text>
             </View>
           }
         />
       )}
+      {allowMultiple ? (
+        <TouchableOpacity style={styles.confirmBtn} onPress={confirmMultiple}>
+          <Text style={styles.confirmBtnText}>
+            {selectedIds.length ? `Add ${selectedIds.length} selected` : 'Done'}
+          </Text>
+        </TouchableOpacity>
+      ) : null}
     </ScreenSafeArea>
   );
 };
@@ -315,7 +386,19 @@ const styles = StyleSheet.create({
   rowBody: { flex: 1 },
   rowTitle: { fontSize: 15, fontWeight: '800', color: '#111827' },
   rowDesc: { fontSize: 12, color: '#64748B', marginTop: 2, lineHeight: 16 },
-  rowPrice: { fontSize: 13, fontWeight: '800', color: '#2563EB', marginTop: 6 },
+  priceLine: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
+  rowPrice: { fontSize: 13, fontWeight: '800', color: '#64748B' },
+  rowPriceStrike: { textDecorationLine: 'line-through', color: '#94A3B8', fontWeight: '700' },
+  rowOfferPrice: { fontSize: 13, fontWeight: '800', color: '#2563EB' },
+  confirmBtn: {
+    margin: 14,
+    minHeight: 48,
+    borderRadius: 14,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmBtnText: { color: '#fff', fontWeight: '800', fontSize: 15 },
   emptyWrap: { alignItems: 'center', paddingTop: 60, paddingHorizontal: 24, gap: 8 },
   emptyTitle: { fontSize: 16, fontWeight: '800', color: '#334155', textAlign: 'center' },
   emptySub: { fontSize: 13, color: '#64748B', textAlign: 'center', lineHeight: 20 },

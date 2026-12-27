@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Dimensions,
@@ -122,7 +122,12 @@ const ProductListScreen = () => {
   const { authToken, shopDraft } = useAppContext();
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [products, setProducts] = useState<MerchantProduct[]>([]);
+  const [totalProducts, setTotalProducts] = useState(0);
+  const pageRef = useRef(1);
+  const hasMoreRef = useRef(false);
+  const loadingMoreRef = useRef(false);
   const [subcategories, setSubcategories] = useState<Subcategory[]>([]);
   const [selectedFilterId, setSelectedFilterId] = useState('all');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -164,11 +169,16 @@ const ProductListScreen = () => {
         }
 
         const [productsResponse, categoryResponse] = await Promise.all([
-          fetchMerchantProductsRequest(authToken),
+          fetchMerchantProductsRequest(authToken, { page: 1, limit: 10 }),
           fetchCategoriesRequest(authToken).catch(() => ({ categories: [] as Category[] })),
         ]);
 
         const nextProducts = productsResponse?.products || [];
+        const currentPage = Number(productsResponse?.currentPage || 1);
+        const pages = Number(productsResponse?.pages || 1);
+        pageRef.current = currentPage;
+        hasMoreRef.current = currentPage < pages;
+        setTotalProducts(Number(productsResponse?.total || nextProducts.length));
         setProducts(nextProducts);
 
         const categories = categoryResponse?.categories || [];
@@ -190,6 +200,38 @@ const ProductListScreen = () => {
     },
     [authToken, shopCategoryDraft],
   );
+
+  const loadMoreProducts = useCallback(async () => {
+    if (!authToken || !hasMoreRef.current || loadingMoreRef.current) {
+      return;
+    }
+
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    try {
+      const nextPage = pageRef.current + 1;
+      const response = await fetchMerchantProductsRequest(authToken, { page: nextPage, limit: 10 });
+      const nextProducts = response.products || [];
+      const currentPage = Number(response.currentPage || nextPage);
+      const pages = Number(response.pages || currentPage);
+      pageRef.current = currentPage;
+      hasMoreRef.current = currentPage < pages;
+      setTotalProducts(Number(response.total || 0));
+      setProducts((current) => {
+        const seen = new Set(current.map((item) => item._id).filter(Boolean));
+        const added = nextProducts.filter((item) => item._id && !seen.has(item._id));
+        if (!added.length) {
+          hasMoreRef.current = false;
+        }
+        return added.length ? [...current, ...added] : current;
+      });
+    } catch (error: any) {
+      appAlert('Products error', error?.message || 'Unable to load more products right now.');
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+    }
+  }, [authToken]);
 
   useFocusEffect(
     useCallback(() => {
@@ -295,7 +337,7 @@ const ProductListScreen = () => {
     <ScreenSafeArea style={styles.container}>
       <ScreenHeader
         title="Products"
-        subtitle={`${products.length} items in catalog`}
+        subtitle={`${totalProducts || products.length} items in catalog`}
         rightElement={
           <View style={styles.headerActions}>
             <TouchableOpacity
@@ -367,6 +409,13 @@ const ProductListScreen = () => {
             showsVerticalScrollIndicator={false}
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={() => loadData(true)} tintColor={colors.primary} />
+            }
+            onEndReached={loadMoreProducts}
+            onEndReachedThreshold={0.4}
+            ListFooterComponent={
+              loadingMore ? (
+                <ActivityIndicator color={colors.primary} style={styles.loadMore} />
+              ) : null
             }
             ListEmptyComponent={
               <View style={styles.emptyWrap}>
@@ -497,6 +546,9 @@ const styles = StyleSheet.create({
   },
   filterCountActive: {
     color: colors.primary,
+  },
+  loadMore: {
+    marginVertical: 16,
   },
   gridContent: {
     paddingHorizontal: GRID_GAP,
