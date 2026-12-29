@@ -1,17 +1,12 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppContext } from '../context/AppContext';
-import { performMerchantLogout } from '../helpers/merchantLogout';
 
 const AccountAccessGuard = ({ children }: { children: React.ReactNode }) => {
   const insets = useSafeAreaInsets();
-  const { accountAccess, clearSession, authToken } = useAppContext();
-
-  const handleLogout = async () => {
-    await performMerchantLogout(clearSession);
-  };
+  const { accountAccess, authToken } = useAppContext();
 
   const blocked =
     Boolean(authToken) &&
@@ -43,16 +38,6 @@ const AccountAccessGuard = ({ children }: { children: React.ReactNode }) => {
                 {bannerTitle} · {accountAccess.message}
               </Text>
             </View>
-            <Pressable
-              style={styles.logoutBtn}
-              onPress={handleLogout}
-              hitSlop={12}
-              accessibilityRole="button"
-              accessibilityLabel="Log out"
-            >
-              <MaterialCommunityIcons name="logout" size={14} color="#FFFFFF" />
-              <Text style={styles.logoutBtnText}>Log out</Text>
-            </Pressable>
           </View>
         </View>
       ) : null}
@@ -76,7 +61,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-                backgroundColor: '#DC2626',
+    backgroundColor: '#DC2626',
     borderRadius: 10,
     paddingHorizontal: 10,
     paddingVertical: 8,
@@ -94,19 +79,5 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     lineHeight: 15,
-  },
-  logoutBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(255,255,255,0.28)',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  logoutBtnText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '800',
   },
 });

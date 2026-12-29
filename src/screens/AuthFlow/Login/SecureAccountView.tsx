@@ -3,15 +3,14 @@ import React, { useState } from 'react'
 import Feather from 'react-native-vector-icons/Feather';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import { colors, screenWidth } from '../../../helpers/styles';
-import { CommonActions } from '@react-navigation/native';
-import { PasswordSetModal } from '../../../components';
-import { navigationRef } from '../../../navigation';
+import { SuccessModal } from '../../../components';
 import { ScreenBackButton } from '../../../components/ScreenHeader';
 import { setPasswordRequest } from '../../../services/authApi';
 import { useAppContext } from '../../../context/AppContext';
 import { appAlert } from '../../../services/dialogService';
 import ScreenSafeArea from '../../../components/ScreenSafeArea';
 import { useSafeBottomPadding } from '../../../helpers/safeArea';
+import { resetToMainStack, resetToProfileSetup } from '../../../helpers/setupNavigation';
 
 /** Run after modal hides — StackActions.replace + Modal timing often fails; reset is reliable. */
 const afterModalNavigate = (go: () => void) => {
@@ -23,7 +22,7 @@ const afterModalNavigate = (go: () => void) => {
 };
 
 const SecureAccountView = () => {
-    const { authToken } = useAppContext();
+    const { authToken, nextSetupRoute } = useAppContext();
 
     const [password, setPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
@@ -185,19 +184,19 @@ const SecureAccountView = () => {
                 </TouchableOpacity>
             </ScrollView>
 
-            <PasswordSetModal
+            <SuccessModal
                 visible={showSuccess}
-                onRequestClose={() => setShowSuccess(false)}
+                onClose={() => undefined}
                 onGoToDashboard={() => {
                     setShowSuccess(false);
                     afterModalNavigate(() => {
-                        if (!navigationRef.isReady()) return;
-                        navigationRef.dispatch(
-                            CommonActions.reset({
-                                index: 0,
-                                routes: [{ name: 'MainStack' }],
-                            })
-                        );
+                        resetToMainStack();
+                    });
+                }}
+                onCompleteProfile={() => {
+                    setShowSuccess(false);
+                    afterModalNavigate(() => {
+                        resetToProfileSetup(nextSetupRoute || 'EditProfile');
                     });
                 }}
             />

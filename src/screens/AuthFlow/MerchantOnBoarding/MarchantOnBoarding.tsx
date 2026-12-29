@@ -31,6 +31,13 @@ import { EDIT_WIZARD_PARAMS, isEditWizardRoute } from '../../../helpers/editWiza
 import EditWizardProgress from '../../../components/EditWizardProgress';
 import { preparePickedFileUnderOneMb } from '../../../helpers/imageCompression';
 import PanDobCalendarField from '../../../components/PanDobCalendarField';
+import DocumentScanPreview from '../../../components/DocumentScanPreview';
+import DocumentVerificationOverlay from '../../../components/DocumentVerificationOverlay';
+import {
+    maskDocumentNumber,
+    VerificationDetailRow,
+    VerificationUiStatus,
+} from '../../../helpers/documentVerificationUi';
 import {
     clearFieldError,
     formatMissingFieldsAlert,
@@ -60,6 +67,11 @@ const MarchantOnBoarding = () => {
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [submitStatus, setSubmitStatus] = useState<string | null>(null);
     const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+    const [verificationUi, setVerificationUi] = useState<VerificationUiStatus | null>(null);
+    const [verificationMessage, setVerificationMessage] = useState('');
+    const [verificationVerified, setVerificationVerified] = useState(false);
+    const [verificationDetails, setVerificationDetails] = useState<VerificationDetailRow[]>([]);
+    const pendingContinueRef = useRef<(() => void) | null>(null);
     const scrollBottomPadding = useStickyFooterScrollPadding();
     const normalizedDraftNumber = (personalDocumentDraft.documentNumber || '').trim();
     const normalizedCurrentNumber = documentNumber.trim();
@@ -183,8 +195,12 @@ const MarchantOnBoarding = () => {
                 return;
             }
 
+            let registryVerified = false;
+
             try {
                 setIsSubmitting(true);
+                setVerificationMessage('');
+                setVerificationVerified(false);
 
                 if (hasExistingUploadedDoc && !fileForUpload?.uri) {
                     await savePersonalDocumentDraft({
@@ -198,6 +214,8 @@ const MarchantOnBoarding = () => {
                     return;
                 }
 
+                setVerificationUi('verifying');
+
                 if (documentType === 'PAN') {
                     setSubmitStatus('Verifying PAN with official registry…');
                     await verifyBusinessDocumentWithRegistry({
@@ -208,6 +226,7 @@ const MarchantOnBoarding = () => {
                         panDob: dob.trim(),
                         onPhaseChange: setSubmitStatus,
                     });
+                    registryVerified = true;
                     setSubmitStatus('Verification complete. Saving your document…');
                 } else {
                     setSubmitStatus('Saving your document…');
@@ -233,10 +252,22 @@ const MarchantOnBoarding = () => {
                     kycStatus: response.kycStatus,
                 });
 
-                navigation.navigate('BusinessDocumentation');
+                setVerificationVerified(registryVerified);
+                setVerificationDetails(
+                    [
+                        { label: 'Document', value: documentType === 'PAN' ? 'PAN Card' : 'Aadhaar Card' },
+                        { label: 'Number', value: maskDocumentNumber(documentNumber) },
+                        documentType === 'PAN' ? { label: 'Name', value: panName.trim() } : null,
+                        documentType === 'PAN' ? { label: 'Date of birth', value: dob.trim() } : null,
+                    ].filter(Boolean) as VerificationDetailRow[],
+                );
+                pendingContinueRef.current = () => navigation.navigate('BusinessDocumentation');
+                setVerificationUi('success');
             } catch (error: any) {
                 lastAutoSubmitRef.current = '';
-                appAlert('Save failed', error?.message || 'Unable to upload personal documents right now.');
+                const failMessage = error?.message || 'Unable to upload personal documents right now.';
+                setVerificationMessage(failMessage);
+                setVerificationUi('failure');
             } finally {
                 setIsSubmitting(false);
                 setSubmitStatus(null);
@@ -418,6 +449,7 @@ const MarchantOnBoarding = () => {
 
                     {/* Document Selection Card */}
                     <View style={styles.formCard}>
+                        <DocumentScanPreview document={documentType === 'PAN' ? 'pan' : 'aadhaar'} />
                         <Text style={styles.inputLabel}>Select Document Type</Text>
                         <View style={styles.radioRow}>
                             <TouchableOpacity
@@ -586,6 +618,26 @@ const MarchantOnBoarding = () => {
                     )}
                 </TouchableOpacity>
             </ScreenFooter>
+
+            <DocumentVerificationOverlay
+                visible={Boolean(verificationUi)}
+                document={documentType === 'PAN' ? 'pan' : 'aadhaar'}
+                status={verificationUi || 'verifying'}
+                verified={verificationVerified}
+                message={verificationMessage}
+                details={verificationDetails}
+                onRetry={() => {
+                    setVerificationUi(null);
+                    void runVerifyAndSaveDocument(selectedFile, { showValidationAlert: true });
+                }}
+                onContinue={() => {
+                    const next = pendingContinueRef.current;
+                    pendingContinueRef.current = null;
+                    setVerificationUi(null);
+                    next?.();
+                }}
+                onCloseFailure={() => setVerificationUi(null)}
+            />
         </ScreenSafeArea>
     );
 };
@@ -595,7 +647,7 @@ export default MarchantOnBoarding;
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#fff',
+        backgroundColor: '#F8FAFC',
     },
     helpBtn: {
         width: 42,
@@ -662,9 +714,11 @@ const styles = StyleSheet.create({
         marginLeft: 8,
     },
     formCard: {
-        backgroundColor: '#F3F4F6',
-        borderRadius: 16,
-        padding: 20,
+        backgroundColor: colors.white,
+        borderRadius: 20,
+        padding: 18,
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
     },
     inputLabel: {
         fontSize: 14,
@@ -720,7 +774,9 @@ const styles = StyleSheet.create({
     inputContainer: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: '#CBD5E1',
+        backgroundColor: '#F8FAFC',
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
         borderRadius: 12,
         paddingHorizontal: 15,
         height: 56,

@@ -778,13 +778,19 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
   );
 
   useEffect(() => {
-    if (!isHydrated || !authToken || accountAccess.isActive) {
+    if (
+      !isHydrated ||
+      !authToken ||
+      accountAccess.isActive ||
+      accountAccess.gate === 'complete_profile'
+    ) {
       setAccountSubmitGuard(null);
       return;
     }
     setAccountSubmitGuard({
       title: accountAccess.statusLabel || 'Account not active',
-      message: accountAccess.message || 'Complete your profile before submitting.',
+      message: accountAccess.message || 'Your account is not active yet.',
+      gate: accountAccess.gate,
     });
   }, [accountAccess, authToken, isHydrated]);
 

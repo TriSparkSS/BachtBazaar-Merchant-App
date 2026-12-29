@@ -4,7 +4,19 @@ import { navigationRef } from '../navigation/navigationRef';
 type AccountSubmitBlock = {
   title: string;
   message: string;
+  gate?: string;
 };
+
+const SETUP_OR_EDIT_ROUTES = new Set([
+  'EditProfile',
+  'ShopDetails',
+  'FinalizingDetails',
+  'StoreFrontPhoto',
+  'BusinessAddress',
+  'MapPicker',
+  'MerchantOnBoarding',
+  'BusinessDocumentation',
+]);
 
 let submitBlock: AccountSubmitBlock | null = null;
 
@@ -45,14 +57,28 @@ const isAuthScreen = () => {
   return routeName === 'AuthFlow' || routeName === 'Splash';
 };
 
-/** Block create/update calls while the account is incomplete or inactive. Profile setup still saves. */
+const isSetupOrEditScreen = () => {
+  if (!navigationRef.isReady()) {
+    return false;
+  }
+  const routeName = navigationRef.getCurrentRoute()?.name;
+  return Boolean(routeName && SETUP_OR_EDIT_ROUTES.has(routeName));
+};
+
+/** Block create/update calls while the account is inactive. Profile setup still saves. */
 export const assertAccountCanSubmit = (path: string, method = 'GET') => {
   const verb = method.toUpperCase();
   if (verb === 'GET' || verb === 'HEAD' || verb === 'OPTIONS') {
     return;
   }
-  // Login, OTP, and set-password stay available. The complete-profile alert is for features after login.
-  if (!submitBlock || isAuthScreen() || isProfileOrSessionWrite(path)) {
+  // Signup, login, and profile/store setup stay available without a complete-profile alert.
+  if (
+    !submitBlock ||
+    submitBlock.gate === 'complete_profile' ||
+    isAuthScreen() ||
+    isSetupOrEditScreen() ||
+    isProfileOrSessionWrite(path)
+  ) {
     return;
   }
   appAlert(submitBlock.title, submitBlock.message);

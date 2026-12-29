@@ -29,7 +29,6 @@ import { toAbsoluteMediaUrl } from '../../../helpers/mediaUrl';
 import { resolveProfileImageUri } from '../../../helpers/profileDocumentUtils';
 import {
     clearFieldError,
-    formatMissingFieldsAlert,
     FORM_VALIDATION_COLORS,
     validateFieldChecks,
 } from '../../../helpers/formValidationUtils';
@@ -55,6 +54,8 @@ type InputCardProps = {
     onPress?: () => void;
     hasError?: boolean;
     errorMessage?: string;
+    keyboardType?: 'default' | 'email-address' | 'phone-pad';
+    autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
 };
 
 const InputCard = ({
@@ -67,6 +68,8 @@ const InputCard = ({
     onPress,
     hasError = false,
     errorMessage,
+    keyboardType = 'default',
+    autoCapitalize = 'sentences',
 }: InputCardProps) => (
     <View>
     <TouchableOpacity
@@ -94,6 +97,8 @@ const InputCard = ({
                 onChangeText={onChangeText}
                 editable={!isLocked && !isDropdown}
                 placeholder={`Enter ${label.toLowerCase()}`}
+                keyboardType={keyboardType}
+                autoCapitalize={autoCapitalize}
             />
         </View>
         {isLocked && (
@@ -180,6 +185,7 @@ const EditProfileView = () => {
                 return;
             }
             setNewProfileImage(picked);
+            setFieldErrors((prev) => clearFieldError(prev, 'profileImage'));
         } catch (err) {
             appAlert('Image failed', 'Unable to select profile image right now.');
         }
@@ -226,20 +232,34 @@ const EditProfileView = () => {
         }
 
         const normalizedPhone = mobileNumber.replace(/\D/g, '').slice(-10);
+        const trimmedEmail = email.trim();
+        const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
         const validation = validateFieldChecks([
+            {
+                key: 'profileImage',
+                label: 'Profile image',
+                valid: Boolean(profileImageUri),
+                message: 'Profile image is missing',
+            },
             { key: 'fullName', label: 'Full name', valid: Boolean(fullName.trim()) },
-            { key: 'city', label: 'City', valid: Boolean(city.trim()) },
-            { key: 'gender', label: 'Gender', valid: Boolean(gender.trim()) },
             {
                 key: 'phone',
                 label: 'Mobile number',
                 valid: normalizedPhone.length === 10,
                 message: 'Mobile number must be 10 digits',
             },
+            {
+                key: 'email',
+                label: 'Email',
+                valid: Boolean(trimmedEmail) && emailPattern.test(trimmedEmail),
+                message: !trimmedEmail ? 'Email is missing' : 'Please enter a valid email address',
+            },
+            { key: 'city', label: 'City', valid: Boolean(city.trim()) },
+            { key: 'gender', label: 'Gender', valid: Boolean(gender.trim()) },
         ]);
         if (!validation.isValid) {
             setFieldErrors(validation.errors);
-            appAlert('Incomplete profile', formatMissingFieldsAlert(validation.missingLabels));
+            appAlert('Incomplete details', Object.values(validation.errors).join('\n'));
             return;
         }
         setFieldErrors({});
@@ -316,9 +336,14 @@ const EditProfileView = () => {
                 <View style={styles.avatarSection}>
                     <View style={styles.avatarWrapper}>
                         {profileImageUri ? (
-                            <DisplayableImage uri={profileImageUri} style={styles.avatar} containerStyle={styles.avatar} resizeMode="cover" />
+                            <DisplayableImage
+                                uri={profileImageUri}
+                                style={[styles.avatar, fieldErrors.profileImage ? styles.avatarError : null]}
+                                containerStyle={styles.avatar}
+                                resizeMode="cover"
+                            />
                         ) : (
-                            <View style={[styles.avatar, styles.avatarPlaceholder]}>
+                            <View style={[styles.avatar, styles.avatarPlaceholder, fieldErrors.profileImage ? styles.avatarError : null]}>
                                 <MaterialCommunityIcons name="account-circle-outline" size={72} color="#CBD5E1" />
                             </View>
                         )}
@@ -330,6 +355,9 @@ const EditProfileView = () => {
                             <MaterialCommunityIcons name="pencil" size={16} color={colors.white} />
                         </TouchableOpacity>
                     </View>
+                    {fieldErrors.profileImage ? (
+                        <Text style={styles.avatarErrorText}>{fieldErrors.profileImage}</Text>
+                    ) : null}
                     <Text style={styles.memberSince}>NearEt Merchant member</Text>
                 </View>
 
@@ -390,9 +418,16 @@ const EditProfileView = () => {
                     <InputCard
                         label="EMAIL ADDRESS"
                         value={email}
-                        onChangeText={setEmail}
+                        onChangeText={(value) => {
+                            setEmail(value);
+                            if (value.trim()) setFieldErrors((prev) => clearFieldError(prev, 'email'));
+                        }}
                         icon="mail"
                         isLocked={needsEditRequest}
+                        keyboardType="email-address"
+                        autoCapitalize="none"
+                        hasError={Boolean(fieldErrors.email)}
+                        errorMessage={fieldErrors.email}
                     />
                     <InputCard
                         label="CITY"
@@ -488,6 +523,17 @@ const styles = StyleSheet.create({
     avatarPlaceholder: {
         alignItems: 'center',
         justifyContent: 'center',
+    },
+    avatarError: {
+        borderWidth: 2,
+        borderColor: FORM_VALIDATION_COLORS.errorBorder,
+    },
+    avatarErrorText: {
+        color: FORM_VALIDATION_COLORS.errorText,
+        fontSize: 12,
+        marginTop: 8,
+        fontWeight: '600',
+        textAlign: 'center',
     },
     editBadge: {
         position: 'absolute',

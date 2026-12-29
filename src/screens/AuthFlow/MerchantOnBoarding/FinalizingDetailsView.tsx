@@ -7,7 +7,6 @@ import {
     StyleSheet,
     Text,
     View,
-    ToastAndroid,
     TouchableOpacity,
     Image,
     TextInput,
@@ -503,18 +502,7 @@ const FinalizingDetailsView = () => {
                 await updateMerchant(response.merchant);
             }
 
-            if (Platform.OS === 'android') {
-                ToastAndroid.show('Shop setup completed successfully', ToastAndroid.SHORT);
-            } else {
-                appAlert('Success', 'Shop setup completed successfully');
-            }
-
-            navigation.navigate('MainStack', {
-                screen: 'BottomStack',
-                params: {
-                    screen: 'ProfileScreen',
-                },
-            });
+            resetToMainStack();
         } catch (error: any) {
             appAlert('Shop update failed', error?.message || 'Unable to save shop details right now.');
         } finally {

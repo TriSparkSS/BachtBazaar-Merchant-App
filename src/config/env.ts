@@ -14,7 +14,7 @@
 export type AppEnvironment = 'development' | 'production';
 
 /** Local debug only. */
-export const DEBUG_API_ENV: AppEnvironment = 'production';
+export const DEBUG_API_ENV: AppEnvironment = 'development';
 
 /** Signed release APK/AAB. */
 export const RELEASE_API_ENV: AppEnvironment = 'production';

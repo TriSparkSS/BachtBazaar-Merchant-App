@@ -45,6 +45,14 @@ import { submitEditWizardUpdates } from '../../../helpers/submitEditWizard';
 import { appAlert } from '../../../services/dialogService';
 import { preparePickedFileUnderOneMb } from '../../../helpers/imageCompression';
 import PanDobCalendarField from '../../../components/PanDobCalendarField';
+import DocumentScanPreview from '../../../components/DocumentScanPreview';
+import DocumentVerificationOverlay from '../../../components/DocumentVerificationOverlay';
+import {
+    maskDocumentNumber,
+    resolveVerificationDocumentKind,
+    VerificationDetailRow,
+    VerificationUiStatus,
+} from '../../../helpers/documentVerificationUi';
 import {
     clearFieldError,
     formatMissingFieldsAlert,
@@ -98,6 +106,11 @@ const BusinessDocumentationView = () => {
     const [panDob, setPanDob] = useState(businessDocumentDraft.panDob || '');
     const [submitStatus, setSubmitStatus] = useState<string | null>(null);
     const [showDocTypePicker, setShowDocTypePicker] = useState(false);
+    const [verificationUi, setVerificationUi] = useState<VerificationUiStatus | null>(null);
+    const [verificationMessage, setVerificationMessage] = useState('');
+    const [verificationVerified, setVerificationVerified] = useState(false);
+    const [verificationDetails, setVerificationDetails] = useState<VerificationDetailRow[]>([]);
+    const pendingContinueRef = useRef<(() => void) | null>(null);
 
     const normalizedSelectedDocType = normalizeBusinessDocUiTitle(selectedDocType);
     const showsRegistryVerification = supportsOnlineRegistryVerification(normalizedSelectedDocType);
@@ -268,6 +281,10 @@ const BusinessDocumentationView = () => {
                 await saveBusinessDocumentDraft(nextBusinessDraft);
                 try {
                     setIsSubmitting(true);
+                    const wizardDocKind = resolveVerificationDocumentKind(selectedDocType);
+                    if (wizardDocKind) {
+                        setVerificationUi('verifying');
+                    }
                     setSubmitStatus('Submitting all edited details…');
                     await submitEditWizardUpdates({
                         token: authToken,
@@ -280,10 +297,32 @@ const BusinessDocumentationView = () => {
                     });
                     clearEditWizard();
                     await refreshMerchantProfile();
-                    appAlert('Details submitted', 'All edited details were submitted together and are under review.');
-                    resetToMainStack();
+                    const finishWizard = () => {
+                        appAlert('Details submitted', 'All edited details were submitted together and are under review.');
+                        resetToMainStack();
+                    };
+                    if (wizardDocKind) {
+                        const verified = Boolean(uploadUri && getBusinessDocVerificationKind(selectedDocType));
+                        setVerificationVerified(verified);
+                        setVerificationDetails(
+                            [
+                                { label: 'Document', value: normalizedSelectedDocType || selectedDocType },
+                                { label: 'Number', value: maskDocumentNumber(normalizedDocNumber) },
+                            ],
+                        );
+                        pendingContinueRef.current = finishWizard;
+                        setVerificationUi('success');
+                    } else {
+                        finishWizard();
+                    }
                 } catch (error: any) {
-                    appAlert('Save failed', error?.message || 'Unable to submit edited details right now.');
+                    const failMessage = error?.message || 'Unable to submit edited details right now.';
+                    if (resolveVerificationDocumentKind(selectedDocType)) {
+                        setVerificationMessage(failMessage);
+                        setVerificationUi('failure');
+                    } else {
+                        appAlert('Save failed', failMessage);
+                    }
                 } finally {
                     setIsSubmitting(false);
                     setSubmitStatus(null);
@@ -292,8 +331,11 @@ const BusinessDocumentationView = () => {
             }
 
             let registryVerifiedStep = false;
+            const documentKind = resolveVerificationDocumentKind(selectedDocType);
             try {
                 setIsSubmitting(true);
+                setVerificationMessage('');
+                setVerificationVerified(false);
 
                 const normalizedFile = {
                     ...fileForUpload,
@@ -314,6 +356,10 @@ const BusinessDocumentationView = () => {
                         resetToMainStack();
                     }
                     return;
+                }
+
+                if (documentKind) {
+                    setVerificationUi('verifying');
                 }
 
                 const verificationKind = getBusinessDocVerificationKind(selectedDocType);
@@ -365,21 +411,45 @@ const BusinessDocumentationView = () => {
                     registryVerified: Boolean(verificationKind),
                 });
 
-                appAlert(
-                    'Documents submitted',
-                    'Personal and business documents are sent for admin verification. Blue tick is enabled after admin approves them.',
-                );
-                if (isEditMode) {
-                    navigation.goBack();
+                const finishBusinessSubmit = () => {
+                    appAlert(
+                        'Documents submitted',
+                        'Personal and business documents are sent for admin verification. Blue tick is enabled after admin approves them.',
+                    );
+                    if (isEditMode) {
+                        navigation.goBack();
+                    } else {
+                        resetToMainStack();
+                    }
+                };
+
+                if (documentKind) {
+                    setVerificationVerified(registryVerifiedStep);
+                    setVerificationDetails(
+                        [
+                            { label: 'Document', value: normalizedSelectedDocType || selectedDocType },
+                            { label: 'Number', value: maskDocumentNumber(normalizedDocNumber) },
+                            isPanSelected ? { label: 'Name', value: panFullName.trim() } : null,
+                            isPanSelected ? { label: 'Date of birth', value: panDob.trim() } : null,
+                        ].filter(Boolean) as VerificationDetailRow[],
+                    );
+                    pendingContinueRef.current = finishBusinessSubmit;
+                    setVerificationUi('success');
                 } else {
-                    resetToMainStack();
+                    finishBusinessSubmit();
                 }
             } catch (error: any) {
                 lastAutoSubmitRef.current = '';
                 const verificationKind = getBusinessDocVerificationKind(selectedDocType);
-                const title =
-                    verificationKind && !registryVerifiedStep ? 'Verification failed' : 'Save failed';
-                appAlert(title, error?.message || 'Unable to complete business document submission right now.');
+                const failMessage = error?.message || 'Unable to complete business document submission right now.';
+                if (documentKind) {
+                    setVerificationMessage(failMessage);
+                    setVerificationUi('failure');
+                } else {
+                    const title =
+                        verificationKind && !registryVerifiedStep ? 'Verification failed' : 'Save failed';
+                    appAlert(title, failMessage);
+                }
             } finally {
                 setIsSubmitting(false);
                 setSubmitStatus(null);
@@ -668,6 +738,9 @@ const BusinessDocumentationView = () => {
 
                     {(!allBusinessDocsOnProfile || isEditMode) ? (
                     <View style={styles.formCard} pointerEvents={documentsEditLocked ? 'none' : 'auto'}>
+                        {resolveVerificationDocumentKind(normalizedSelectedDocType) ? (
+                            <DocumentScanPreview document={resolveVerificationDocumentKind(normalizedSelectedDocType)!} />
+                        ) : null}
                         <Text style={styles.inputLabel}>Select Business Document Type</Text>
                         {!profileBusinessDocsLoaded ? (
                             <Text style={styles.verifyInfoTextMuted}>Checking which documents are still needed…</Text>
@@ -922,6 +995,28 @@ const BusinessDocumentationView = () => {
                     )}
                 </TouchableOpacity>
             </ScreenFooter>
+
+            {resolveVerificationDocumentKind(normalizedSelectedDocType) ? (
+                <DocumentVerificationOverlay
+                    visible={Boolean(verificationUi)}
+                    document={resolveVerificationDocumentKind(normalizedSelectedDocType)!}
+                    status={verificationUi || 'verifying'}
+                    verified={verificationVerified}
+                    message={verificationMessage}
+                    details={verificationDetails}
+                    onRetry={() => {
+                        setVerificationUi(null);
+                        void runVerifyAndSaveDocument(uploadedFile, { showValidationAlert: true });
+                    }}
+                    onContinue={() => {
+                        const next = pendingContinueRef.current;
+                        pendingContinueRef.current = null;
+                        setVerificationUi(null);
+                        next?.();
+                    }}
+                    onCloseFailure={() => setVerificationUi(null)}
+                />
+            ) : null}
         </ScreenSafeArea>
     );
 };
@@ -931,7 +1026,7 @@ export default BusinessDocumentationView;
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#fff',
+        backgroundColor: '#F8FAFC',
     },
     helpBtn: {
         width: 42,
@@ -1020,10 +1115,12 @@ const styles = StyleSheet.create({
         color: '#166534',
     },
     formCard: {
-        backgroundColor: '#F3F4F6',
+        backgroundColor: colors.white,
         borderRadius: 20,
         padding: 16,
         marginBottom: 20,
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
     },
     inputLabel: {
         fontSize: 13,
@@ -1153,7 +1250,9 @@ const styles = StyleSheet.create({
     inputContainer: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: '#D1D5DB',
+        backgroundColor: '#F8FAFC',
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
         borderRadius: 12,
         paddingHorizontal: 15,
         height: 56,
