@@ -3,7 +3,9 @@ export type VerificationDocumentKind =
   | 'pan'
   | 'gst'
   | 'trade_license'
-  | 'udyam';
+  | 'udyam'
+  | 'fssai'
+  | 'shop_registration';
 
 export type VerificationUiStatus = 'verifying' | 'success' | 'failure';
 
@@ -18,6 +20,8 @@ export const DOCUMENT_KIND_LABELS: Record<VerificationDocumentKind, string> = {
   gst: 'GST Certificate',
   trade_license: 'Trade License',
   udyam: 'Udyam Certificate',
+  fssai: 'FSSAI License',
+  shop_registration: 'Shop Registration',
 };
 
 export const resolveVerificationDocumentKind = (
@@ -45,6 +49,12 @@ export const resolveVerificationDocumentKind = (
   }
   if (normalized.includes('udyam') || normalized.includes('udhyam')) {
     return 'udyam';
+  }
+  if (normalized.includes('fssai')) {
+    return 'fssai';
+  }
+  if (normalized.includes('shop')) {
+    return 'shop_registration';
   }
   return null;
 };

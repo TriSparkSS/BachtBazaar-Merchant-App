@@ -15,6 +15,11 @@ import {
   getBusinessDocVerificationKind,
   resolveBusinessUploadDocumentType,
 } from './businessDocVerificationUtils';
+import {
+  beginPaidVerificationAttempt,
+  lockedAttemptMessage,
+  PaidVerificationAttemptState,
+} from './documentVerificationAttempts';
 import { getWizardOpeningHours, getWizardPersonalDraft } from './editWizard';
 
 type ShopDraftLike = {
@@ -41,6 +46,13 @@ type PersonalDocDraftLike = {
   documentFile: any;
   panName?: string;
   dob?: string;
+  submittedInWizard?: boolean;
+};
+
+export type EditWizardSubmitResult = {
+  personalRegistryVerified: boolean;
+  businessRegistryVerified: boolean;
+  paidAttemptState: PaidVerificationAttemptState | null;
 };
 
 type BusinessDocDraftLike = {
@@ -62,6 +74,7 @@ const asLocalFile = (file: any) => {
 export const submitEditWizardUpdates = async ({
   token,
   merchantFallback,
+  merchantId,
   shopDraft,
   storeBrandingDraft,
   personalDocumentDraft,
@@ -69,19 +82,27 @@ export const submitEditWizardUpdates = async ({
   onPhaseChange,
 }: {
   token: string;
+  merchantId?: string;
   merchantFallback?: {
     name?: string;
     gender?: string;
     city?: string;
     phone?: string;
     email?: string;
+    _id?: string;
   } | null;
   shopDraft: ShopDraftLike;
   storeBrandingDraft: BrandingDraftLike;
   personalDocumentDraft: PersonalDocDraftLike;
   businessDocumentDraft: BusinessDocDraftLike;
   onPhaseChange?: (message: string) => void;
-}) => {
+}): Promise<EditWizardSubmitResult> => {
+  const result: EditWizardSubmitResult = {
+    personalRegistryVerified: false,
+    businessRegistryVerified: false,
+    paidAttemptState: null,
+  };
+  const attemptMerchantId = String(merchantId || merchantFallback?._id || merchantFallback?.phone || '').trim();
   const personal = getWizardPersonalDraft();
   const name = personal?.name || merchantFallback?.name || '';
   const gender = (personal?.gender || merchantFallback?.gender || 'male').toLowerCase();
@@ -124,8 +145,13 @@ export const submitEditWizardUpdates = async ({
   }
 
   const personalFile = asLocalFile(personalDocumentDraft.documentFile);
-  if (personalFile && personalDocumentDraft.documentNumber.trim()) {
+  if (personalFile && personalDocumentDraft.documentNumber.trim() && !personalDocumentDraft.submittedInWizard) {
     if (personalDocumentDraft.documentType === 'PAN') {
+      const panAttempt = await beginPaidVerificationAttempt(attemptMerchantId, 'pan');
+      result.paidAttemptState = panAttempt.state;
+      if (!panAttempt.allowed) {
+        throw new Error(lockedAttemptMessage(panAttempt.state));
+      }
       onPhaseChange?.('Verifying PAN…');
       await verifyBusinessDocumentWithRegistry({
         token,
@@ -135,6 +161,7 @@ export const submitEditWizardUpdates = async ({
         panDob: personalDocumentDraft.dob,
         onPhaseChange,
       });
+      result.personalRegistryVerified = true;
     }
     onPhaseChange?.('Updating personal documents…');
     await uploadMerchantDocumentsRequest({
@@ -152,6 +179,11 @@ export const submitEditWizardUpdates = async ({
   if (businessFile && businessDocumentDraft.selectedDocType && businessDocumentDraft.certificateId.trim()) {
     const verificationKind = getBusinessDocVerificationKind(businessDocumentDraft.selectedDocType);
     if (verificationKind && verificationKind !== 'udhyam') {
+      const businessAttempt = await beginPaidVerificationAttempt(attemptMerchantId, verificationKind);
+      result.paidAttemptState = businessAttempt.state;
+      if (!businessAttempt.allowed) {
+        throw new Error(lockedAttemptMessage(businessAttempt.state));
+      }
       onPhaseChange?.('Verifying business document…');
       await verifyBusinessDocumentWithRegistry({
         token,
@@ -161,6 +193,7 @@ export const submitEditWizardUpdates = async ({
         panDob: businessDocumentDraft.panDob,
         onPhaseChange,
       });
+      result.businessRegistryVerified = true;
     }
     onPhaseChange?.('Updating business documents…');
     const uploadResponse = await uploadBusinessDocumentsRequest({
@@ -172,9 +205,17 @@ export const submitEditWizardUpdates = async ({
     if (verificationKind === 'udhyam') {
       const taskId = extractBusinessDocTaskId(uploadResponse);
       if (taskId) {
+        const udyamAttempt = await beginPaidVerificationAttempt(attemptMerchantId, 'udhyam');
+        result.paidAttemptState = udyamAttempt.state;
+        if (!udyamAttempt.allowed) {
+          throw new Error(lockedAttemptMessage(udyamAttempt.state));
+        }
         onPhaseChange?.('Checking Udyam with official registry…');
         await pollUdhyamVerificationTask(token, taskId);
+        result.businessRegistryVerified = true;
       }
     }
   }
+
+  return result;
 };

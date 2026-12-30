@@ -9,7 +9,15 @@ const getDialogTone = (title: string) => {
   if (value.includes('success')) {
     return { icon: 'check-circle', accent: '#16A34A', bg: '#ECFDF3' };
   }
-  if (value.includes('failed') || value.includes('invalid') || value.includes('error') || value.includes('missing')) {
+  if (
+    value.includes('failed') ||
+    value.includes('invalid') ||
+    value.includes('error') ||
+    value.includes('missing') ||
+    value.includes('verification attempts') ||
+    value.includes('verification limit') ||
+    value.includes('limit reached')
+  ) {
     return { icon: 'alert-circle', accent: '#DC2626', bg: '#FEF2F2' };
   }
   if (value.includes('logout') || value.includes('hold on') || value.includes('confirm')) {
@@ -54,10 +62,11 @@ const AppDialogProvider = ({ children }: PropsWithChildren) => {
               {buttons.map((button, index) => {
                 const isCancel = button.style === 'cancel';
                 const isDanger = button.style === 'destructive';
+                const isErrorTone = tone.accent === '#DC2626';
                 const actionStyle = [
                   styles.actionBtn,
                   isCancel ? styles.cancelBtn : styles.primaryBtn,
-                  isDanger ? styles.dangerBtn : null,
+                  isDanger || (!isCancel && isErrorTone) ? styles.dangerBtn : null,
                 ];
                 const actionTextStyle = [
                   styles.actionText,

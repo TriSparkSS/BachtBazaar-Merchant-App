@@ -31,6 +31,7 @@ import { openFreshScratchOffer, resetToDashboard } from '../../../../../navigati
 import { toAbsoluteMediaUrl } from '../../../../../helpers/mediaUrl';
 import { formatDateLabel, getMonthGrid, normalizeDate, toApiDate } from '../bannerFlow/bannerFlowUtils';
 import type { CatalogPickerResult } from '../offerFlow/OfferCatalogPickerScreen';
+import { resolveCatalogKind } from '../offerFlow/merchantItemMode';
 
 type ComboLine = ComboOfferProductInput & {
   localKey: string;
@@ -120,6 +121,9 @@ const CreateComboOfferScreen = () => {
   const dragResponders = useRef(new Map<string, ReturnType<typeof PanResponder.create>>());
   const [calendarMonth, setCalendarMonth] = useState(new Date(today.getFullYear(), today.getMonth(), 1));
 
+  const catalogKind = resolveCatalogKind(shopDraft);
+  const catalogPickerTitle = catalogKind === 'service' ? 'Select Service' : 'Select Product';
+
   const shopId = String(
     (merchantProfileSnapshot as any)?.shop?._id ||
       (merchantProfileSnapshot as any)?.merchantShop?._id ||
@@ -185,16 +189,20 @@ const CreateComboOfferScreen = () => {
   const lineFromCatalog = (result: CatalogPickerResult, imageUri?: string): ComboLine => {
     const selling = Number(result.sellingPrice ?? result.price) || 0;
     const offer = Number(result.offerPrice ?? result.sellingPrice ?? result.price) || selling;
+    const catalogImageUrl = toAbsoluteMediaUrl(result.thumbnail) || result.thumbnail;
     return {
       localKey: `${Date.now()}-${result.id}`,
       productId: result.id,
+      serviceId: result.kind === 'service' ? result.id : undefined,
+      masterServiceId: result.kind === 'service' ? result.masterServiceId : undefined,
       name: result.name || 'Product',
       original_price: selling,
       combo_price: offer,
       quantity: 1,
       weight_size: '',
       description: result.description || '',
-      imageUri,
+      imageUri: imageUri || catalogImageUrl,
+      catalogImageUrl,
       originalPriceText: selling ? String(selling) : '',
       comboPriceText: offer ? String(offer) : '',
       quantityText: '1',
@@ -204,8 +212,8 @@ const CreateComboOfferScreen = () => {
   const openSelectProduct = () => {
     setItemSource('products');
     navigation.navigate('OfferCatalogPickerScreen', {
-      catalogType: 'product',
-      title: 'Select Product',
+      catalogType: catalogKind,
+      title: catalogPickerTitle,
       allowMultiple: true,
       selectedIds: items.map((item) => item.productId).filter(Boolean),
       onSelectMany: async (results: CatalogPickerResult[]) => {
@@ -395,6 +403,8 @@ const CreateComboOfferScreen = () => {
     }
     try {
       setIsPublishing(true);
+      const isCustomImage =
+        Boolean(banner?.uri) || items.some((item) => Boolean(item.imageFile?.uri));
       const response = await createComboOfferRequest({
         token: authToken,
         shopId,
@@ -408,12 +418,10 @@ const CreateComboOfferScreen = () => {
         termsAndConditions: terms.trim(),
         products: items,
         banner,
+        isCustomImage,
       });
       const status = String(response.data?.approval_status || '').toLowerCase();
-      const pending =
-        status.includes('pend') ||
-        Boolean(banner) ||
-        items.some((item) => Boolean(item.imageFile) || !item.productId);
+      const pending = isCustomImage || status.includes('pend');
       setPublishPending(pending);
       setPublishVisible(true);
     } catch (error: any) {
@@ -558,7 +566,7 @@ const CreateComboOfferScreen = () => {
                   activeOpacity={0.9}
                 >
                   <MaterialCommunityIcons name="package-variant-closed" size={18} color={itemSource === 'products' ? '#fff' : '#2563EB'} />
-                  <Text style={[styles.sourceBtnText, itemSource === 'products' && styles.sourceBtnTextOn]}>Select Product</Text>
+                  <Text style={[styles.sourceBtnText, itemSource === 'products' && styles.sourceBtnTextOn]}>{catalogPickerTitle}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.sourceBtn, itemSource === 'new' && styles.sourceBtnOn]}

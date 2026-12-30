@@ -37,6 +37,15 @@ import {
     resolveBusinessUploadDocumentType,
     supportsOnlineRegistryVerification,
 } from '../../../helpers/businessDocVerificationUtils';
+import {
+    alertIfPaidVerificationLocked,
+    beginPaidVerificationAttempt,
+    getPaidVerificationAttemptState,
+    lockedAttemptMessage,
+    PaidVerificationAttemptState,
+    resolveVerificationMerchantId,
+    showPaidVerificationAttemptAlert,
+} from '../../../helpers/documentVerificationAttempts';
 import { resetToMainStack } from '../../../helpers/setupNavigation';
 import { runIfCanEditMerchant } from '../../../helpers/editRequest';
 import { clearEditWizard, isEditWizardRoute } from '../../../helpers/editWizard';
@@ -46,6 +55,7 @@ import { appAlert } from '../../../services/dialogService';
 import { preparePickedFileUnderOneMb } from '../../../helpers/imageCompression';
 import PanDobCalendarField from '../../../components/PanDobCalendarField';
 import DocumentScanPreview from '../../../components/DocumentScanPreview';
+import DocumentVerificationAttemptBanner from '../../../components/DocumentVerificationAttemptBanner';
 import DocumentVerificationOverlay from '../../../components/DocumentVerificationOverlay';
 import {
     maskDocumentNumber,
@@ -69,6 +79,26 @@ import {
 } from '../../../helpers/profileDocumentUtils';
 
 const { width } = Dimensions.get('window');
+const MIN_SCAN_VISIBLE_MS = 2800;
+const SCAN_DIALOG_PAINT_MS = 320;
+
+const waitForScanVisibility = async (startedAt: number) => {
+    const remaining = MIN_SCAN_VISIBLE_MS - (Date.now() - startedAt);
+    if (remaining > 0) {
+        await new Promise((resolve) => setTimeout(resolve, remaining));
+    }
+};
+
+const showScanningDialog = async (
+    setVerificationUi: (status: VerificationUiStatus) => void,
+) => {
+    setVerificationUi('verifying');
+    await new Promise<void>((resolve) => {
+        InteractionManager.runAfterInteractions(() => {
+            setTimeout(resolve, SCAN_DIALOG_PAINT_MS);
+        });
+    });
+};
 
 const resolveUploadUri = (file: any): string | null => {
     const rawUri = file?.fileCopyUri || file?.uri || file?.path;
@@ -111,6 +141,9 @@ const BusinessDocumentationView = () => {
     const [verificationVerified, setVerificationVerified] = useState(false);
     const [verificationDetails, setVerificationDetails] = useState<VerificationDetailRow[]>([]);
     const pendingContinueRef = useRef<(() => void) | null>(null);
+    const pendingAttemptAlertRef = useRef<PaidVerificationAttemptState | null>(null);
+    const merchantId = resolveVerificationMerchantId(merchant);
+    const [attemptState, setAttemptState] = useState<PaidVerificationAttemptState | null>(null);
 
     const normalizedSelectedDocType = normalizeBusinessDocUiTitle(selectedDocType);
     const showsRegistryVerification = supportsOnlineRegistryVerification(normalizedSelectedDocType);
@@ -269,6 +302,15 @@ const BusinessDocumentationView = () => {
             }
             setFieldErrors({});
 
+            const pendingVerificationKind = getBusinessDocVerificationKind(selectedDocType);
+            if (
+                pendingVerificationKind &&
+                Boolean(uploadUri) &&
+                (await alertIfPaidVerificationLocked(merchantId, pendingVerificationKind))
+            ) {
+                return;
+            }
+
             if (isWizard) {
                 const nextBusinessDraft = {
                     selectedDocType,
@@ -279,16 +321,18 @@ const BusinessDocumentationView = () => {
                     uploaded: Boolean(uploadUri) || hasExistingUploadedDoc,
                 };
                 await saveBusinessDocumentDraft(nextBusinessDraft);
+                const wizardDocKind = resolveVerificationDocumentKind(selectedDocType);
+                const scanStartedAt = Date.now();
                 try {
                     setIsSubmitting(true);
-                    const wizardDocKind = resolveVerificationDocumentKind(selectedDocType);
                     if (wizardDocKind) {
-                        setVerificationUi('verifying');
+                        await showScanningDialog(setVerificationUi);
                     }
                     setSubmitStatus('Submitting all edited details…');
-                    await submitEditWizardUpdates({
+                    const submitResult = await submitEditWizardUpdates({
                         token: authToken,
                         merchantFallback: merchant,
+                        merchantId,
                         shopDraft,
                         storeBrandingDraft,
                         personalDocumentDraft,
@@ -302,7 +346,9 @@ const BusinessDocumentationView = () => {
                         resetToMainStack();
                     };
                     if (wizardDocKind) {
-                        const verified = Boolean(uploadUri && getBusinessDocVerificationKind(selectedDocType));
+                        await waitForScanVisibility(scanStartedAt);
+                        pendingAttemptAlertRef.current = submitResult.paidAttemptState;
+                        const verified = Boolean(submitResult.businessRegistryVerified);
                         setVerificationVerified(verified);
                         setVerificationDetails(
                             [
@@ -317,7 +363,15 @@ const BusinessDocumentationView = () => {
                     }
                 } catch (error: any) {
                     const failMessage = error?.message || 'Unable to submit edited details right now.';
+                    if (pendingVerificationKind) {
+                        const attemptState = await getPaidVerificationAttemptState(
+                            merchantId,
+                            pendingVerificationKind,
+                        );
+                        pendingAttemptAlertRef.current = attemptState.used > 0 ? attemptState : null;
+                    }
                     if (resolveVerificationDocumentKind(selectedDocType)) {
+                        await waitForScanVisibility(scanStartedAt);
                         setVerificationMessage(failMessage);
                         setVerificationUi('failure');
                     } else {
@@ -331,6 +385,8 @@ const BusinessDocumentationView = () => {
             }
 
             let registryVerifiedStep = false;
+            let scanStartedAt = 0;
+            let paidAttemptState: PaidVerificationAttemptState | null = null;
             const documentKind = resolveVerificationDocumentKind(selectedDocType);
             try {
                 setIsSubmitting(true);
@@ -359,11 +415,19 @@ const BusinessDocumentationView = () => {
                 }
 
                 if (documentKind) {
-                    setVerificationUi('verifying');
+                    scanStartedAt = Date.now();
+                    await showScanningDialog(setVerificationUi);
                 }
 
                 const verificationKind = getBusinessDocVerificationKind(selectedDocType);
                 if (verificationKind && verificationKind !== 'udhyam') {
+                    const businessAttempt = await beginPaidVerificationAttempt(merchantId, verificationKind);
+                    if (!businessAttempt.allowed) {
+                        setVerificationUi(null);
+                        appAlert('Verification limit reached', lockedAttemptMessage(businessAttempt.state));
+                        return;
+                    }
+                    paidAttemptState = businessAttempt.state;
                     setSubmitStatus('Verifying document with official registry…');
                     await verifyBusinessDocumentWithRegistry({
                         token: authToken,
@@ -389,6 +453,13 @@ const BusinessDocumentationView = () => {
                 if (verificationKind === 'udhyam') {
                     const taskId = extractBusinessDocTaskId(uploadResponse);
                     if (taskId) {
+                        const udyamAttempt = await beginPaidVerificationAttempt(merchantId, 'udhyam');
+                        if (!udyamAttempt.allowed) {
+                            setVerificationUi(null);
+                            appAlert('Verification limit reached', lockedAttemptMessage(udyamAttempt.state));
+                            return;
+                        }
+                        paidAttemptState = udyamAttempt.state;
                         setSubmitStatus('Checking Udyam with official registry…');
                         await pollUdhyamVerificationTask(authToken, taskId, {
                             onProgress: (_response, attempt) => {
@@ -424,6 +495,8 @@ const BusinessDocumentationView = () => {
                 };
 
                 if (documentKind) {
+                    await waitForScanVisibility(scanStartedAt);
+                    pendingAttemptAlertRef.current = paidAttemptState;
                     setVerificationVerified(registryVerifiedStep);
                     setVerificationDetails(
                         [
@@ -443,6 +516,10 @@ const BusinessDocumentationView = () => {
                 const verificationKind = getBusinessDocVerificationKind(selectedDocType);
                 const failMessage = error?.message || 'Unable to complete business document submission right now.';
                 if (documentKind) {
+                    if (scanStartedAt) {
+                        await waitForScanVisibility(scanStartedAt);
+                    }
+                    pendingAttemptAlertRef.current = paidAttemptState;
                     setVerificationMessage(failMessage);
                     setVerificationUi('failure');
                 } else {
@@ -471,6 +548,7 @@ const BusinessDocumentationView = () => {
             isUdhyamSelected,
             isWizard,
             merchant,
+            merchantId,
             shopDraft,
             storeBrandingDraft,
             personalDocumentDraft,
@@ -589,9 +667,10 @@ const BusinessDocumentationView = () => {
         try {
             setIsSubmitting(true);
             setSubmitStatus('Submitting all edited details…');
-            await submitEditWizardUpdates({
+            const submitResult = await submitEditWizardUpdates({
                 token: authToken,
                 merchantFallback: merchant,
+                merchantId,
                 shopDraft,
                 storeBrandingDraft,
                 personalDocumentDraft,
@@ -600,8 +679,10 @@ const BusinessDocumentationView = () => {
             });
             clearEditWizard();
             await refreshMerchantProfile();
-            appAlert('Details submitted', 'All edited details were submitted together and are under review.');
-            resetToMainStack();
+            showPaidVerificationAttemptAlert(submitResult.paidAttemptState, () => {
+                appAlert('Details submitted', 'All edited details were submitted together and are under review.');
+                resetToMainStack();
+            });
         } catch (error: any) {
             appAlert('Save failed', error?.message || 'Unable to submit edited details right now.');
         } finally {
@@ -610,7 +691,27 @@ const BusinessDocumentationView = () => {
         }
     };
 
-    const handleBack = () => {
+    const refreshAttemptState = useCallback(async () => {
+        const verificationKind = getBusinessDocVerificationKind(selectedDocType);
+        if (!verificationKind) {
+            setAttemptState(null);
+            return;
+        }
+        const nextState = await getPaidVerificationAttemptState(merchantId, verificationKind);
+        setAttemptState(nextState);
+    }, [merchantId, selectedDocType]);
+
+    useFocusEffect(
+        useCallback(() => {
+            void refreshAttemptState();
+        }, [refreshAttemptState]),
+    );
+
+    useEffect(() => {
+        void refreshAttemptState();
+    }, [refreshAttemptState]);
+
+    const leaveBusinessDocuments = () => {
         void saveBusinessDocumentDraft(draftRef.current);
         if (navigation.canGoBack()) {
             navigation.goBack();
@@ -619,8 +720,16 @@ const BusinessDocumentationView = () => {
         navigation.navigate('EditProfile');
     };
 
+    const handleBack = () => {
+        leaveBusinessDocuments();
+    };
+
     const pickDocument = async () => {
         if (documentsEditLocked) return;
+        const verificationKind = getBusinessDocVerificationKind(selectedDocType);
+        if (await alertIfPaidVerificationLocked(merchantId, verificationKind)) {
+            return;
+        }
         try {
             const [res] = await pick({
                 type: [types.pdf, types.images],
@@ -662,6 +771,7 @@ const BusinessDocumentationView = () => {
             {/* Header */}
             <ScreenHeader
                 title={isWizard ? 'Business documents' : 'Documentation'}
+                onBack={handleBack}
                 rightElement={
                     <TouchableOpacity style={styles.helpBtn} onPress={() => navigation.navigate('HelpCenterScreen')}>
                         <MaterialCommunityIcons name="help-circle-outline" size={22} color="#0F172A" />
@@ -741,6 +851,7 @@ const BusinessDocumentationView = () => {
                         {resolveVerificationDocumentKind(normalizedSelectedDocType) ? (
                             <DocumentScanPreview document={resolveVerificationDocumentKind(normalizedSelectedDocType)!} />
                         ) : null}
+                        <DocumentVerificationAttemptBanner state={attemptState} />
                         <Text style={styles.inputLabel}>Select Business Document Type</Text>
                         {!profileBusinessDocsLoaded ? (
                             <Text style={styles.verifyInfoTextMuted}>Checking which documents are still needed…</Text>
@@ -1005,16 +1116,30 @@ const BusinessDocumentationView = () => {
                     message={verificationMessage}
                     details={verificationDetails}
                     onRetry={() => {
+                        const attemptState = pendingAttemptAlertRef.current;
+                        pendingAttemptAlertRef.current = null;
                         setVerificationUi(null);
-                        void runVerifyAndSaveDocument(uploadedFile, { showValidationAlert: true });
+                        void refreshAttemptState();
+                        showPaidVerificationAttemptAlert(attemptState, () => {
+                            void runVerifyAndSaveDocument(uploadedFile, { showValidationAlert: true });
+                        });
                     }}
                     onContinue={() => {
                         const next = pendingContinueRef.current;
+                        const attemptState = pendingAttemptAlertRef.current;
                         pendingContinueRef.current = null;
+                        pendingAttemptAlertRef.current = null;
                         setVerificationUi(null);
-                        next?.();
+                        void refreshAttemptState();
+                        showPaidVerificationAttemptAlert(attemptState, () => next?.());
                     }}
-                    onCloseFailure={() => setVerificationUi(null)}
+                    onCloseFailure={() => {
+                        const attemptState = pendingAttemptAlertRef.current;
+                        pendingAttemptAlertRef.current = null;
+                        setVerificationUi(null);
+                        void refreshAttemptState();
+                        showPaidVerificationAttemptAlert(attemptState);
+                    }}
                 />
             ) : null}
         </ScreenSafeArea>

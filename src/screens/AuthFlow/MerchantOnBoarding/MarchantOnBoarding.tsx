@@ -19,11 +19,20 @@ import { useStickyFooterScrollPadding } from '../../../helpers/safeArea';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { colors, fonts } from '../../../helpers/styles';
 import ScreenHeader from '../../../components/ScreenHeader';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { pick, types, isErrorWithCode, errorCodes } from '@react-native-documents/picker';
 import { uploadMerchantDocumentsRequest } from '../../../services/merchantApi';
 import { verifyBusinessDocumentWithRegistry } from '../../../services/businessDocVerificationApi';
 import { isPanDobFormatValid } from '../../../helpers/businessDocVerificationUtils';
+import {
+    alertIfPaidVerificationLocked,
+    beginPaidVerificationAttempt,
+    getPaidVerificationAttemptState,
+    lockedAttemptMessage,
+    PaidVerificationAttemptState,
+    resolveVerificationMerchantId,
+    showPaidVerificationAttemptAlert,
+} from '../../../helpers/documentVerificationAttempts';
 import { useAppContext } from '../../../context/AppContext';
 import { appAlert } from '../../../services/dialogService';
 import { runIfCanEditMerchant } from '../../../helpers/editRequest';
@@ -32,6 +41,7 @@ import EditWizardProgress from '../../../components/EditWizardProgress';
 import { preparePickedFileUnderOneMb } from '../../../helpers/imageCompression';
 import PanDobCalendarField from '../../../components/PanDobCalendarField';
 import DocumentScanPreview from '../../../components/DocumentScanPreview';
+import DocumentVerificationAttemptBanner from '../../../components/DocumentVerificationAttemptBanner';
 import DocumentVerificationOverlay from '../../../components/DocumentVerificationOverlay';
 import {
     maskDocumentNumber,
@@ -46,6 +56,26 @@ import {
 } from '../../../helpers/formValidationUtils';
 
 const { width } = Dimensions.get('window');
+const MIN_SCAN_VISIBLE_MS = 2800;
+const SCAN_DIALOG_PAINT_MS = 320;
+
+const waitForScanVisibility = async (startedAt: number) => {
+    const remaining = MIN_SCAN_VISIBLE_MS - (Date.now() - startedAt);
+    if (remaining > 0) {
+        await new Promise((resolve) => setTimeout(resolve, remaining));
+    }
+};
+
+const showScanningDialog = async (
+    setVerificationUi: (status: VerificationUiStatus) => void,
+) => {
+    setVerificationUi('verifying');
+    await new Promise<void>((resolve) => {
+        InteractionManager.runAfterInteractions(() => {
+            setTimeout(resolve, SCAN_DIALOG_PAINT_MS);
+        });
+    });
+};
 
 const MarchantOnBoarding = () => {
     const navigation = useNavigation<any>();
@@ -72,6 +102,9 @@ const MarchantOnBoarding = () => {
     const [verificationVerified, setVerificationVerified] = useState(false);
     const [verificationDetails, setVerificationDetails] = useState<VerificationDetailRow[]>([]);
     const pendingContinueRef = useRef<(() => void) | null>(null);
+    const pendingAttemptAlertRef = useRef<PaidVerificationAttemptState | null>(null);
+    const merchantId = resolveVerificationMerchantId(merchant);
+    const [attemptState, setAttemptState] = useState<PaidVerificationAttemptState | null>(null);
     const scrollBottomPadding = useStickyFooterScrollPadding();
     const normalizedDraftNumber = (personalDocumentDraft.documentNumber || '').trim();
     const normalizedCurrentNumber = documentNumber.trim();
@@ -147,7 +180,7 @@ const MarchantOnBoarding = () => {
                 { key: 'documentNumber', label: 'Document number', valid: Boolean(documentNumber.trim()) },
                 { key: 'documentFile', label: 'Document image', valid: hasDocumentFile },
             ];
-            if (documentType === 'PAN' && !hasExistingUploadedDoc) {
+            if (documentType === 'PAN' && (!hasExistingUploadedDoc || isWizard)) {
                 checks.push(
                     { key: 'panName', label: 'PAN holder name', valid: Boolean(panName.trim()) },
                     { key: 'dob', label: 'Date of birth (YYYY-MM-DD)', valid: isPanDobFormatValid(dob) },
@@ -155,7 +188,7 @@ const MarchantOnBoarding = () => {
             }
             return checks;
         },
-        [documentNumber, documentType, dob, hasExistingUploadedDoc, panName],
+        [documentNumber, documentType, dob, hasExistingUploadedDoc, isWizard, panName],
     );
 
     const runVerifyAndSaveDocument = useCallback(
@@ -182,27 +215,44 @@ const MarchantOnBoarding = () => {
             }
             setFieldErrors({});
 
-            if (isWizard) {
-                await savePersonalDocumentDraft({
-                    documentType: documentType as 'Aadhaar' | 'PAN',
-                    documentNumber: documentNumber.trim(),
-                    documentFile: fileForUpload,
-                    panName: panName.trim(),
-                    dob: dob.trim(),
-                    uploaded: Boolean(fileForUpload?.uri) || hasExistingUploadedDoc,
-                });
-                navigation.navigate('BusinessDocumentation', EDIT_WIZARD_PARAMS);
-                return;
-            }
+            const alreadySubmittedInWizard = Boolean(
+                isWizard &&
+                    personalDocumentDraft.submittedInWizard &&
+                    personalDocumentDraft.documentType === documentType &&
+                    (personalDocumentDraft.documentNumber || '').trim() === documentNumber.trim() &&
+                    (personalDocumentDraft.documentFile?.uri || '') === (fileForUpload?.uri || '') &&
+                    (personalDocumentDraft.panName || '').trim() === panName.trim() &&
+                    (personalDocumentDraft.dob || '').trim() === dob.trim(),
+            );
 
             let registryVerified = false;
+            let scanStartedAt = 0;
+            let paidAttemptState: PaidVerificationAttemptState | null = null;
+            const personalDetails: VerificationDetailRow[] = [
+                { label: 'Document', value: documentType === 'PAN' ? 'PAN Card' : 'Aadhaar Card' },
+                { label: 'Number', value: maskDocumentNumber(documentNumber) },
+                documentType === 'PAN' ? { label: 'Name', value: panName.trim() } : null,
+                documentType === 'PAN' ? { label: 'Date of birth', value: dob.trim() } : null,
+            ].filter(Boolean) as VerificationDetailRow[];
+
+            const showPersonalSuccess = (verified: boolean) => {
+                setVerificationVerified(verified);
+                setVerificationDetails(personalDetails);
+                pendingAttemptAlertRef.current = paidAttemptState;
+                pendingContinueRef.current = () =>
+                    navigation.navigate(
+                        'BusinessDocumentation',
+                        isWizard ? EDIT_WIZARD_PARAMS : undefined,
+                    );
+                setVerificationUi('success');
+            };
 
             try {
                 setIsSubmitting(true);
                 setVerificationMessage('');
                 setVerificationVerified(false);
 
-                if (hasExistingUploadedDoc && !fileForUpload?.uri) {
+                if (alreadySubmittedInWizard) {
                     await savePersonalDocumentDraft({
                         documentType: documentType as 'Aadhaar' | 'PAN',
                         documentNumber: documentNumber.trim(),
@@ -210,13 +260,81 @@ const MarchantOnBoarding = () => {
                         dob: dob.trim(),
                         uploaded: true,
                     });
-                    navigation.navigate('BusinessDocumentation');
+                    navigation.navigate(
+                        'BusinessDocumentation',
+                        isWizard ? EDIT_WIZARD_PARAMS : undefined,
+                    );
                     return;
                 }
 
-                setVerificationUi('verifying');
+                if (hasExistingUploadedDoc && !fileForUpload?.uri) {
+                    if (!isWizard) {
+                        await savePersonalDocumentDraft({
+                            documentType: documentType as 'Aadhaar' | 'PAN',
+                            documentNumber: documentNumber.trim(),
+                            panName: panName.trim(),
+                            dob: dob.trim(),
+                            uploaded: true,
+                        });
+                        navigation.navigate('BusinessDocumentation');
+                        return;
+                    }
+
+                    if (documentType === 'PAN' && (await alertIfPaidVerificationLocked(merchantId, 'pan'))) {
+                        return;
+                    }
+                    scanStartedAt = Date.now();
+                    await showScanningDialog(setVerificationUi);
+                    if (documentType === 'PAN') {
+                        const panAttempt = await beginPaidVerificationAttempt(merchantId, 'pan');
+                        if (!panAttempt.allowed) {
+                            setVerificationUi(null);
+                            appAlert('Verification limit reached', lockedAttemptMessage(panAttempt.state));
+                            return;
+                        }
+                        paidAttemptState = panAttempt.state;
+                        setSubmitStatus('Verifying PAN with official registry…');
+                        await verifyBusinessDocumentWithRegistry({
+                            token: authToken,
+                            kind: 'pan',
+                            documentNumber: documentNumber.trim(),
+                            panFullName: panName.trim(),
+                            panDob: dob.trim(),
+                            onPhaseChange: setSubmitStatus,
+                        });
+                        registryVerified = true;
+                    } else {
+                        setSubmitStatus('Checking your Aadhaar document…');
+                    }
+
+                    await savePersonalDocumentDraft({
+                        documentType: documentType as 'Aadhaar' | 'PAN',
+                        documentNumber: documentNumber.trim(),
+                        panName: panName.trim(),
+                        dob: dob.trim(),
+                        uploaded: true,
+                        submittedInWizard: true,
+                        registryVerified,
+                    });
+                    await waitForScanVisibility(scanStartedAt);
+                    showPersonalSuccess(registryVerified);
+                    return;
+                }
+
+                if (documentType === 'PAN' && (await alertIfPaidVerificationLocked(merchantId, 'pan'))) {
+                    return;
+                }
+                scanStartedAt = Date.now();
+                await showScanningDialog(setVerificationUi);
 
                 if (documentType === 'PAN') {
+                    const panAttempt = await beginPaidVerificationAttempt(merchantId, 'pan');
+                    if (!panAttempt.allowed) {
+                        setVerificationUi(null);
+                        appAlert('Verification limit reached', lockedAttemptMessage(panAttempt.state));
+                        return;
+                    }
+                    paidAttemptState = panAttempt.state;
                     setSubmitStatus('Verifying PAN with official registry…');
                     await verifyBusinessDocumentWithRegistry({
                         token: authToken,
@@ -250,23 +368,20 @@ const MarchantOnBoarding = () => {
                     dob: dob.trim(),
                     uploaded: true,
                     kycStatus: response.kycStatus,
+                    submittedInWizard: isWizard,
+                    registryVerified,
                 });
 
-                setVerificationVerified(registryVerified);
-                setVerificationDetails(
-                    [
-                        { label: 'Document', value: documentType === 'PAN' ? 'PAN Card' : 'Aadhaar Card' },
-                        { label: 'Number', value: maskDocumentNumber(documentNumber) },
-                        documentType === 'PAN' ? { label: 'Name', value: panName.trim() } : null,
-                        documentType === 'PAN' ? { label: 'Date of birth', value: dob.trim() } : null,
-                    ].filter(Boolean) as VerificationDetailRow[],
-                );
-                pendingContinueRef.current = () => navigation.navigate('BusinessDocumentation');
-                setVerificationUi('success');
+                await waitForScanVisibility(scanStartedAt);
+                showPersonalSuccess(registryVerified);
             } catch (error: any) {
                 lastAutoSubmitRef.current = '';
                 const failMessage = error?.message || 'Unable to upload personal documents right now.';
+                if (scanStartedAt) {
+                    await waitForScanVisibility(scanStartedAt);
+                }
                 setVerificationMessage(failMessage);
+                pendingAttemptAlertRef.current = paidAttemptState;
                 setVerificationUi('failure');
             } finally {
                 setIsSubmitting(false);
@@ -280,8 +395,15 @@ const MarchantOnBoarding = () => {
             documentType,
             dob,
             hasExistingUploadedDoc,
+            merchantId,
             navigation,
             panName,
+            personalDocumentDraft.documentFile?.uri,
+            personalDocumentDraft.documentNumber,
+            personalDocumentDraft.documentType,
+            personalDocumentDraft.panName,
+            personalDocumentDraft.dob,
+            personalDocumentDraft.submittedInWizard,
             savePersonalDocumentDraft,
             isWizard,
         ],
@@ -311,17 +433,6 @@ const MarchantOnBoarding = () => {
             }
 
             lastAutoSubmitRef.current = fingerprint;
-            if (isWizard) {
-                await savePersonalDocumentDraft({
-                    documentType: documentType as 'Aadhaar' | 'PAN',
-                    documentNumber: documentNumber.trim(),
-                    documentFile: fileForUpload,
-                    panName: panName.trim(),
-                    dob: dob.trim(),
-                    uploaded: true,
-                });
-                return;
-            }
             await runVerifyAndSaveDocument(fileForUpload, { showValidationAlert: false });
         },
         [
@@ -330,12 +441,15 @@ const MarchantOnBoarding = () => {
             documentType,
             dob,
             isSubmitting,
-            isWizard,
             panName,
             runVerifyAndSaveDocument,
-            savePersonalDocumentDraft,
         ],
     );
+
+    const markPersonalDraftDirty = useCallback(() => {
+        lastAutoSubmitRef.current = '';
+        void savePersonalDocumentDraft({ submittedInWizard: false, registryVerified: false });
+    }, [savePersonalDocumentDraft]);
 
     const handleDetailsReadyForAutoSubmit = useCallback(() => {
         void savePersonalDocumentDraft(personalDraftRef.current);
@@ -355,7 +469,26 @@ const MarchantOnBoarding = () => {
         navigation.navigate('BusinessDocumentation', EDIT_WIZARD_PARAMS);
     };
 
-    const handleBack = () => {
+    const refreshAttemptState = useCallback(async () => {
+        if (documentType !== 'PAN') {
+            setAttemptState(null);
+            return;
+        }
+        const nextState = await getPaidVerificationAttemptState(merchantId, 'pan');
+        setAttemptState(nextState);
+    }, [documentType, merchantId]);
+
+    useFocusEffect(
+        useCallback(() => {
+            void refreshAttemptState();
+        }, [refreshAttemptState]),
+    );
+
+    useEffect(() => {
+        void refreshAttemptState();
+    }, [refreshAttemptState]);
+
+    const leavePersonalDocuments = () => {
         void savePersonalDocumentDraft(personalDraftRef.current);
         if (navigation.canGoBack()) {
             navigation.goBack();
@@ -364,7 +497,14 @@ const MarchantOnBoarding = () => {
         navigation.navigate('Login');
     };
 
+    const handleBack = () => {
+        leavePersonalDocuments();
+    };
+
     const pickDocument = async () => {
+        if (documentType === 'PAN' && (await alertIfPaidVerificationLocked(merchantId, 'pan'))) {
+            return;
+        }
         try {
             const [file] = await pick({
                 type: [types.images, types.pdf],
@@ -388,7 +528,12 @@ const MarchantOnBoarding = () => {
                         normalizedFile.name || `personal-doc-${Date.now()}.jpg`,
                     );
                     setSelectedFile(preparedFile);
-                    void savePersonalDocumentDraft({ documentFile: preparedFile });
+                    markPersonalDraftDirty();
+                    void savePersonalDocumentDraft({
+                        documentFile: preparedFile,
+                        submittedInWizard: false,
+                        registryVerified: false,
+                    });
                     setSubmitStatus('Document selected. Saving when details are complete…');
                     void tryAutoSubmitDocument(preparedFile);
                 })();
@@ -407,6 +552,7 @@ const MarchantOnBoarding = () => {
             {/* Header */}
             <ScreenHeader
                 title={isWizard ? 'Personal documents' : 'Documentation'}
+                onBack={handleBack}
                 rightElement={
                     <TouchableOpacity style={styles.helpBtn} onPress={() => navigation.navigate('HelpCenterScreen')}>
                         <MaterialCommunityIcons name="help-circle-outline" size={22} color="#0F172A" />
@@ -450,6 +596,7 @@ const MarchantOnBoarding = () => {
                     {/* Document Selection Card */}
                     <View style={styles.formCard}>
                         <DocumentScanPreview document={documentType === 'PAN' ? 'pan' : 'aadhaar'} />
+                        <DocumentVerificationAttemptBanner state={documentType === 'PAN' ? attemptState : null} />
                         <Text style={styles.inputLabel}>Select Document Type</Text>
                         <View style={styles.radioRow}>
                             <TouchableOpacity
@@ -459,8 +606,13 @@ const MarchantOnBoarding = () => {
                                 ]}
                                 onPress={() => {
                                     setDocumentType('Aadhaar');
+                                    markPersonalDraftDirty();
                                     requestAnimationFrame(() => {
-                                        void savePersonalDocumentDraft({ documentType: 'Aadhaar' });
+                                        void savePersonalDocumentDraft({
+                                            documentType: 'Aadhaar',
+                                            submittedInWizard: false,
+                                            registryVerified: false,
+                                        });
                                     });
                                 }}
                             >
@@ -482,8 +634,13 @@ const MarchantOnBoarding = () => {
                                 ]}
                                 onPress={() => {
                                     setDocumentType('PAN');
+                                    markPersonalDraftDirty();
                                     requestAnimationFrame(() => {
-                                        void savePersonalDocumentDraft({ documentType: 'PAN' });
+                                        void savePersonalDocumentDraft({
+                                            documentType: 'PAN',
+                                            submittedInWizard: false,
+                                            registryVerified: false,
+                                        });
                                     });
                                 }}
                             >
@@ -509,6 +666,7 @@ const MarchantOnBoarding = () => {
                                 value={documentNumber}
                                 onChangeText={(value) => {
                                     setDocumentNumber(value);
+                                    markPersonalDraftDirty();
                                     if (value.trim()) setFieldErrors((prev) => clearFieldError(prev, 'documentNumber'));
                                 }}
                                 onEndEditing={handleDetailsReadyForAutoSubmit}
@@ -530,6 +688,7 @@ const MarchantOnBoarding = () => {
                                         value={panName}
                                         onChangeText={(value) => {
                                             setPanName(value);
+                                            markPersonalDraftDirty();
                                             if (value.trim()) setFieldErrors((prev) => clearFieldError(prev, 'panName'));
                                         }}
                                         onEndEditing={handleDetailsReadyForAutoSubmit}
@@ -544,6 +703,7 @@ const MarchantOnBoarding = () => {
                                     onChange={(value) => {
                                         setDob(value);
                                         personalDraftRef.current = { ...personalDraftRef.current, dob: value };
+                                        markPersonalDraftDirty();
                                         if (isPanDobFormatValid(value)) {
                                             setFieldErrors((prev) => clearFieldError(prev, 'dob'));
                                         }
@@ -627,16 +787,30 @@ const MarchantOnBoarding = () => {
                 message={verificationMessage}
                 details={verificationDetails}
                 onRetry={() => {
+                    const attemptState = pendingAttemptAlertRef.current;
+                    pendingAttemptAlertRef.current = null;
                     setVerificationUi(null);
-                    void runVerifyAndSaveDocument(selectedFile, { showValidationAlert: true });
+                    void refreshAttemptState();
+                    showPaidVerificationAttemptAlert(attemptState, () => {
+                        void runVerifyAndSaveDocument(selectedFile, { showValidationAlert: true });
+                    });
                 }}
                 onContinue={() => {
                     const next = pendingContinueRef.current;
+                    const attemptState = pendingAttemptAlertRef.current;
                     pendingContinueRef.current = null;
+                    pendingAttemptAlertRef.current = null;
                     setVerificationUi(null);
-                    next?.();
+                    void refreshAttemptState();
+                    showPaidVerificationAttemptAlert(attemptState, () => next?.());
                 }}
-                onCloseFailure={() => setVerificationUi(null)}
+                onCloseFailure={() => {
+                    const attemptState = pendingAttemptAlertRef.current;
+                    pendingAttemptAlertRef.current = null;
+                    setVerificationUi(null);
+                    void refreshAttemptState();
+                    showPaidVerificationAttemptAlert(attemptState);
+                }}
             />
         </ScreenSafeArea>
     );

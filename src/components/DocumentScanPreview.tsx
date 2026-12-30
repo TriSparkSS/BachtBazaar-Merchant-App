@@ -13,7 +13,6 @@ export default function DocumentScanPreview({ document }: Props) {
     <View style={styles.card}>
       <Text style={styles.label}>{DOCUMENT_KIND_LABELS[document]}</Text>
       <VerificationAnimation document={document} status="preview" />
-      <Text style={styles.hint}>This illustration is only a guide. Status follows the verification result.</Text>
     </View>
   );
 }
@@ -34,12 +33,5 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: colors.primary,
     marginBottom: 4,
-  },
-  hint: {
-    marginTop: 2,
-    fontSize: 11,
-    lineHeight: 16,
-    color: '#64748B',
-    textAlign: 'center',
   },
 });

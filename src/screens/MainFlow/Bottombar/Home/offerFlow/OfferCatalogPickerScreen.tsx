@@ -30,6 +30,7 @@ import { API_HOST } from '../../../../../config/env';
 export type CatalogPickerResult = {
   kind: 'product' | 'service';
   id: string;
+  masterServiceId?: string;
   name?: string;
   thumbnail?: string;
   price?: number;
@@ -41,6 +42,7 @@ export type CatalogPickerResult = {
 type CatalogItem = {
   kind: 'product' | 'service';
   id: string;
+  masterServiceId?: string;
   name: string;
   price: number;
   sellingPrice: number;
@@ -75,6 +77,10 @@ const mapProduct = (product: MerchantProduct): CatalogItem => ({
 const mapService = (service: MerchantService): CatalogItem => ({
   kind: 'service',
   id: service._id,
+  masterServiceId:
+    typeof service.service_id === 'string'
+      ? service.service_id
+      : service.service_id?._id,
   name: service.name || 'Untitled service',
   ...readPrices(service.price, service.discounted_price),
   thumbnail: service.thumbnail,
@@ -184,6 +190,7 @@ const OfferCatalogPickerScreen = () => {
   const toResult = (item: CatalogItem): CatalogPickerResult => ({
     kind: item.kind,
     id: item.id,
+    masterServiceId: item.masterServiceId,
     name: item.name,
     thumbnail: getItemThumbnailUri(item as any, resolveAssetUrl) || undefined,
     price: item.price,

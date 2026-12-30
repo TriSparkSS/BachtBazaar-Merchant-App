@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
@@ -58,6 +58,8 @@ const CreateFirstOfferScreen = () => {
   const [offerPrice, setOfferPrice] = useState('');
   const [product, setProduct] = useState<CatalogPickerResult | null>(null);
   const [customImage, setCustomImage] = useState<{ uri: string; name?: string; type?: string } | null>(null);
+  const [catalogImage, setCatalogImage] = useState<{ uri: string; name?: string; type?: string } | null>(null);
+  const customImageRef = useRef(false);
   const [termsEnabled, setTermsEnabled] = useState(true);
   const [terms, setTerms] = useState(() => withTermBullets(DEFAULT_TERMS));
   const [startDate, setStartDate] = useState<Date | null>(() => normalizeDate(new Date()));
@@ -86,7 +88,10 @@ const CreateFirstOfferScreen = () => {
     return { normal, offer, saved, percent };
   }, [normalPrice, offerPrice]);
 
-  const imageUri = customImage?.uri || (product?.thumbnail ? toAbsoluteMediaUrl(product.thumbnail) || product.thumbnail : '');
+  const imageUri =
+    customImage?.uri ||
+    catalogImage?.uri ||
+    (product?.thumbnail ? toAbsoluteMediaUrl(product.thumbnail) || product.thumbnail : '');
   const isCustomImage = Boolean(customImage?.uri);
   const dayCount = startDate && endDate
     ? Math.max(1, Math.round((normalizeDate(endDate).getTime() - normalizeDate(startDate).getTime()) / 86400000) + 1)
@@ -135,7 +140,9 @@ const CreateFirstOfferScreen = () => {
         ? await openOfferCamera(navigation, 'offer-thumbnail.jpg')
         : await pickOfferSquareImageOrNull(source, 'offer-thumbnail.jpg');
       if (!file?.uri) return;
+      customImageRef.current = true;
       setCustomImage(file);
+      setCatalogImage(null);
     } catch (error: any) {
       appAlert('Photo failed', error?.message || 'Unable to use this photo.');
     }
@@ -161,20 +168,25 @@ const CreateFirstOfferScreen = () => {
         if (Number.isFinite(selling) && selling >= 0) setNormalPrice(String(selling));
         if (Number.isFinite(offer) && offer >= 0) setOfferPrice(String(offer));
         let thumbnail = result.thumbnail;
-        if (result.thumbnail) {
-          try {
-            const source = toAbsoluteMediaUrl(result.thumbnail) || result.thumbnail;
-            const square = await squareOfferImageFromUri(source, 'offer-thumbnail.jpg');
-            if (square?.uri) {
-              thumbnail = square.uri;
-              setCustomImage(square);
-            } else {
+        if (!customImageRef.current) {
+          setCustomImage(null);
+          if (result.thumbnail) {
+            try {
+              const source = toAbsoluteMediaUrl(result.thumbnail) || result.thumbnail;
+              const square = await squareOfferImageFromUri(source, 'offer-thumbnail.jpg');
+              if (square?.uri) {
+                thumbnail = square.uri;
+                setCatalogImage(square);
+              } else {
+                thumbnail = undefined;
+                setCatalogImage(null);
+              }
+            } catch {
               thumbnail = undefined;
-              setCustomImage(null);
+              setCatalogImage(null);
             }
-          } catch {
-            thumbnail = undefined;
-            setCustomImage(null);
+          } else {
+            setCatalogImage(null);
           }
         }
         setProduct({ ...result, id, kind: result.kind || 'product', thumbnail });
@@ -220,7 +232,7 @@ const CreateFirstOfferScreen = () => {
       setIsSubmitting(true);
       const response = await createMerchantOfferRequest({
         token: authToken,
-        thumbnail: customImage || { uri: imageUri, name: 'offer-thumbnail.jpg', type: 'image/jpeg' },
+        thumbnail: customImage || catalogImage || { uri: imageUri, name: 'offer-thumbnail.jpg', type: 'image/jpeg' },
         displayType: 'all',
         offerTypeId: offerType._id,
         title: title.trim(),

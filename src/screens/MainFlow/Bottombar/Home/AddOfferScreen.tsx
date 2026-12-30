@@ -259,6 +259,7 @@ const AddOfferScreen = () => {
   const [croppedByProductId, setCroppedByProductId] = useState<Record<string, string>>({});
   const [previewSlideIndex, setPreviewSlideIndex] = useState(0);
   const [isCustomImage, setIsCustomImage] = useState(false);
+  const customOfferImageRef = useRef(false);
   const [editorLayers, setEditorLayers] = useState<any[]>([]);
   const [editorOverlayOpacity, setEditorOverlayOpacity] = useState(0.08);
 
@@ -698,7 +699,7 @@ const AddOfferScreen = () => {
 
     const thumbnailUri = editedBannerUri || customImageUri || selectedTemplateUri;
     const thumbnailPayload: CroppedImageFile | { uri: string; name: string; type: string } | null =
-      (isCustomImage ? pickedTemplateFile : null) ||
+      pickedTemplateFile ||
       (thumbnailUri
         ? {
             uri: thumbnailUri,
@@ -756,7 +757,7 @@ const AddOfferScreen = () => {
       productIds: linkedProductIds,
       extraThumbnails: [],
       categoryId: selectedCategoryId || shopDraft.categoryId || undefined,
-      isCustomImage: Boolean(isCustomImage || pickedTemplateFile || extraSlideFiles.length > 0),
+      isCustomImage: Boolean(isCustomImage || customImageUri || editedBannerUri),
       redeemTimeHours: Number(autoVisibleHours) || undefined,
       claimLimit: winnersNo,
     };
@@ -1072,16 +1073,25 @@ const AddOfferScreen = () => {
         setEditorOverlayOpacity(typeof edited.overlayOpacity === 'number' ? edited.overlayOpacity : editorOverlayOpacity);
         setEditorLayers(Array.isArray(edited.layers) ? edited.layers : []);
         setEditedBannerUri(edited.editedBannerUri || '');
+        if (edited.editedBannerUri || edited.customImageUri) {
+          customOfferImageRef.current = true;
+          setIsCustomImage(true);
+        }
       },
     });
   };
 
-  const applyPickedOfferImage = (cropped: CroppedImageFile, extraFiles: CroppedImageFile[] = []) => {
+  const applyPickedOfferImage = (
+    cropped: CroppedImageFile,
+    extraFiles: CroppedImageFile[] = [],
+    customImage = true,
+  ) => {
     setExtraSlideFiles(extraFiles);
     setPreviewSlideIndex(0);
     setPickedTemplateFile(cropped);
     setPickedTemplateUri(cropped.uri);
-    setIsCustomImage(true);
+    customOfferImageRef.current = customImage;
+    setIsCustomImage(customImage);
     setCustomImageUri('');
     setTemplateSource('upload');
     setSelectedTemplateId('');
@@ -1092,6 +1102,7 @@ const AddOfferScreen = () => {
 
   const useCatalogProductImage = () => {
     if (!catalogOfferImageUri) return;
+    customOfferImageRef.current = false;
     setIsCustomImage(false);
     setPickedTemplateFile(null);
     setPickedTemplateUri(catalogOfferImageUri);
@@ -1184,6 +1195,8 @@ const AddOfferScreen = () => {
     setCustomerOfferLabel('');
     setTitle('');
     setIsTitleManuallyEdited(false);
+    customOfferImageRef.current = false;
+    setIsCustomImage(false);
   }, [rewardType]);
 
   const loadTargetData = async () => {
@@ -1388,6 +1401,7 @@ const AddOfferScreen = () => {
 
   useEffect(() => {
     if (!isScratchOfferMode) return;
+    if (customOfferImageRef.current) return;
     setIsCustomImage(false);
     setPickedTemplateFile(null);
     setEditedBannerUri('');
@@ -1429,8 +1443,9 @@ const AddOfferScreen = () => {
         }
       }
       if (cancelled || !files.length) return;
+      if (customOfferImageRef.current) return;
       const [first, ...rest] = files;
-      applyPickedOfferImage(first, rest);
+      applyPickedOfferImage(first, rest, false);
     };
     prepare();
     return () => {

@@ -518,18 +518,22 @@ const OfferRewardSetupStep = ({
   };
 
   const renderMultiProductPicker = () => {
-    const selected = selectableProducts.filter((product) => state.extraProductIds.includes(product._id));
+    const selectedItems = [
+      ...selectableProducts.filter((product) => state.extraProductIds.includes(product._id)),
+      ...selectableServices.filter((service) => state.extraProductIds.includes(service._id)),
+    ];
+    const pickerTitle = merchantItemMode === 'service' ? 'Select services' : 'Select products';
     return (
       <View style={styles.sectionGap}>
         <SectionHeader
-          title="Select Products"
-          infoText="Choose one or more products for this entire-bill offer. Customers see these in the offer preview."
+          title={merchantItemMode === 'service' ? 'Select Services' : 'Select Products'}
+          infoText="Choose one or more catalog items for this entire-bill offer. Customers see these in the offer preview."
         />
-        {selected.map((product) => (
-          <View key={product._id} style={styles.selectedItemCard}>
-            {imageForItem(product) ? (
+        {selectedItems.map((item) => (
+          <View key={item._id} style={styles.selectedItemCard}>
+            {imageForItem(item) ? (
               <Image
-                source={{ uri: imageForItem(product) }}
+                source={{ uri: imageForItem(item) }}
                 style={styles.itemImage}
                 resizeMode="contain"
               />
@@ -539,13 +543,13 @@ const OfferRewardSetupStep = ({
               </View>
             )}
             <View style={{ flex: 1 }}>
-              <Text style={styles.itemTitle}>{product.name}</Text>
-              <Text style={styles.itemPrice}>{formatRupee(product.discounted_price ?? product.price ?? 0)}</Text>
+              <Text style={styles.itemTitle}>{item.name}</Text>
+              <Text style={styles.itemPrice}>{formatRupee(item.discounted_price ?? item.price ?? 0)}</Text>
             </View>
             <TouchableOpacity
               style={styles.changeBtn}
               onPress={() =>
-                onChange({ extraProductIds: state.extraProductIds.filter((id) => id !== product._id) })
+                onChange({ extraProductIds: state.extraProductIds.filter((id) => id !== item._id) })
               }
             >
               <Text style={styles.changeBtnText}>Remove</Text>
@@ -555,7 +559,7 @@ const OfferRewardSetupStep = ({
         <TouchableOpacity
           style={styles.addItemBtn}
           onPress={() =>
-            openCatalogPicker('', '', 'Select products', () => undefined, {
+            openCatalogPicker('', '', pickerTitle, () => undefined, {
               allowMultiple: true,
               selectedIds: state.extraProductIds,
               onSelectMany: (results) =>
@@ -564,7 +568,7 @@ const OfferRewardSetupStep = ({
           }
         >
           <MaterialCommunityIcons name="plus-circle-outline" size={18} color={theme.accent} />
-          <Text style={[styles.addItemBtnText, { color: theme.accent }]}>Select products</Text>
+          <Text style={[styles.addItemBtnText, { color: theme.accent }]}>{pickerTitle}</Text>
         </TouchableOpacity>
       </View>
     );
@@ -773,7 +777,7 @@ const OfferRewardSetupStep = ({
         ? renderSubtypeCards('Discount Type', 'Choose how you want to give the percentage discount.')
         : null}
       {category === 'percentage' && subOfferTypes.length === 0 ? renderPercentageExtras() : null}
-      {isEntireBillPercentage ? renderMultiProductPicker() : null}
+      {isEntireBillPercentage || category === 'flat_amount' ? renderMultiProductPicker() : null}
 
       {category === 'flat_discount' && subOfferTypes.length > 0
         ? renderSubtypeCards(

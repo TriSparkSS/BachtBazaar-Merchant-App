@@ -42,6 +42,8 @@ export type ComboOffer = {
 
 export type ComboOfferProductInput = {
   productId?: string;
+  serviceId?: string;
+  masterServiceId?: string;
   name: string;
   original_price: number;
   combo_price: number;
@@ -50,6 +52,7 @@ export type ComboOfferProductInput = {
   description?: string;
   imageFile?: { uri: string; name?: string; type?: string } | null;
   imageUri?: string;
+  catalogImageUrl?: string;
 };
 
 export type CreateComboOfferInput = {
@@ -65,6 +68,7 @@ export type CreateComboOfferInput = {
   termsAndConditions?: string;
   products: ComboOfferProductInput[];
   banner?: { uri: string; name?: string; type?: string } | null;
+  isCustomImage?: boolean;
 };
 
 export type ComboOfferListResponse = {
@@ -106,9 +110,16 @@ export const createComboOfferRequest = async (input: CreateComboOfferInput) => {
   }
 
   const productsPayload = input.products.map((product) => {
-    const remoteImage = [product.imageUri].find((value) => typeof value === 'string' && /^https?:\/\//i.test(value)) || '';
+    const remoteImage =
+      [product.catalogImageUrl, product.imageUri].find(
+        (value) => typeof value === 'string' && /^https?:\/\//i.test(value),
+      ) || '';
+    const catalogId = product.productId || product.serviceId || undefined;
     return {
-      productId: product.productId || undefined,
+      productId: catalogId,
+      ...(product.serviceId
+        ? { serviceId: product.serviceId, service_id: product.serviceId }
+        : {}),
       name: product.name,
       original_price: product.original_price,
       combo_price: product.combo_price,
@@ -119,6 +130,12 @@ export const createComboOfferRequest = async (input: CreateComboOfferInput) => {
     };
   });
   formData.append('products', JSON.stringify(productsPayload));
+
+  const isCustomImage =
+    typeof input.isCustomImage === 'boolean'
+      ? input.isCustomImage
+      : Boolean(input.banner?.uri) || input.products.some((product) => Boolean(product.imageFile?.uri));
+  formData.append('isCustomImage', String(isCustomImage));
 
   await appendLocalImage(formData, 'banner', input.banner);
 

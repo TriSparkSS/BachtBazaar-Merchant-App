@@ -68,7 +68,7 @@ export default function DocumentVerificationOverlay({
 
   const subtitle =
     status === 'verifying'
-      ? 'Please keep this screen open while we check the official registry.'
+      ? ''
       : status === 'success'
         ? verified
           ? 'The official registry confirmed this document. Admin review still applies for the blue tick.'
@@ -98,7 +98,7 @@ export default function DocumentVerificationOverlay({
           <Text style={styles.kicker}>Document verification</Text>
           <VerificationAnimation document={document} status={status} />
           <Text style={styles.title}>{title}</Text>
-          <Text style={styles.subtitle}>{subtitle}</Text>
+          {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
 
           {status === 'success' && details.length ? (
             <View style={styles.detailsCard}>

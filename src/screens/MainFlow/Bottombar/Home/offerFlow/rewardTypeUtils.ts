@@ -30,7 +30,15 @@ export const getRewardCategory = (type: MerchantOfferType | null | undefined): R
   if (isComboOfferType(type) || token.includes('combo_offer') || token.includes('combo offer')) return 'combo';
   if (token.includes('buy 1') || token.includes('bogo') || token.includes('buy one get')) return 'bogo';
   if (token.includes('free item') || (token.includes('free') && token.includes('item'))) return 'free_item';
-  if (token.includes('custom reward') || (token.includes('custom') && token.includes('reward'))) return 'custom';
+  if (
+    token.includes('custom reward') ||
+    token.includes('cutom reward') ||
+    token.includes('cutom_reward') ||
+    (token.includes('custom') && token.includes('reward')) ||
+    (token.includes('cutom') && token.includes('reward'))
+  ) {
+    return 'custom';
+  }
   if (token.includes('percentage') || token.includes('percent')) return 'percentage';
   if (token.includes('flat amount') || (token.includes('flat') && token.includes('amount'))) return 'flat_amount';
   if (token.includes('flat discount') || token === 'flat' || (token.includes('flat') && !token.includes('amount')))

@@ -2,8 +2,8 @@ import { Linking } from 'react-native';
 
 export const MERCHANT_SUPPORT = {
   email: 'support@bachatbazaar.tech',
-  phone: '+919876543210',
-  whatsapp: '919876543210',
+  phone: '+9198897 71193',
+  whatsapp: '9198897 71193',
 };
 
 const openFirstAvailable = async (urls: string[], failureMessage: string) => {

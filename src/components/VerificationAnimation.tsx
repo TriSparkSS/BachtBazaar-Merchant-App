@@ -13,6 +13,8 @@ const SCANS = {
   gst: require('../assets/lottie/verification/gst_verification.json'),
   trade_license: require('../assets/lottie/verification/trade_license_verification.json'),
   udyam: require('../assets/lottie/verification/udyam_verification.json'),
+  fssai: require('../assets/lottie/verification/fssai_verification.json'),
+  shop_registration: require('../assets/lottie/verification/shop_registration_verification.json'),
 };
 
 const SUCCESS = require('../assets/lottie/verification/verification_success.json');

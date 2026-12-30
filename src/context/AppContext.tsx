@@ -64,6 +64,8 @@ type PersonalDocumentDraft = {
   dob?: string;
   uploaded?: boolean;
   kycStatus?: string;
+  submittedInWizard?: boolean;
+  registryVerified?: boolean;
 };
 
 type BusinessDocumentDraft = {
