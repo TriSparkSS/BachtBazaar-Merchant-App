@@ -36,6 +36,7 @@ import { canToggleOfferPause, isOfferPaused } from './bannerFlow/bannerFlowUtils
 import { encodeOfferQrDisplayValue } from '../../../../helpers/offerQrCode';
 import { resolveJournalShopId } from '../../../../helpers/customerJournalUtils';
 import { useAppContext } from '../../../../context/AppContext';
+import { useCatalogWording } from '../../../../helpers/useCatalogWording';
 import { formatMetricCount } from '../../../../helpers/analytics';
 import { saveImageToGallery } from '../../../../helpers/saveImageToGallery';
 import { appAlert } from '../../../../services/dialogService';
@@ -134,7 +135,7 @@ const resolveOfferProducts = (offer: MerchantOffer): OfferProductDetail[] => {
     if (!name && !thumbnail) return [];
     return [{
       id: String(record._id || index),
-      name: name || 'Product',
+      name: name || 'Item',
       price: readAmount(record.price),
       discountedPrice: readAmount(record.discounted_price),
       unitSize: record.unit_size ? String(record.unit_size) : '',
@@ -162,6 +163,7 @@ const BannerDetailScreen = () => {
   );
   const banner = route?.params?.banner as MerchantOffer | undefined;
   const { authToken, merchant, merchantProfileSnapshot } = useAppContext();
+  const { w } = useCatalogWording();
   const qrPreviewRef = useRef<ViewShot>(null);
   const [analytics, setAnalytics] = useState<OfferAnalyticsResponse | null>(null);
   const [isAnalyticsLoading, setIsAnalyticsLoading] = useState(false);
@@ -405,7 +407,7 @@ const BannerDetailScreen = () => {
 
         {!isCombo && offerProducts.length ? (
           <View style={styles.mainCard}>
-            <Text style={styles.offerTitle}>Products</Text>
+            <Text style={styles.offerTitle}>{w('Products')}</Text>
             {offerProducts.map((product) => {
               const salePrice = product.discountedPrice;
               const hasSale = salePrice != null && product.price != null && salePrice > 0 && salePrice < product.price;

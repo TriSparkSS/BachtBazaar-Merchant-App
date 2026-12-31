@@ -457,6 +457,7 @@ const AddServiceScreen = () => {
     }
     if (!name.trim() || !description.trim() || !resolvedCategoryId || !resolvedSubcategoryId) {
       const message = buildCategoryValidationMessage({
+        itemLabel: 'service',
         name,
         description,
         categoryId: resolvedCategoryId,

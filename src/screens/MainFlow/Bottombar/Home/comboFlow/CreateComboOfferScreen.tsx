@@ -21,6 +21,7 @@ import ScreenSafeArea from '../../../../../components/ScreenSafeArea';
 import { TermsBulletField, TermsBulletList } from '../../../../../components/TermsBulletField';
 import { ScreenBackButton } from '../../../../../components/ScreenHeader';
 import { useAppContext } from '../../../../../context/AppContext';
+import { useCatalogWording } from '../../../../../helpers/useCatalogWording';
 import { appAlert } from '../../../../../services/dialogService';
 import { pickOfferSquareImageOrNull, squareOfferImageFromUri } from '../../../../../helpers/pickOfferSquareImage';
 import { openOfferCamera } from '../../../../../helpers/offerCameraSession';
@@ -31,7 +32,6 @@ import { openFreshScratchOffer, resetToDashboard } from '../../../../../navigati
 import { toAbsoluteMediaUrl } from '../../../../../helpers/mediaUrl';
 import { formatDateLabel, getMonthGrid, normalizeDate, toApiDate } from '../bannerFlow/bannerFlowUtils';
 import type { CatalogPickerResult } from '../offerFlow/OfferCatalogPickerScreen';
-import { resolveCatalogKind } from '../offerFlow/merchantItemMode';
 
 type ComboLine = ComboOfferProductInput & {
   localKey: string;
@@ -121,7 +121,7 @@ const CreateComboOfferScreen = () => {
   const dragResponders = useRef(new Map<string, ReturnType<typeof PanResponder.create>>());
   const [calendarMonth, setCalendarMonth] = useState(new Date(today.getFullYear(), today.getMonth(), 1));
 
-  const catalogKind = resolveCatalogKind(shopDraft);
+  const { catalogKind, isService, w } = useCatalogWording();
   const catalogPickerTitle = catalogKind === 'service' ? 'Select Service' : 'Select Product';
 
   const shopId = String(
@@ -195,7 +195,7 @@ const CreateComboOfferScreen = () => {
       productId: result.id,
       serviceId: result.kind === 'service' ? result.id : undefined,
       masterServiceId: result.kind === 'service' ? result.masterServiceId : undefined,
-      name: result.name || 'Product',
+      name: result.name || w('Product'),
       original_price: selling,
       combo_price: offer,
       quantity: 1,
@@ -385,7 +385,7 @@ const CreateComboOfferScreen = () => {
     }
     if (step === 2) {
       if (items.length < 2) {
-        appAlert('Add combo items', 'Select at least two products for a combo.');
+        appAlert('Add combo items', w('Select at least two products for a combo.'));
         return;
       }
       setStep(3);
@@ -550,7 +550,9 @@ const CreateComboOfferScreen = () => {
               <View style={styles.hintBox}>
                 <MaterialCommunityIcons name="lightbulb-on-outline" size={18} color="#2563EB" />
                 <Text style={styles.hintText}>
-                  Add at least 2 items in the next step. You can also add extra or expired products later for extra sale.
+                  {isService
+                    ? 'Add at least 2 services in the next step. You can also add extra services later for extra sale.'
+                    : 'Add at least 2 items in the next step. You can also add extra or expired products later for extra sale.'}
                 </Text>
               </View>
             </>
@@ -565,7 +567,7 @@ const CreateComboOfferScreen = () => {
                   onPress={openSelectProduct}
                   activeOpacity={0.9}
                 >
-                  <MaterialCommunityIcons name="package-variant-closed" size={18} color={itemSource === 'products' ? '#fff' : '#2563EB'} />
+                  <MaterialCommunityIcons name={isService ? 'briefcase-outline' : 'package-variant-closed'} size={18} color={itemSource === 'products' ? '#fff' : '#2563EB'} />
                   <Text style={[styles.sourceBtnText, itemSource === 'products' && styles.sourceBtnTextOn]}>{catalogPickerTitle}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
@@ -586,14 +588,14 @@ const CreateComboOfferScreen = () => {
                   <Text style={styles.sectionTitle}>New combo item</Text>
                
 
-                  <Text style={itemStyles.label}>Product Image</Text>
+                  <Text style={itemStyles.label}>{w('Product Image')}</Text>
                   <View style={itemStyles.imageCard}>
                     {itemImage?.uri ? (
                       <Image source={{ uri: itemImage.uri }} style={itemStyles.hero} />
                     ) : (
                       <View style={itemStyles.heroEmpty}>
                         <MaterialCommunityIcons name="camera-plus-outline" size={32} color="#94A3B8" />
-                        <Text style={itemStyles.heroHint}>Add a clear product photo</Text>
+                        <Text style={itemStyles.heroHint}>{w('Add a clear product photo')}</Text>
                       </View>
                     )}
                     <View style={itemStyles.imageActions}>
@@ -608,12 +610,12 @@ const CreateComboOfferScreen = () => {
                     </View>
                   </View>
 
-                  <Text style={itemStyles.label}>Product Name *</Text>
+                  <Text style={itemStyles.label}>{w('Product Name *')}</Text>
                   <TextInput
                     style={itemStyles.field}
                     value={itemName}
                     onChangeText={setItemName}
-                    placeholder="Veg Burger"
+                    placeholder={isService ? 'Haircut' : 'Veg Burger'}
                     placeholderTextColor="#94A3B8"
                   />
 
@@ -678,7 +680,7 @@ const CreateComboOfferScreen = () => {
                     style={[itemStyles.field, itemStyles.area]}
                     value={itemDesc}
                     onChangeText={setItemDesc}
-                    placeholder="Fresh and tasty burger with fresh veggies and cheese"
+                    placeholder={isService ? 'Haircut with wash and styling' : 'Fresh and tasty burger with fresh veggies and cheese'}
                     placeholderTextColor="#94A3B8"
                     multiline
                     textAlignVertical="top"
@@ -698,7 +700,7 @@ const CreateComboOfferScreen = () => {
               {items.length === 0 ? (
                 <View style={styles.emptyItems}>
                   <MaterialCommunityIcons name="basket-plus-outline" size={28} color="#93C5FD" />
-                  <Text style={styles.emptyItemsText}>No items yet. Select a product or add a new item.</Text>
+                  <Text style={styles.emptyItemsText}>{w('No items yet. Select a product or add a new item.')}</Text>
                 </View>
               ) : null}
               {items.map((item) => {
@@ -780,7 +782,7 @@ const CreateComboOfferScreen = () => {
                         <Text style={styles.savePillText}>Customer saves ₹{itemSave}</Text>
                       </View>
                     ) : (
-                      <Text style={styles.editHint}>You can change the combo price. Original price stays from the product.</Text>
+                      <Text style={styles.editHint}>{w('You can change the combo price. Original price stays from the product.')}</Text>
                     )}
                   </View>
                 );

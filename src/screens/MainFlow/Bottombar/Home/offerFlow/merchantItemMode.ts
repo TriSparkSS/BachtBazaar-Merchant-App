@@ -15,6 +15,15 @@ export const normalizeItemMode = (raw?: string): MerchantItemMode => {
   return 'unknown';
 };
 
+/** Swaps "product(s)" for "service(s)" in UI copy when the shop sells services. Display text only. */
+export const toCatalogWording = (text: string, mode: MerchantItemMode): string =>
+  mode === 'service'
+    ? text
+        .replace(/PRODUCT/g, 'SERVICE')
+        .replace(/Product/g, 'Service')
+        .replace(/product/g, 'service')
+    : text;
+
 export const resolveMerchantItemModeFromDraft = (shopDraft: ShopDraftLike): MerchantItemMode => {
   const fromCategory = normalizeItemMode(shopDraft.categoryType);
   if (fromCategory !== 'unknown') return fromCategory;

@@ -38,7 +38,7 @@ import {
   RewardCategory,
   subtypeToken,
 } from './rewardTypeUtils';
-import { getItemThumbnailUri, MerchantItemMode } from './merchantItemMode';
+import { getItemThumbnailUri, MerchantItemMode, toCatalogWording } from './merchantItemMode';
 import SelectDropdown from './SelectDropdown';
 import type { OfferFieldErrors } from './offerFlowValidation';
 
@@ -330,7 +330,7 @@ const OfferRewardSetupStep = ({
                     )}
                     <View style={{ flex: 1 }}>
                       <View style={styles.titleRow}>
-                        <Text style={styles.subtypeTitle}>{subtype.label || subtype.value}</Text>
+                        <Text style={styles.subtypeTitle}>{w(subtype.label || subtype.value || '')}</Text>
                         {index === 0 ? (
                           <View style={[styles.recommendedBadge, { backgroundColor: theme.soft, borderColor: theme.border }]}>
                             <Text style={[styles.recommendedText, { color: theme.accent }]}>Recommended</Text>
@@ -339,7 +339,7 @@ const OfferRewardSetupStep = ({
                       </View>
                       {!expandable || !expanded ? (
                         <Text style={styles.subtypeDesc} numberOfLines={expandable ? 1 : undefined}>
-                          {expandDetails.summary}
+                          {w(expandDetails.summary)}
                         </Text>
                       ) : null}
                     </View>
@@ -367,7 +367,7 @@ const OfferRewardSetupStep = ({
                     {expandDetails.details.map((line) => (
                       <View key={`${subtype._id}-${line}`} style={styles.subtypeDetailRow}>
                         <MaterialCommunityIcons name="circle-small" size={18} color={theme.accent} />
-                        <Text style={styles.subtypeDetailText}>{line}</Text>
+                        <Text style={styles.subtypeDetailText}>{w(line)}</Text>
                       </View>
                     ))}
                   </View>
@@ -408,6 +408,7 @@ const OfferRewardSetupStep = ({
     </>
   );
 
+  const w = (text: string) => toCatalogWording(text, merchantItemMode);
   const catalogTypeForMode = merchantItemMode === 'service' ? 'service' : 'product';
   const subtypeText = subtypeToken(selectedSubOfferType);
   const isEntireBillPercentage =
@@ -622,7 +623,7 @@ const OfferRewardSetupStep = ({
             </View>
             <View style={{ flex: 1 }}>
               <SelectDropdown
-                label="Free Product Qty"
+                label={w('Free Product Qty')}
                 value={state.bogoFreeQty}
                 options={qtyOptions}
                 onSelect={(v) => onChange({ bogoFreeQty: v })}
@@ -760,8 +761,8 @@ const OfferRewardSetupStep = ({
           </View>
         )}
         <View style={{ flex: 1 }}>
-          <Text style={styles.summaryTitle}>{selectedRewardType?.label || 'Offer Type'}</Text>
-          <Text style={styles.summaryDesc}>{selectedRewardType?.description || 'Configure reward details'}</Text>
+          <Text style={styles.summaryTitle}>{w(selectedRewardType?.label || 'Offer Type')}</Text>
+          <Text style={styles.summaryDesc}>{w(selectedRewardType?.description || 'Configure reward details')}</Text>
         </View>
         <View style={[styles.exampleBox, { borderColor: theme.border }]}>
           <Text style={[styles.exampleLabel, { color: theme.accent }]}>Example</Text>
@@ -770,7 +771,7 @@ const OfferRewardSetupStep = ({
       </View>
 
       {isLoadingTargetData ? (
-        <LoadingBlock label="Loading products & services..." />
+        <LoadingBlock label={w('Loading products...')} />
       ) : null}
 
       {category === 'percentage' && subOfferTypes.length > 0
@@ -855,17 +856,17 @@ const OfferRewardSetupStep = ({
           <View style={styles.row2Cards}>
             <ChoiceCard
               selected={bogoMode === 'same'}
-              title="Same Product"
-              desc="Buy a product and get the same product free."
-              example="Buy 1 T-Shirt, Get 1 Free"
+              title={w('Same Product')}
+              desc={w('Buy a product and get the same product free.')}
+              example={merchantItemMode === 'service' ? 'Buy 1 Haircut, Get 1 Free' : 'Buy 1 T-Shirt, Get 1 Free'}
               accent={theme.accent}
               onPress={() => onChange({ bogoMode: 'same' })}
             />
             <ChoiceCard
               selected={bogoMode === 'different'}
-              title="Different Product"
-              desc="Buy one product and get another free."
-              example="Buy T-Shirt, Get Cap Free"
+              title={w('Different Product')}
+              desc={w('Buy one product and get another free.')}
+              example={merchantItemMode === 'service' ? 'Buy Haircut, Get Head Massage Free' : 'Buy T-Shirt, Get Cap Free'}
               accent={theme.accent}
               onPress={() => onChange({ bogoMode: 'different' })}
             />

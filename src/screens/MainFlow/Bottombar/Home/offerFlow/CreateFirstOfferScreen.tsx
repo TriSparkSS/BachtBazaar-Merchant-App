@@ -25,6 +25,7 @@ import { openOfferCamera } from '../../../../../helpers/offerCameraSession';
 import { resolveStoreCoordinates } from '../../../../../helpers/deviceLocation';
 import { toAbsoluteMediaUrl } from '../../../../../helpers/mediaUrl';
 import { useAppContext } from '../../../../../context/AppContext';
+import { useCatalogWording } from '../../../../../helpers/useCatalogWording';
 import { appAlert } from '../../../../../services/dialogService';
 import { createMerchantOfferRequest, MerchantOfferType } from '../../../../../services/merchantApi';
 import { TermsBulletField, TermsBulletList } from '../../../../../components/TermsBulletField';
@@ -49,6 +50,7 @@ const CreateFirstOfferScreen = () => {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const { authToken, shopDraft } = useAppContext();
+  const { w } = useCatalogWording();
   const offerType = route.params?.offerType as MerchantOfferType | undefined;
 
   const [step, setStep] = useState<1 | 2>(1);
@@ -149,7 +151,7 @@ const CreateFirstOfferScreen = () => {
   };
 
   const choosePhoto = () => {
-    appAlert('Take product photo', 'Camera and gallery photos are cropped to 1:1 and reviewed before the offer goes live.', [
+    appAlert(w('Take product photo'), 'Camera and gallery photos are cropped to 1:1 and reviewed before the offer goes live.', [
       { text: 'Camera', onPress: () => pickPhoto('camera') },
       { text: 'Gallery', onPress: () => pickPhoto('gallery') },
       { text: 'Cancel', style: 'cancel' },
@@ -381,7 +383,7 @@ const CreateFirstOfferScreen = () => {
               <Text style={styles.label}>Description (Optional)</Text>
               <TextInput
                 style={[styles.input, styles.area]}
-                placeholder="e.g., Short details about terms or product features"
+                placeholder={w('e.g., Short details about terms or product features')}
                 placeholderTextColor="#94A3B8"
                 value={description}
                 onChangeText={setDescription}

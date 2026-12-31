@@ -16,6 +16,7 @@ import ScreenSafeArea from '../../../../components/ScreenSafeArea';
 import ScreenHeader from '../../../../components/ScreenHeader';
 import { colors } from '../../../../helpers/styles';
 import { useAppContext } from '../../../../context/AppContext';
+import { useCatalogWording } from '../../../../helpers/useCatalogWording';
 import { appAlert } from '../../../../services/dialogService';
 import { createUserMilestoneRequest, MilestoneEligibleUser } from '../../../../services/milestoneApi';
 import { MILESTONE_ACTION_OPTIONS } from '../../../../helpers/milestoneUtils';
@@ -30,6 +31,7 @@ const CreateUserMilestoneScreen = () => {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const { authToken } = useAppContext();
+  const { catalogKind, isService, w } = useCatalogWording();
   const user = (route.params as RouteParams)?.user;
 
   const [title, setTitle] = useState('');
@@ -148,16 +150,16 @@ const CreateUserMilestoneScreen = () => {
           <Text style={styles.hintText}>{selectedAction.hint}</Text>
 
           <View style={styles.card}>
-            <Text style={styles.fieldLabel}>ADD PRODUCT</Text>
+            <Text style={styles.fieldLabel}>{w('ADD PRODUCT')}</Text>
             <Text style={styles.productHint}>
-              Create this goal for one of your added products. Progress is counted for that product.
+              {w('Create this goal for one of your added products. Progress is counted for that product.')}
             </Text>
             {productId ? (
               <View style={styles.productRow}>
                 <View style={styles.productIcon}>
-                  <MaterialCommunityIcons name="package-variant" size={18} color="#2563EB" />
+                  <MaterialCommunityIcons name={isService ? 'briefcase-outline' : 'package-variant'} size={18} color="#2563EB" />
                 </View>
-                <Text style={styles.productName} numberOfLines={1}>{productName || 'Selected product'}</Text>
+                <Text style={styles.productName} numberOfLines={1}>{productName || w('Selected product')}</Text>
                 <TouchableOpacity
                   onPress={() => {
                     setProductId('');
@@ -174,20 +176,20 @@ const CreateUserMilestoneScreen = () => {
               activeOpacity={0.85}
               onPress={() =>
                 navigation.navigate('OfferCatalogPickerScreen', {
-                  catalogType: 'product',
-                  title: 'Select product',
+                  catalogType: catalogKind,
+                  title: w('Select product'),
                   selectedId: productId,
                   onSelect: (result: CatalogPickerResult) => {
                     const id = String(result?.id || '').trim();
-                    if (!id || result.kind === 'service') return;
+                    if (!id || result.kind !== catalogKind) return;
                     setProductId(id);
-                    setProductName(result.name || 'Product');
+                    setProductName(result.name || w('Product'));
                   },
                 })
               }
             >
               <MaterialCommunityIcons name="plus" size={18} color={colors.primary} />
-              <Text style={styles.addProductText}>{productId ? 'Change product' : 'Add product'}</Text>
+              <Text style={styles.addProductText}>{productId ? w('Change product') : w('Add product')}</Text>
             </TouchableOpacity>
           </View>
 
@@ -240,7 +242,7 @@ const CreateUserMilestoneScreen = () => {
             <Text style={styles.previewReward}>
               Reward: {rewardDescription.trim() || 'Describe the reward'}
             </Text>
-            {productName ? <Text style={styles.previewReward}>Product: {productName}</Text> : null}
+            {productName ? <Text style={styles.previewReward}>{w('Product')}: {productName}</Text> : null}
           </View>
         </ScrollView>
 

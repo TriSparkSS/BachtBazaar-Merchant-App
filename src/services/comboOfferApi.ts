@@ -109,11 +109,9 @@ export const createComboOfferRequest = async (input: CreateComboOfferInput) => {
     formData.append('terms_and_conditions', withTermBullets(input.termsAndConditions));
   }
 
+  // Existing products are identified by productId only; the backend uses their saved image.
+  // Camera/gallery images are uploaded separately below as `banner` / `product_N` files.
   const productsPayload = input.products.map((product) => {
-    const remoteImage =
-      [product.catalogImageUrl, product.imageUri].find(
-        (value) => typeof value === 'string' && /^https?:\/\//i.test(value),
-      ) || '';
     const catalogId = product.productId || product.serviceId || undefined;
     return {
       productId: catalogId,
@@ -126,7 +124,6 @@ export const createComboOfferRequest = async (input: CreateComboOfferInput) => {
       quantity: product.quantity,
       weight_size: product.weight_size || '',
       description: product.description || '',
-      ...(remoteImage ? { image: remoteImage } : {}),
     };
   });
   formData.append('products', JSON.stringify(productsPayload));

@@ -25,6 +25,8 @@ export type StepValidationContext = {
   catalogOfferImageUri?: string;
   isCustomImage?: boolean;
   enforceScratchOfferDateRules?: boolean;
+  /** Calendar offers say "Number of Winners"; every other offer says "Stock". */
+  isCalendarOffer?: boolean;
 };
 
 const hasCatalogSelection = (
@@ -104,6 +106,7 @@ export const validateOfferStep = (ctx: StepValidationContext): OfferFieldErrors 
     catalogOfferImageUri,
     isCustomImage,
     enforceScratchOfferDateRules,
+    isCalendarOffer = false,
   } = ctx;
 
   if (step === 1) {
@@ -179,7 +182,7 @@ export const validateOfferStep = (ctx: StepValidationContext): OfferFieldErrors 
       rewardSetup.flatDiscountScope === 'product' &&
       !hasCatalogSelection(merchantItemMode, rewardSetup.selectedProductId, rewardSetup.selectedServiceId)
     ) {
-      errors.flatDiscountProduct = 'Select a product for this discount';
+      errors.flatDiscountProduct = merchantItemMode === 'service' ? 'Select a service for this discount' : 'Select a product for this discount';
     }
 
     const maximumDiscountCapError = getMaximumDiscountCapError({
@@ -209,9 +212,9 @@ export const validateOfferStep = (ctx: StepValidationContext): OfferFieldErrors 
       errors.endDate = 'Offer validity cannot exceed 7 days from start date';
     }
     const winnersNo = Number(winnerLimit);
-    if (!winnerLimit.trim()) errors.winnerLimit = 'Number of winners is required';
+    if (!winnerLimit.trim()) errors.winnerLimit = isCalendarOffer ? 'Number of winners is required' : 'Stock is required';
     else if (!Number.isFinite(winnersNo) || winnersNo <= 0) {
-      errors.winnerLimit = 'Enter a valid number of winners';
+      errors.winnerLimit = isCalendarOffer ? 'Enter a valid number of winners' : 'Enter a valid stock';
     }
     const thumbnailUri =
       editedBannerUri ||
@@ -220,7 +223,7 @@ export const validateOfferStep = (ctx: StepValidationContext): OfferFieldErrors 
       (isCustomImage ? '' : catalogOfferImageUri);
     if (!thumbnailUri) {
       errors.bannerImage = catalogOfferImageUri
-        ? 'Select a product image or add a camera/gallery photo'
+        ? `Select a ${merchantItemMode === 'service' ? 'service' : 'product'} image or add a camera/gallery photo`
         : 'Add a camera or gallery photo';
     }
     return errors;
@@ -229,7 +232,7 @@ export const validateOfferStep = (ctx: StepValidationContext): OfferFieldErrors 
   return errors;
 };
 
-export const getMissingFieldLabels = (errors: OfferFieldErrors): string[] => {
+export const getMissingFieldLabels = (errors: OfferFieldErrors, isCalendarOffer = false): string[] => {
   const labels: Record<string, string> = {
     rewardType: 'Discount Type',
     subOfferType: 'Offer Subtype',
@@ -240,21 +243,21 @@ export const getMissingFieldLabels = (errors: OfferFieldErrors): string[] => {
     freeItem: 'Free Item',
     rewardItem: 'Reward Item',
     minimumPurchase: 'Minimum Purchase',
-    flatDiscountProduct: 'Selected Product',
+    flatDiscountProduct: 'Selected Item',
     maximumDiscountCap: 'Maximum Discount Cap',
     title: 'Offer Title',
     description: 'Description',
     startDate: 'Start Date',
     endDate: 'End Date',
-    winnerLimit: 'Number of Winners',
+    winnerLimit: isCalendarOffer ? 'Number of Winners' : 'Stock',
     bannerImage: 'Offer Image',
   };
 
   return Object.keys(errors).map((key) => labels[key] || key);
 };
 
-export const buildValidationMessage = (errors: OfferFieldErrors) => {
-  const missing = getMissingFieldLabels(errors);
+export const buildValidationMessage = (errors: OfferFieldErrors, isCalendarOffer = false) => {
+  const missing = getMissingFieldLabels(errors, isCalendarOffer);
   if (!missing.length) return '';
   return `You have missed these fields:\n${missing.map((name) => `• ${name}`).join('\n')}`;
 };

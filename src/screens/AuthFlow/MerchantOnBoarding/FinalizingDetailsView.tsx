@@ -28,6 +28,7 @@ import ScreenHeader from '../../../components/ScreenHeader';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { pick, types, isErrorWithCode, errorCodes } from '@react-native-documents/picker';
 import { useAppContext } from '../../../context/AppContext';
+import { useCatalogWording } from '../../../helpers/useCatalogWording';
 import { asLocalUploadImageFile } from '../../../services/apiClient';
 import { fetchShopHoursRequest, ShopOpeningHours, updateMerchantShopRequest, updateShopHoursRequest } from '../../../services/merchantApi';
 import { appAlert } from '../../../services/dialogService';
@@ -138,6 +139,7 @@ const FinalizingDetailsView = () => {
         merchantProfileSnapshot,
         refreshMerchantProfile,
     } = useAppContext();
+    const { isService } = useCatalogWording();
     const resolvedShopDraft = mergeShopDraftWithProfile(
         shopDraft,
         merchantProfileSnapshot?.shop || merchantProfileSnapshot?.merchantShop || route.params?.shopSnapshot,
@@ -857,7 +859,7 @@ const FinalizingDetailsView = () => {
                         <View style={[styles.descInputBox, fieldErrors.description && styles.descInputBoxError]}>
                             <TextInput 
                                 style={styles.descInput} 
-                                placeholder="Tell your customers about your shop, the products you sell, and your brand story..."
+                                placeholder={`Tell your customers about your shop, the ${isService ? 'services you offer' : 'products you sell'}, and your brand story...`}
                                 multiline
                                 value={description}
                                 onChangeText={(value) => {

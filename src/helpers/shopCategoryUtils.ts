@@ -211,20 +211,22 @@ export const buildCategoryValidationMessage = ({
   description,
   categoryId,
   subcategoryId,
+  itemLabel = 'product',
 }: {
+  itemLabel?: 'product' | 'service';
   name: string;
   description: string;
   categoryId: string;
   subcategoryId: string;
 }) => {
   if (!name.trim() && !description.trim()) {
-    return 'Please fill product name and description.';
+    return `Please fill ${itemLabel} name and description.`;
   }
   if (!name.trim()) {
-    return 'Please fill product name.';
+    return `Please fill ${itemLabel} name.`;
   }
   if (!description.trim()) {
-    return 'Please fill product description.';
+    return `Please fill ${itemLabel} description.`;
   }
   if (!categoryId) {
     return 'Category could not be resolved from your shop profile. Please update your shop category.';

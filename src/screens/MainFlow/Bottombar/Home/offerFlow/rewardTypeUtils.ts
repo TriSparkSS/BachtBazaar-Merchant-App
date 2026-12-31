@@ -1,5 +1,6 @@
 import { MerchantOfferType, MerchantSubOfferType } from '../../../../../services/merchantApi';
 import { formatRupee } from '../../../../../helpers/currency';
+import { MerchantItemMode, toCatalogWording } from './merchantItemMode';
 
 export { formatRupee };
 
@@ -149,6 +150,7 @@ export const generateAutoOfferTitle = (params: {
   paidItemName?: string;
   freeItemName?: string;
   freeItemConditionMode?: 'with_purchase' | 'no_min_purchase';
+  merchantItemMode?: MerchantItemMode;
 }): string => {
   const {
     category,
@@ -162,6 +164,7 @@ export const generateAutoOfferTitle = (params: {
     paidItemName = '',
     freeItemName = '',
     freeItemConditionMode = 'with_purchase',
+    merchantItemMode = 'unknown',
   } = params;
 
   const minNum = Number(minimumPurchase) || 0;
@@ -169,7 +172,8 @@ export const generateAutoOfferTitle = (params: {
   const amount = discountPercent.trim();
   const amountValue = Number(amount);
   const amountLabel = amount && Number.isFinite(amountValue) && amountValue > 0 ? formatRupee(amount) : '';
-  const subtypeLabel = selectedSubOfferType?.label?.trim();
+  const itemWord = merchantItemMode === 'service' ? 'Service' : 'Product';
+  const subtypeLabel = toCatalogWording(selectedSubOfferType?.label?.trim() || '', merchantItemMode);
   const subtypeTokenValue = subtypeToken(selectedSubOfferType);
 
   const hideMinPurchaseFreeItem =
@@ -225,13 +229,13 @@ export const generateAutoOfferTitle = (params: {
         ? 'product'
         : 'cart';
     if (!amountLabel) {
-      if (scope === 'product') return subtypeLabel || 'Product Discount';
+      if (scope === 'product') return subtypeLabel || `${itemWord} Discount`;
       return subtypeLabel || 'Cart Discount';
     }
     if (scope === 'product') {
       const product = paidItemName.trim();
       if (product) return `${amountLabel} OFF on ${product}`;
-      return subtypeLabel ? `${amountLabel} OFF on Product · ${subtypeLabel}` : `${amountLabel} OFF on Product`;
+      return subtypeLabel ? `${amountLabel} OFF on ${itemWord} · ${subtypeLabel}` : `${amountLabel} OFF on ${itemWord}`;
     }
     if (subtypeTokenValue.includes('entire') || subtypeTokenValue.includes('bill') || subtypeTokenValue.includes('cart')) {
       return subtypeLabel

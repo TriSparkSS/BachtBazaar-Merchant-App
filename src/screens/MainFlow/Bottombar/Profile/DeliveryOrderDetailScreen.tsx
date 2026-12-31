@@ -19,6 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ScreenSafeArea from '../../../../components/ScreenSafeArea';
 import ScreenHeader from '../../../../components/ScreenHeader';
 import { useAppContext } from '../../../../context/AppContext';
+import { useCatalogWording } from '../../../../helpers/useCatalogWording';
 import type { CatalogPickerResult } from '../Home/offerFlow/OfferCatalogPickerScreen';
 import { formatRupee } from '../../../../helpers/currency';
 import { formatDisplayText } from '../../../../helpers/addressUtils';
@@ -121,6 +122,7 @@ const DeliveryOrderDetailScreen = () => {
   const route = useRoute<any>();
   const insets = useSafeAreaInsets();
   const { authToken } = useAppContext();
+  const { catalogKind, w } = useCatalogWording();
   const initialOrder = (route.params as RouteParams)?.order;
 
   const [order, setOrder] = useState<DeliveryOrder>(initialOrder);
@@ -162,13 +164,13 @@ const DeliveryOrderDetailScreen = () => {
 
   const openGiftCatalogPicker = () => {
     navigation.navigate('OfferCatalogPickerScreen', {
-      catalogType: 'product',
+      catalogType: catalogKind,
       selectedId: giftItem?.id || '',
-      title: 'Select Gift Product',
+      title: w('Select Gift Product'),
       onSelect: (result: CatalogPickerResult) => {
         const productId = String(result?.id || '').trim();
-        if (!productId || result.kind === 'service') return;
-        const gift = { ...result, kind: 'product' as const, id: productId };
+        if (!productId || result.kind !== catalogKind) return;
+        const gift = { ...result, id: productId };
         setGiftItem(gift);
         navigation.setParams({ giftProduct: gift });
       },
@@ -183,7 +185,7 @@ const DeliveryOrderDetailScreen = () => {
     }
     const giftProductId = String(giftItem?.id || '').trim();
     if (giftItem && !giftProductId) {
-      appAlert('Gift product', 'Please select the gift product again.');
+      appAlert(w('Gift product'), w('Please select the gift product again.'));
       return;
     }
     try {
@@ -429,11 +431,11 @@ const DeliveryOrderDetailScreen = () => {
 
         <View style={styles.giftSection}>
           <Text style={styles.giftSectionTitle}>
-            Gift product
+            {w('Gift product')}
             <Text style={styles.giftOptionalLabel}>  Optional</Text>
           </Text>
           <Text style={styles.giftSectionHint}>
-            You can skip this, or send one product from your catalog with this delivery.
+            {w('You can skip this, or send one product from your catalog with this delivery.')}
           </Text>
 
           {giftItem?.id ? (
@@ -476,7 +478,7 @@ const DeliveryOrderDetailScreen = () => {
                 <MaterialCommunityIcons name="gift-outline" size={22} color={deliveryTheme.primary} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.giftPickerLabel}>Select gift product</Text>
+                <Text style={styles.giftPickerLabel}>{w('Select gift product')}</Text>
                 <Text style={styles.giftPickerValue}>Optional — tap to choose from your catalog</Text>
               </View>
               <MaterialCommunityIcons name="chevron-right" size={20} color="#94A3B8" />

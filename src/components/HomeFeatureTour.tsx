@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '../helpers/styles';
+import { useCatalogWording } from '../helpers/useCatalogWording';
 import { HOME_TOUR_STEPS, HomeTourStepId } from '../config/homeTourConfig';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
@@ -169,6 +170,7 @@ const HomeFeatureTour = ({
   onSkip,
 }: Props) => {
   const insets = useSafeAreaInsets();
+  const { w } = useCatalogWording();
   const [targetRect, setTargetRect] = useState<TourTargetRect | null>(null);
   const [tooltipHeight, setTooltipHeight] = useState(TOOLTIP_FALLBACK_HEIGHT);
   const [isPositioned, setIsPositioned] = useState(false);
@@ -356,7 +358,7 @@ const HomeFeatureTour = ({
             </View>
 
             <Text style={styles.title}>{step.title}</Text>
-            <Text style={styles.description}>{step.description}</Text>
+            <Text style={styles.description}>{w(step.description)}</Text>
 
             <TouchableOpacity style={styles.actionBtn} onPress={handleNext} activeOpacity={0.88}>
               <Text style={styles.actionText}>{isLastStep ? 'Got it' : 'Next'}</Text>

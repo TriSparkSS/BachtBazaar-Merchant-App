@@ -2,7 +2,7 @@ import React from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { formatRupee, getRewardCategory } from './rewardTypeUtils';
-import { MerchantItemMode } from './merchantItemMode';
+import { MerchantItemMode, toCatalogWording } from './merchantItemMode';
 import { MerchantOfferType, MerchantProduct, MerchantService, MerchantSubOfferType } from '../../../../../services/merchantApi';
 import { TermsBulletList } from '../../../../../components/TermsBulletField';
 
@@ -36,6 +36,7 @@ type Props = {
   freeProduct?: MerchantProduct | null;
   freeService?: MerchantService | null;
   merchantItemMode: MerchantItemMode;
+  isCalendarOffer?: boolean;
   bannerPreview: React.ReactNode;
   resolveAssetUrl: (url?: string) => string;
   productImages?: Record<string, string>;
@@ -69,6 +70,7 @@ const OfferReviewStep = ({
   freeProduct,
   freeService,
   merchantItemMode,
+  isCalendarOffer = false,
   bannerPreview,
   resolveAssetUrl,
   productImages = {},
@@ -89,15 +91,20 @@ const OfferReviewStep = ({
     { icon: 'tag-outline', label: 'Offer Title', value: title || 'Not set' },
     { icon: 'text-box-outline', label: 'Description', value: description || 'Not set' },
     { icon: 'calendar-range', label: 'Validity', value: `${startDate || '-'} to ${endDate || '-'}` },
-    { icon: 'account-group-outline', label: 'Winners', value: winnerLimit ? `${winnerLimit} users` : 'Not set' },
+    isCalendarOffer
+      ? { icon: 'account-group-outline', label: 'Winners', value: winnerLimit ? `${winnerLimit} users` : 'Not set' }
+      : { icon: 'package-variant-closed', label: 'Stock', value: winnerLimit ? `${winnerLimit}` : 'Not set' },
   ];
 
   const rewardRows: ReviewRow[] = [
-    { icon: 'ticket-percent-outline', label: 'Discount Type', value: selectedRewardType?.label || '-' },
+    { icon: 'ticket-percent-outline', label: 'Discount Type', value: toCatalogWording(selectedRewardType?.label || '-', merchantItemMode) },
     {
       icon: 'shape-outline',
       label: 'Subtype',
-      value: selectedSubOfferType?.label || selectedSubOfferType?.value || 'Not selected',
+      value: toCatalogWording(
+        selectedSubOfferType?.label || selectedSubOfferType?.value || 'Not selected',
+        merchantItemMode,
+      ),
     },
     { icon: 'gift-outline', label: 'Reward', value: rewardValue() },
     {

@@ -9,7 +9,7 @@ import React, {
   useState,
 } from 'react';
 import { Merchant } from '../services/authApi';
-import { fetchUnifiedProfileRequest } from '../services/merchantApi';
+import { fetchCategoriesRequest, fetchUnifiedProfileRequest } from '../services/merchantApi';
 import { syncFcmTokenWithServer } from '../services/pushNotificationService';
 import { resolveShopAreaLabel } from '../helpers/addressUtils';
 import { parseCoordinate } from '../helpers/deviceLocation';
@@ -31,6 +31,10 @@ import {
   isStoreProfileCompleteInDb,
 } from '../helpers/profileCompletion';
 import { resolveCatalogRefId, resolveCatalogRefLabel } from '../helpers/shopCategoryUtils';
+import {
+  normalizeItemMode,
+  resolveMerchantItemModeFromDraft,
+} from '../screens/MainFlow/Bottombar/Home/offerFlow/merchantItemMode';
 
 const STORAGE_KEY = 'merchant_app_state_v1';
 const SESSION_KEY = 'merchant_auth_session_v1';
@@ -756,6 +760,28 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
     }
     syncProfileFromApi(authToken).finally(() => setHasProfileSynced(true));
   }, [isHydrated, authToken, hasProfileSynced, syncProfileFromApi]);
+
+  // The profile API may omit the category type. Resolve it once so every screen knows
+  // whether this shop sells products or services.
+  const { categoryId: shopCategoryId } = shopDraft;
+  const isItemModeUnknown = resolveMerchantItemModeFromDraft(shopDraft) === 'unknown';
+  useEffect(() => {
+    if (!isHydrated || !authToken || !shopCategoryId || !isItemModeUnknown) {
+      return;
+    }
+    let cancelled = false;
+    fetchCategoriesRequest(authToken)
+      .then((response) => {
+        const match = (response?.categories || []).find((cat) => cat._id === shopCategoryId);
+        const mode = normalizeItemMode(match?.type);
+        if (cancelled || mode === 'unknown') return;
+        setShopDraft((prev) => (prev.categoryId === shopCategoryId ? { ...prev, categoryType: mode } : prev));
+      })
+      .catch((error) => console.log('Failed to resolve shop category type', error));
+    return () => {
+      cancelled = true;
+    };
+  }, [isHydrated, authToken, shopCategoryId, isItemModeUnknown]);
 
   const {
     setupProgress,

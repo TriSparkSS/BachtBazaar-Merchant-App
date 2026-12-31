@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { pickOfferSquareImageOrNull, squareOfferImageFromUri } from '../../../../../helpers/pickOfferSquareImage';
 import { requestAndroidCameraPermission } from '../../../../../helpers/imageCompression';
 import { finishOfferCamera } from '../../../../../helpers/offerCameraSession';
+import { useCatalogWording } from '../../../../../helpers/useCatalogWording';
 import { appAlert } from '../../../../../services/dialogService';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
@@ -30,6 +31,7 @@ const OfferCameraScreen = () => {
   const route = useRoute<any>();
   const fileName = String(route?.params?.fileName || 'offer-banner.jpg');
   const insets = useSafeAreaInsets();
+  const { w } = useCatalogWording();
   const cameraRef = useRef<any>(null);
   const finishedRef = useRef(false);
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
@@ -132,7 +134,7 @@ const OfferCameraScreen = () => {
         <TouchableOpacity style={styles.headerBtn} onPress={() => closeWith(null)} hitSlop={8}>
           <MaterialCommunityIcons name="arrow-left" size={22} color="#FFFFFF" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Take Product Photo</Text>
+        <Text style={styles.headerTitle}>{w('Take Product Photo')}</Text>
         <TouchableOpacity style={styles.headerBtn} onPress={() => setFlashOn((on) => !on)} hitSlop={8}>
           <MaterialCommunityIcons name={flashOn ? 'flash' : 'flash-outline'} size={22} color={flashOn ? ORANGE : '#FFFFFF'} />
         </TouchableOpacity>

@@ -38,6 +38,7 @@ export type AuthResponse = {
 
 export type SendOtpResponse = {
   success: boolean;
+  reqType?: string;
   exists?: boolean;
   requestId?: string;
   message?: string;
@@ -86,9 +87,11 @@ const postOtpForm = <T>(path: string, phone: string, fields: Record<string, stri
     extraHeaders: getOtpProviderHeaders(),
   });
 
+/** Sign-up: same `/send-otp` endpoint as login, plus `reqType=signup`. */
 export const sendOtpRequest = (phone: string) =>
-  postOtpForm<SendOtpResponse>('/register/send-otp', phone);
+  postOtpForm<SendOtpResponse>('/send-otp', phone, { reqType: 'signup' });
 
+/** Login / forgot password: `reqType` must not be sent. */
 export const requestLoginOtp = (phone: string) => postOtpForm<SendOtpResponse>('/send-otp', phone);
 
 export const resendOtpRequest = (phone: string) =>
@@ -107,7 +110,7 @@ const mapVerifyResponseToAuth = (response: VerifyOtpResponse): AuthResponse => {
 };
 
 /**
- * Sign-up OTP is sent via `/register/send-otp`, but production still validates phone+OTP on
+ * Sign-up OTP is sent via `/send-otp` with `reqType=signup`, and phone+OTP is validated on
  * `/verify-otp` (`/register/verify-otp` expects a legacy Firebase ID token).
  */
 export const verifyRegisterOtpRequest = async (phone: string, otp: string) => {
