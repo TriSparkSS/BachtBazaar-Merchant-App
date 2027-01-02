@@ -12,6 +12,7 @@ import {
   ComboOffer,
   deleteComboOfferRequest,
   fetchComboOffersRequest,
+  getComboOfferItems,
   toggleComboOfferStatusRequest,
 } from '../../../../../services/comboOfferApi';
 
@@ -98,11 +99,12 @@ const ComboOffersScreen = () => {
             </View>
           }
           renderItem={({ item }) => {
-            const original = (item.products || []).reduce((sum, product) => sum + (Number(product.original_price) || 0), 0);
-            const combo = (item.products || []).reduce((sum, product) => sum + (Number(product.combo_price) || 0), 0);
+            const comboItems = getComboOfferItems(item);
+            const original = comboItems.reduce((sum, product) => sum + (Number(product.original_price) || 0), 0);
+            const combo = comboItems.reduce((sum, product) => sum + (Number(product.combo_price) || 0), 0);
             const thumbs = [
               resolveUri(item.banner),
-              ...(item.products || []).map((product) => resolveUri(product.image)),
+              ...comboItems.map((product) => resolveUri(product.image)),
             ].filter(Boolean).slice(0, 4);
             const pending = String(item.approval_status || '').toLowerCase().includes('pend');
             return (
@@ -127,7 +129,7 @@ const ComboOffersScreen = () => {
                   </View>
                 </View>
                 <Text style={styles.meta}>
-                  {item.products?.length || 0} items  •  Qty {item.offer_quantity || 0}
+                  {comboItems.length} items  •  Qty {item.offer_quantity || 0}
                 </Text>
                 <View style={styles.priceRow}>
                   {original > 0 ? <Text style={styles.strike}>₹{original}</Text> : null}

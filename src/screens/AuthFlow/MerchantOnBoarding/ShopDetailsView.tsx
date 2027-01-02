@@ -81,6 +81,34 @@ const ShopDetailsView = () => {
     const [loadingSubcategories, setLoadingSubcategories] = useState(false);
     const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
+    // Save typed fields as the merchant types. Map and premise photo buttons leave this screen
+    // without pressing Continue, and the last step reads these values from shopDraft.
+    const editedFieldsRef = React.useRef({ shopName: false, phone: false });
+    const pendingDraftRef = React.useRef<{ shopName?: string; phone?: string }>({});
+    const draftTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const flushTypedDraft = React.useCallback(() => {
+        if (draftTimerRef.current) {
+            clearTimeout(draftTimerRef.current);
+            draftTimerRef.current = null;
+        }
+        const pending = pendingDraftRef.current;
+        if (Object.keys(pending).length) {
+            pendingDraftRef.current = {};
+            void saveShopDraft(pending);
+        }
+    }, [saveShopDraft]);
+
+    const queueTypedDraft = (patch: { shopName?: string; phone?: string }) => {
+        pendingDraftRef.current = { ...pendingDraftRef.current, ...patch };
+        if (draftTimerRef.current) {
+            clearTimeout(draftTimerRef.current);
+        }
+        draftTimerRef.current = setTimeout(flushTypedDraft, 300);
+    };
+
+    useEffect(() => flushTypedDraft, [flushTypedDraft]);
+
     useEffect(() => {
         const loadCategories = async () => {
             if (!authToken) {
@@ -175,7 +203,8 @@ const ShopDetailsView = () => {
             merchantProfileSnapshot?.shop,
             merchantProfileSnapshot?.merchantShop,
         );
-        if (nextShopName) {
+        // Never replace text the merchant has typed on this screen.
+        if (nextShopName && !editedFieldsRef.current.shopName) {
             setShopName(nextShopName);
         }
         if (shopDraft.categoryId) {
@@ -193,7 +222,7 @@ const ShopDetailsView = () => {
         if (shopDraft.city) {
             setCity(shopDraft.city);
         }
-        if (shopDraft.phone) {
+        if (shopDraft.phone && !editedFieldsRef.current.phone) {
             setPhone(shopDraft.phone);
         }
         if (typeof shopDraft.latitude === 'number' && typeof shopDraft.longitude === 'number') {
@@ -356,7 +385,9 @@ const ShopDetailsView = () => {
                                     placeholderTextColor="#94A3B8"
                                     value={shopName}
                                     onChangeText={(value) => {
+                                        editedFieldsRef.current.shopName = true;
                                         setShopName(value);
+                                        queueTypedDraft({ shopName: value.trim() });
                                         if (value.trim()) {
                                             setFieldErrors((prev) => clearFieldError(prev, 'shopName'));
                                         }
@@ -556,9 +587,11 @@ const ShopDetailsView = () => {
                                     keyboardType="numeric"
                                     value={phone}
                                     onChangeText={(value) => {
+                                        editedFieldsRef.current.phone = true;
                                         setPhone(value);
                                         const digits = value.replace(/\D/g, '').slice(-10);
                                         if (digits.length === 10) {
+                                            queueTypedDraft({ phone: digits });
                                             setFieldErrors((prev) => clearFieldError(prev, 'phone'));
                                         }
                                     }}
@@ -609,9 +642,10 @@ const ShopDetailsView = () => {
                             return;
                         }
                         setFieldErrors({});
+                        flushTypedDraft();
 
                         const nextShopDraft = {
-                            shopName,
+                            shopName: shopName.trim(),
                             categoryId: selectedCategoryId,
                             category: selectedCategory,
                             categoryType: (categories.find((cat) => cat._id === selectedCategoryId)?.type || shopDraft.categoryType || ''),

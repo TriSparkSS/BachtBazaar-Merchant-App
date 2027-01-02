@@ -17,7 +17,7 @@ export type AppEnvironment = 'development' | 'production';
 export const DEBUG_API_ENV: AppEnvironment = 'development';
 
 /** Signed release APK/AAB. */
-export const RELEASE_API_ENV: AppEnvironment = 'production';
+export const RELEASE_API_ENV: AppEnvironment = 'development';
 
 export const APP_ENV: AppEnvironment = __DEV__ ? DEBUG_API_ENV : RELEASE_API_ENV;
 export const IS_PLAY_STORE_BUILD = !__DEV__ && RELEASE_API_ENV === 'production';

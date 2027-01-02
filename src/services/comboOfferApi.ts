@@ -18,6 +18,12 @@ export type ComboOfferProduct = {
   description?: string;
 };
 
+export type ComboOfferService = Omit<ComboOfferProduct, 'productId' | 'quantity' | 'weight_size'> & {
+  serviceId?: string | null;
+  quantity?: number;
+  duration?: string;
+};
+
 export type ComboOffer = {
   _id: string;
   merchantId?: string;
@@ -26,6 +32,7 @@ export type ComboOffer = {
   description?: string;
   tags?: string[];
   products: ComboOfferProduct[];
+  services?: ComboOfferService[];
   start_date?: string;
   end_date?: string;
   offer_quantity?: number;
@@ -109,24 +116,30 @@ export const createComboOfferRequest = async (input: CreateComboOfferInput) => {
     formData.append('terms_and_conditions', withTermBullets(input.termsAndConditions));
   }
 
-  // Existing products are identified by productId only; the backend uses their saved image.
-  // Camera/gallery images are uploaded separately below as `banner` / `product_N` files.
-  const productsPayload = input.products.map((product) => {
-    const catalogId = product.productId || product.serviceId || undefined;
-    return {
-      productId: catalogId,
-      ...(product.serviceId
-        ? { serviceId: product.serviceId, service_id: product.serviceId }
-        : {}),
-      name: product.name,
-      original_price: product.original_price,
-      combo_price: product.combo_price,
-      quantity: product.quantity,
-      weight_size: product.weight_size || '',
-      description: product.description || '',
-    };
-  });
+  // Catalog items are identified by id only (productId / serviceId); the backend uses their saved image.
+  // Manually added items have no id and go in `products`, which is where their `product_N` image is matched.
+  const serviceItems = input.products.filter((item) => Boolean(item.serviceId));
+  const productItems = input.products.filter((item) => !item.serviceId);
+
+  const productsPayload = productItems.map((product) => ({
+    productId: product.productId || undefined,
+    name: product.name,
+    original_price: product.original_price,
+    combo_price: product.combo_price,
+    quantity: product.quantity,
+    weight_size: product.weight_size || '',
+    description: product.description || '',
+  }));
+  const servicesPayload = serviceItems.map((service) => ({
+    serviceId: service.serviceId,
+    name: service.name,
+    original_price: service.original_price,
+    combo_price: service.combo_price,
+    quantity: service.quantity,
+    description: service.description || '',
+  }));
   formData.append('products', JSON.stringify(productsPayload));
+  formData.append('services', JSON.stringify(servicesPayload));
 
   const isCustomImage =
     typeof input.isCustomImage === 'boolean'
@@ -137,7 +150,7 @@ export const createComboOfferRequest = async (input: CreateComboOfferInput) => {
   await appendLocalImage(formData, 'banner', input.banner);
 
   await Promise.all(
-    input.products.map((product, index) => appendLocalImage(formData, `product_${index + 1}`, product.imageFile || null)),
+    productItems.map((product, index) => appendLocalImage(formData, `product_${index + 1}`, product.imageFile || null)),
   );
 
   return apiRequest<{ success: boolean; message?: string; data?: ComboOffer }>(`${COMBO_OFFERS_API_BASE}/create`, {
@@ -162,6 +175,12 @@ export const unwrapComboOffers = (response: ComboOfferListResponse | null | unde
   if (Array.isArray(data?.data)) return data.data;
   return [];
 };
+
+/** Products and services of a combo as one list, for display and totals. */
+export const getComboOfferItems = (combo: ComboOffer): Array<ComboOfferProduct | ComboOfferService> => [
+  ...(combo.products || []),
+  ...(combo.services || []),
+];
 
 export const toggleComboOfferStatusRequest = (token: string, comboOfferId: string) =>
   apiRequest<{ success: boolean; message?: string; data?: ComboOffer }>(
@@ -200,7 +219,7 @@ const readProductImage = (product: ComboOfferProduct & Record<string, any>) => {
 };
 
 export const mapComboOfferToMerchantOffer = (combo: ComboOffer): MerchantOffer => {
-  const products = (combo.products || []).map((product) => ({
+  const products = getComboOfferItems(combo).map((product) => ({
     ...product,
     image: readProductImage(product as ComboOfferProduct & Record<string, any>) || product.image || null,
   }));
